@@ -1,0 +1,99 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
+import { useStartRun } from '@/api/queries';
+import { describeError } from '@/api/errors';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Notice } from '@/components/ui/feedback';
+import { CheckOption, Field, Input, Select } from '@/components/ui/form';
+import type { Product } from '@/types/domain';
+
+const DEPTHS = [
+  { value: 30, label: 'Quick · 30 s' },
+  { value: 120, label: 'Standard · 2 min' },
+  { value: 300, label: 'Deep · 5 min' },
+];
+
+export function RunApiTestDialog({ product, open, onOpenChange }: { product: Product; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const navigate = useNavigate();
+  const [maxSeconds, setMaxSeconds] = useState(120);
+  const [stateChanging, setStateChanging] = useState(false);
+  const [approved, setApproved] = useState(false);
+  const [exclude, setExclude] = useState('');
+  const start = useStartRun(product.id);
+
+  const excludePaths = exclude
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const blocked = stateChanging && !approved;
+
+  const submit = () =>
+    start.mutate(
+      {
+        capability: 'api',
+        options: { maxSeconds, allowStateChanging: stateChanging, excludePaths },
+        approved: stateChanging && approved,
+      },
+      {
+        onSuccess: (run) => {
+          onOpenChange(false);
+          navigate(`/runs/${run.id}`);
+        },
+      },
+    );
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) start.reset();
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent title="API test" description={product.target?.url ?? product.sandbox.url ?? ''}>
+        <div className="space-y-4">
+          <Field label="Depth">
+            {(id) => (
+              <Select id={id} value={maxSeconds} onChange={(e) => setMaxSeconds(Number(e.target.value))}>
+                {DEPTHS.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Skip paths (optional)" hint="Regex, comma separated. e.g. ^/admin">
+            {(id) => <Input id={id} value={exclude} onChange={(e) => setExclude(e.target.value)} className="font-mono text-xs" />}
+          </Field>
+          <CheckOption
+            checked={stateChanging}
+            onChange={(v) => {
+              setStateChanging(v);
+              if (!v) setApproved(false);
+            }}
+            label="Include POST, PUT, PATCH, DELETE"
+            description="Off: read-only requests only."
+          />
+          {stateChanging && (
+            <div className="rounded-md border border-warning/40 bg-warning/5 p-3">
+              <CheckOption checked={approved} onChange={setApproved} label="I approve requests that may change data on this target" />
+            </div>
+          )}
+          {start.isError && <Notice tone="danger" title={describeError(start.error).message} />}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button onClick={submit} disabled={blocked || start.isPending}>
+              {start.isPending && <Loader2 className="animate-spin" />}
+              Start test
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

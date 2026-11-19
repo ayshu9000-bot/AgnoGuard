@@ -1,0 +1,27 @@
+# Secrets and local settings: never commit
+.env
+.env.*
+!.env.example
+*.key
+
+# Runtime data: database, uploads, product source, sandboxes, evidence
+backend/data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+.schemathesis/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.log

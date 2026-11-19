@@ -1,0 +1,157 @@
+"""Thin, fixed-argument wrapper around the Docker CLI. No shell, no user-supplied flags."""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from ..config import settings
+from ..testing.adapters.base import tool_env
+
+LABEL = "agnoguard.sandbox"
+# Which AgnoGuard installation owns a container (by data dir), so cleanup never touches another one's.
+INSTANCE_LABEL = "agnoguard.instance"
+INSTANCE = hashlib.sha256(str(settings.data_dir.resolve()).encode()).hexdigest()[:12]
+_WINDOWS_CLI = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "resources" / "bin" / "docker.exe"
+
+_cache_lock = threading.Lock()
+_cache: tuple[float, str | None, str] = (0.0, None, "")
+
+
+class DockerError(Exception):
+    pass
+
+
+# The CLI finds its plugins (buildx) and config through these; nothing secret is passed.
+_DOCKER_ENV_KEEP = ("ProgramFiles", "ProgramData", "ProgramW6432", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")
+
+
+def env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    base = {k: os.environ[k] for k in _DOCKER_ENV_KEEP if k in os.environ}
+    result = tool_env({**base, **(extra or {})})
+    exe = cli()
+    if exe:  # helpers such as docker-credential-desktop live next to the CLI
+        result["PATH"] = os.pathsep.join([str(Path(exe).parent), result.get("PATH", "")])
+    return result
+
+
+def cli() -> str | None:
+    if settings.docker_path:
+        return settings.docker_path if Path(settings.docker_path).exists() else None
+    found = shutil.which("docker")
+    if found:
+        return found
+    return str(_WINDOWS_CLI) if _WINDOWS_CLI.exists() else None
+
+
+def status() -> tuple[bool, str]:
+    """(available, detail). Cached for 15 s so status checks stay cheap."""
+    global _cache
+    with _cache_lock:
+        checked, version, detail = _cache
+        if time.monotonic() - checked < 15:
+            return version is not None, detail
+    exe = cli()
+    if exe is None:
+        result: tuple[str | None, str] = (None, "Docker not installed")
+    else:
+        try:
+            out = subprocess.run([exe, "version", "--format", "{{.Server.Version}}"], capture_output=True, text=True, timeout=10, env=env())
+            ver = out.stdout.strip()
+            result = (ver, f"Docker {ver}") if out.returncode == 0 and ver else (None, "Docker not running")
+        except (OSError, subprocess.TimeoutExpired):
+            result = (None, "Docker not running")
+    with _cache_lock:
+        _cache = (time.monotonic(), result[0], result[1])
+    return result[0] is not None, result[1]
+
+
+def reset_status_cache() -> None:
+    global _cache
+    with _cache_lock:
+        _cache = (0.0, None, "")
+
+
+def _exe() -> str:
+    exe = cli()
+    if exe is None:
+        raise DockerError("Docker not installed")
+    return exe
+
+
+def run(args: list[str], timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([_exe(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env())
+
+
+def build_args(context: Path, dockerfile: Path, image: str, product_id: str) -> list[str]:
+    return [
+        "build",
+        "--file", str(dockerfile),
+        "--tag", image,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--pull",
+        "--progress", "plain",
+        str(context),
+    ]  # fmt: skip
+
+
+def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict[str, str]) -> list[str]:
+    """`docker run` with the sandbox limits. The app gets no host mounts and no host secrets;
+    ports are published on 127.0.0.1 only, so nothing outside this machine can reach it."""
+    args = [
+        "run", "--detach",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--memory", settings.sandbox_memory,
+        "--memory-swap", settings.sandbox_memory,
+        "--cpus", settings.sandbox_cpus,
+        "--pids-limit", str(settings.sandbox_pids),
+        "--cap-drop", "ALL",
+        "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "NET_BIND_SERVICE",
+        "--security-opt", "no-new-privileges",
+        "--restart", "no",
+    ]  # fmt: skip
+    for port in ports:
+        args += ["--publish", f"127.0.0.1::{port}"]
+    for key, value in env.items():
+        args += ["--env", f"{key}={value}"]
+    return [*args, image]
+
+
+def published_ports(container: str) -> dict[int, int]:
+    """container port -> host port."""
+    out = run(["port", container])
+    mapping: dict[int, int] = {}
+    for line in out.stdout.splitlines():
+        # e.g. "3000/tcp -> 127.0.0.1:49153"
+        left, _, right = line.partition(" -> ")
+        if left.split("/")[0].isdigit() and right.rsplit(":", 1)[-1].isdigit() and right.startswith("127.0.0.1"):
+            mapping[int(left.split("/")[0])] = int(right.rsplit(":", 1)[-1])
+    return mapping
+
+
+def is_running(container: str) -> bool:
+    out = run(["inspect", "--format", "{{.State.Running}}", container])
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def logs(container: str, tail: int = 300) -> str:
+    out = run(["logs", "--tail", str(tail), container], timeout=30)
+    return (out.stdout or "") + (out.stderr or "")
+
+
+def remove(container: str | None = None, image: str | None = None) -> None:
+    if container:
+        run(["rm", "--force", container], timeout=60)
+    if image:
+        run(["rmi", "--force", image], timeout=60)
+
+
+def leftover_containers() -> list[str]:
+    out = run(["ps", "--all", "--quiet", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
+    return [c for c in out.stdout.split() if c]

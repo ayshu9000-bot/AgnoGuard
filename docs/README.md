@@ -1,0 +1,34 @@
+# AgnoGuard documentation
+
+AgnoGuard checks a software product before it ships. You give it a GitHub link or a ZIP, choose what to check (testing, security, deployment readiness), and it fetches the code, builds and runs the app in an isolated sandbox, runs the checks and collects evidence. A report emailed to the product owner is planned (Phases 11–12).
+
+These docs describe what is built today. They are updated together with every change: see [changelog.md](changelog.md).
+
+## Start here
+
+| Doc | What it covers |
+|---|---|
+| [user-guide.md](user-guide.md) | For users: adding a product, what you see, what to do when it stops |
+| [workflow.md](workflow.md) | The end-to-end flow, from "Add product" to results, and every status you can see in the UI |
+| [architecture.md](architecture.md) | Components, data model, job queue, folders on disk |
+| [development.md](development.md) | Running AgnoGuard, configuration, tests |
+
+## Features
+
+| Doc | What it covers |
+|---|---|
+| [product-intake.md](product-intake.md) | Adding a product from GitHub or ZIP; static discovery |
+| [assessments.md](assessments.md) | Assessment types, checks, check states, progress steps |
+| [sandbox.md](sandbox.md) | Building and running the app in Docker, limits, lifecycle |
+| [api-testing.md](api-testing.md) | API checks with Schemathesis |
+| [performance-testing.md](performance-testing.md) | Load tests with Locust |
+| [security-model.md](security-model.md) | Every safety control and why it exists |
+| [api-contract.md](api-contract.md) | REST endpoints the frontend uses |
+
+## Planning
+
+| Doc | What it covers |
+|---|---|
+| [roadmap.md](roadmap.md) | Phases: done, next, planned |
+| [production-readiness.md](production-readiness.md) | How far from production, limitations, improvements |
+| [changelog.md](changelog.md) | What changed, by date |

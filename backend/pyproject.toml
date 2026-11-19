@@ -1,0 +1,30 @@
+[project]
+name = "agnoguard-backend"
+version = "0.1.0"
+description = "AgnoGuard API"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "sqlalchemy>=2.0.36",
+  "pydantic>=2.10",
+  "pydantic-settings>=2.6",
+  "python-multipart>=0.0.18",
+  "httpx>=0.28",
+  "cryptography>=44",
+  "anthropic>=0.40",
+  "pyyaml>=6.0.2",
+  # Testing tools — exact pins; upgrade deliberately.
+  "schemathesis==4.33.4",
+  "locust==2.47.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: needs internet access (GitHub)", "docker: needs a running Docker engine"]

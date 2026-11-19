@@ -1,0 +1,58 @@
+# Security model
+
+AgnoGuard handles untrusted code and sends real traffic to real apps. These are the rules it enforces, where, and why.
+
+## Product code
+
+| Rule | How | Where |
+|---|---|---|
+| Product code never runs on the host | Intake and discovery only read files. Builds and runs happen in Docker. | `products/`, `sandbox/` |
+| Archives can't escape their folder | Path, symlink, device-name, size, file-count and zip-bomb checks | `products/intake.py` |
+| The running app can't touch the host | No mounts, no Docker socket, no privileged mode, capabilities dropped, no-new-privileges, memory/CPU/process limits, localhost-only port | `sandbox/docker.py` |
+| Nothing runs forever | Build 15 min, health 120 s, lifetime 30 min, cleanup on restart and delete | `sandbox/service.py` |
+| The product's own test scripts aren't run on the host | AgnoGuard's own locustfile is used; repo start commands only run inside the container | `testing/adapters/` |
+| Start commands are validated | `uvicorn` targets must look like `module:app` | `sandbox/recipe.py` |
+
+## Traffic to apps
+
+| Rule | How |
+|---|---|
+| Only authorised targets | A live URL needs an explicit "I'm allowed to test this app"; it's recorded with time and user. The sandbox is ours by definition. |
+| No production testing | Runs against a live URL marked Production are refused. |
+| No credentials in URLs, no cloud metadata, no link-local addresses | `validate_target_url` |
+| Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. |
+| State changes need approval | `allowStateChanging` + approval tick, else 422 |
+| Load is capped | Users ≤ 50, duration ≤ 300 s, total ≤ 100 req/s; above 20 users / 120 s / 25 req/s needs approval |
+| Tests stop at safety limits | Time limits, process kill at limit + 60 s, Locust safety stop at > 50% errors |
+| No redirects followed by test tools | `--max-redirects 0`, `allow_redirects=False` |
+
+## Results and verdicts
+
+| Rule | How |
+|---|---|
+| Nothing passes by default | Blocked, skipped, unsupported, errored and "no requests" all stay non-passing |
+| AI never decides the verdict | The verdict field is reserved for fixed policy rules (Phase 11) |
+| Evidence is tamper-evident | Every artifact stored with size and SHA-256 |
+
+## Secrets
+
+| Rule | How |
+|---|---|
+| Stored secrets are encrypted | Fernet key in `data/secret.key`, created on first use |
+| Secrets are never returned | API returns only a masked hint |
+| Tools get a minimal environment | `tool_env()`: system paths only; Docker gets `ProgramFiles`/`ProgramData` too. No API keys. |
+| Evidence and logs are redacted | `redact()`: Authorization/Cookie headers, Bearer tokens, `sk-ant-…`, GitHub tokens, AWS keys, JSON password/token fields, credentials in URLs |
+| Tool output is never rendered as HTML | Shown as plain text; downloads use `application/octet-stream` + `nosniff` |
+
+## The local API
+
+| Rule | How |
+|---|---|
+| Not reachable from the network | Binds to `127.0.0.1` |
+| Cross-site requests blocked | Every non-GET `/api` request needs the `X-AgnoGuard-Client` header (CORS only allows the app's origin) |
+| Everything important is audited | `audit_log`: register, delete, target authorise/remove, assessments, sandbox start/stop/expiry, test runs |
+| One user for now | `LOCAL_ADMIN`; all routes still go through `current_user` so real login can be added without changing them |
+
+## Supply chain
+
+Testing tools are pinned exactly (`schemathesis==4.33.4`, `locust==2.47.0`); generated sandboxes use pinned base images (`node:22.12-alpine`, `python:3.12.8-slim`). Upgrades are deliberate.

@@ -1,0 +1,394 @@
+"""Sandbox: build recipes, Docker arguments, and the full lifecycle.
+
+The lifecycle test replaces only the Docker CLI calls with fakes and points the "container"
+at a real local HTTP app, so everything else (jobs, health check, targets, Schemathesis) is real.
+A real-Docker test runs when Docker is available: pytest -m docker
+"""
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from app.config import settings
+from app.sandbox import docker
+from app.sandbox import service as sandbox
+from app.sandbox.recipe import Unsupported, plan
+from app.testing.adapters.base import ProcessResult
+
+from .conftest import make_zip, wait_ready, wait_run
+
+
+def write(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return root
+
+
+# ── Recipes ──────────────────────────────────────────────────────────────────
+def test_repo_dockerfile_is_used_with_its_ports(tmp: Path):
+    write(tmp, {"Dockerfile": "FROM nginx\nEXPOSE 8081/tcp 9000\n"})
+    r = plan(tmp, {})
+    assert r.kind == "dockerfile" and r.dockerfile is None
+    assert r.ports[:2] == [8081, 9000]
+    assert len(r.ports) <= 8
+
+
+def test_node_start_script(tmp: Path):
+    write(tmp, {"package.json": json.dumps({"scripts": {"start": "node server.js", "build": "tsc"}}), "package-lock.json": "{}"})
+    r = plan(tmp, {})
+    assert r.kind == "node" and r.ports[0] == 3000
+    assert "FROM node:22.12-alpine" in r.dockerfile
+    assert "npm ci" in r.dockerfile and "npm run build" in r.dockerfile
+    assert "USER node" in r.dockerfile and 'CMD ["npm", "start"]' in r.dockerfile
+
+
+def test_vite_dev_server(tmp: Path):
+    write(tmp, {"package.json": json.dumps({"scripts": {"dev": "vite"}, "devDependencies": {"vite": "5"}})})
+    assert '"--host", "0.0.0.0"' in plan(tmp, {}).dockerfile
+
+
+def test_node_without_start_is_unsupported(tmp: Path):
+    write(tmp, {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+    with pytest.raises(Unsupported, match="No start script"):
+        plan(tmp, {})
+
+
+def test_fastapi_uses_uvicorn(tmp: Path):
+    write(tmp, {"requirements.txt": "fastapi\n", "api/main.py": "app = FastAPI()"})
+    r = plan(tmp, {"startCommands": [{"command": "uvicorn api.main:app", "source": "api/main.py"}], "dependencies": {"python": ["fastapi"]}})
+    assert r.kind == "python" and r.ports[0] == 8000
+    assert '"uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"' in r.dockerfile
+    assert "pip install --no-cache-dir uvicorn" in r.dockerfile  # not in requirements, added
+    assert "USER app" in r.dockerfile
+
+
+def test_bad_start_command_is_not_trusted(tmp: Path):
+    write(tmp, {"requirements.txt": "fastapi\n"})
+    with pytest.raises(Unsupported):
+        plan(tmp, {"startCommands": [{"command": "uvicorn x:app;curl evil", "source": "x.py"}]})
+
+
+def test_django(tmp: Path):
+    write(tmp, {"manage.py": "", "requirements.txt": "django\n"})
+    assert "runserver" in plan(tmp, {}).dockerfile
+
+
+@pytest.mark.parametrize(
+    ("files", "discovery", "message"),
+    [
+        ({"docker-compose.yml": "services: {}"}, {"containerFiles": ["docker-compose.yml"]}, "Compose"),
+        ({"README.md": "hi"}, {"applicationType": "library"}, "No web server found"),
+        ({"bank/app.py": "import tkinter as tk\nroot = tk.Tk()\n"}, {}, "Desktop app"),
+        ({"tool.py": "import requests\nprint(requests.get('x'))\n"}, {}, "No web server found in the Python code"),
+        ({"main.go": "package main"}, {"applicationType": "backend-api"}, "Can't tell"),
+    ],
+)
+def test_unsupported_apps_say_why(tmp: Path, files, discovery, message):
+    write(tmp, files)
+    with pytest.raises(Unsupported, match=message):
+        plan(tmp, discovery)
+
+
+FLASK_IN_SUBFOLDER = {
+    ".gitignore": "__pycache__/\n",
+    "Stress Management Chatbot/app.py": (
+        "import google.generativeai as genai\nimport os\nfrom dotenv import load_dotenv\n"
+        "from flask import Flask, request, jsonify, render_template\nfrom flask_cors import CORS\n\n"
+        "app = Flask(__name__)\nCORS(app)\n\n@app.route('/')\ndef home():\n    return render_template('index.html')\n"
+    ),
+    "Stress Management Chatbot/templates/index.html": "<html><body>Hi</body></html>",
+}
+
+
+def test_flask_app_in_a_subfolder_without_requirements(tmp: Path):
+    """The shape of a real repo that used to fail with "Can't tell how to start this app"."""
+    write(tmp, FLASK_IN_SUBFOLDER)
+    r = plan(tmp, {})
+    assert r.kind == "python" and r.subdir == "Stress Management Chatbot"
+    assert '"flask", "--app", "app:app", "run", "--host", "0.0.0.0", "--port", "8000"' in r.dockerfile
+    # Packages taken from imports, mapped to their pip names; stdlib and local modules left out.
+    assert "RUN pip install --no-cache-dir flask flask-cors google-generativeai python-dotenv\n" in r.dockerfile
+    assert "os" not in r.dockerfile.split("pip install")[1].split("\n")[0].split()
+    assert "App found in 'Stress Management Chatbot'" in r.note and "from imports" in r.note
+
+
+def test_app_root_prefers_backend_when_several(tmp: Path):
+    write(tmp, {"frontend/package.json": json.dumps({"scripts": {"start": "x"}}), "backend/requirements.txt": "flask\n",
+                "backend/app.py": "from flask import Flask\napp = Flask(__name__)\n"})  # fmt: skip
+    assert plan(tmp, {}).subdir == "backend"
+
+
+def test_static_site(tmp: Path):
+    write(tmp, {"site/index.html": "<html></html>", "site/style.css": "body{}"})
+    r = plan(tmp, {})
+    assert r.kind == "static" and r.subdir == "site" and "http.server" in r.dockerfile
+
+
+def test_plain_php_site(tmp: Path):
+    write(tmp, {"shop-main/index.php": "<?php echo 'shop'; ?>", "shop-main/db.php": "<?php mysqli_connect(); ?>"})
+    r = plan(tmp, {})
+    assert r.kind == "php" and r.subdir == "shop-main" and r.ports[0] == 80
+    assert r.dockerfile.startswith("FROM php:8.3.14-apache") and "mysqli" in r.dockerfile
+    assert "no database" in r.note
+
+
+def test_laravel_is_reported_not_guessed(tmp: Path):
+    write(tmp, {"artisan": "#!/usr/bin/env php", "composer.json": "{}", "public/index.php": "<?php"})
+    with pytest.raises(Unsupported, match="Laravel"):
+        plan(tmp, {})
+
+
+def test_streamlit(tmp: Path):
+    write(tmp, {"requirements.txt": "streamlit\n", "dashboard.py": "import streamlit as st\nst.title('x')\n"})
+    r = plan(tmp, {})
+    assert '"streamlit", "run", "dashboard.py", "--server.port", "8000"' in r.dockerfile
+
+
+# ── Docker arguments ─────────────────────────────────────────────────────────
+def test_run_args_enforce_limits():
+    args = docker.run_args("agnoguard/prd_x:latest", "agnoguard-prd_x", "prd_x", [3000, 8000], {"PORT": "3000"})
+    joined = " ".join(args)
+    for flag in ("--memory 1g", "--cpus 1.0", "--pids-limit 256", "--cap-drop ALL", "--security-opt no-new-privileges", "--restart no"):
+        assert flag in joined, flag
+    assert args.count("--publish") == 2 and "127.0.0.1::3000" in args
+    for forbidden in ("--privileged", "--volume", "-v", "--mount", "--network", "host", "docker.sock", "--cap-add SYS_ADMIN"):
+        assert forbidden not in args, forbidden
+    assert args[-1] == "agnoguard/prd_x:latest"
+    assert f"agnoguard.instance={docker.INSTANCE}" in args  # cleanup only ever touches this instance's containers
+
+
+# ── Lifecycle through the API ────────────────────────────────────────────────
+PY_APP = {
+    "svc/requirements.txt": "fastapi\nuvicorn\n",
+    "svc/main.py": "from fastapi import FastAPI\napp = FastAPI()\n",
+}
+
+
+def _register(client, files=PY_APP, checks="api"):
+    r = client.post(
+        "/api/v1/products/zip",
+        files={"file": ("svc.zip", make_zip(files), "application/zip")},
+        data={"name": "svc", "checks": checks, "ownerEmail": "owner@example.com"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_without_docker_sandbox_is_blocked_not_faked(client, monkeypatch):
+    monkeypatch.setattr(docker, "status", lambda: (False, "Docker not installed"))
+    pid = _register(client)
+    product = wait_ready(client, pid)
+    assert product["sandbox"] == {**product["sandbox"], "available": False, "status": "none", "detail": "Docker not installed"}
+    steps = {s["key"]: (s["status"], s["detail"]) for s in product["assessment"]["steps"]}
+    assert steps["build"] == ("blocked", "Docker not installed")
+    r = client.post(f"/api/v1/products/{pid}/sandbox")
+    assert r.status_code == 409 and r.json()["detail"] == "Docker not installed"
+    client.delete(f"/api/v1/products/{pid}")
+
+
+@pytest.fixture
+def fake_docker(monkeypatch, buggy_url):
+    """Fake only the Docker CLI. The 'container' is a real local app (the buggy test API)."""
+    port = int(buggy_url.rsplit(":", 1)[1])
+    class Calls(list):
+        state: dict
+
+    calls: Calls = Calls()
+    state: dict = {"running": False}
+
+    class Done:
+        def __init__(self, rc=0, out="", err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+
+    def fake_run(args, timeout=60):
+        calls.append(args)
+        if args[0] == "run":
+            state["running"] = True
+        if args[0] == "rm":
+            state["running"] = False
+        return Done()
+
+    def fake_build(cmd, cwd, log_path, timeout_s, should_cancel, env=None):
+        calls.append(cmd[1:])
+        Path(log_path).write_text("Step 1/6 : FROM python\nAuthorization: Bearer abcdefghijklmnop\n", encoding="utf-8")
+        deadline = time.time() + state.get("build_seconds", 0)
+        while time.time() < deadline:  # a slow build that honours cancellation, like run_process
+            if should_cancel():
+                return ProcessResult(None, False, True, 0.1)
+            time.sleep(0.1)
+        return ProcessResult(0, False, False, 0.1)
+
+    calls.state = state  # type: ignore[attr-defined]
+    monkeypatch.setattr(settings, "sandbox_autostart", True)
+    monkeypatch.setattr(docker, "status", lambda: (True, "Docker 27.0"))
+    monkeypatch.setattr(docker, "cli", lambda: "docker")
+    monkeypatch.setattr(docker, "run", fake_run)
+    monkeypatch.setattr(docker, "published_ports", lambda c: {8000: port})
+    monkeypatch.setattr(docker, "is_running", lambda c: state["running"])
+    monkeypatch.setattr(docker, "logs", lambda c, tail=300: "INFO started\n")
+    monkeypatch.setattr(sandbox, "run_process", fake_build)
+    return calls
+
+
+def _wait_sandbox(client, pid, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        p = client.get(f"/api/v1/products/{pid}").json()
+        if p["sandbox"]["status"] in ("running", "failed", "stopped"):
+            return p
+        time.sleep(0.2)
+    raise AssertionError("sandbox did not settle")
+
+
+def test_sandbox_lifecycle_and_api_test_against_it(client, fake_docker, buggy_url):
+    pid = _register(client)
+    wait_ready(client, pid)
+    product = _wait_sandbox(client, pid)  # started automatically: the assessment needs a running app
+
+    sb = product["sandbox"]
+    assert sb["status"] == "running", sb
+    assert sb["recipe"] == "python" and sb["url"] == buggy_url and sb["expiresAt"]
+    steps = {s["key"]: s["status"] for s in product["assessment"]["steps"]}
+    assert steps["build"] == "done"
+    assert {c["key"]: c["status"] for c in product["assessment"]["checks"]}["api"] == "ready"
+
+    build = next(c for c in fake_docker if c[0] == "build")
+    assert build[build.index("--tag") + 1] == f"agnoguard/{pid}:latest"
+    dockerfile = Path(build[build.index("--file") + 1])
+    assert dockerfile.read_text().startswith("FROM python:3.12.8-slim")
+    assert dockerfile.with_name("Dockerfile.dockerignore").exists()  # outside the product source
+    run = next(c for c in fake_docker if c[0] == "run")
+    assert "--cap-drop" in run and "127.0.0.1::8000" in run
+
+    logs = client.get(f"/api/v1/products/{pid}/sandbox/logs")
+    assert logs.headers["x-content-type-options"] == "nosniff"
+    assert "Step 1/6" in logs.text and "abcdefghijklmnop" not in logs.text  # redacted
+
+    # The API test runs against the sandbox URL, read-only by default.
+    r = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "api", "options": {"maxSeconds": 10, "seed": 7}})
+    assert r.status_code == 201, r.text
+    assert r.json()["targetUrl"] == buggy_url
+    done = wait_run(client, r.json()["id"])
+    assert done["status"] in ("completed", "blocked"), done
+
+    stopped = client.delete(f"/api/v1/products/{pid}/sandbox").json()
+    assert stopped["sandbox"]["status"] == "stopped" and stopped["sandbox"]["url"] is None
+    assert any(c[:2] == ["rm", "--force"] for c in fake_docker)
+    r = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "api", "options": {}})
+    assert r.status_code == 409  # no target once stopped
+
+    assert client.delete(f"/api/v1/products/{pid}").status_code == 204
+    assert any(c[:2] == ["rmi", "--force"] for c in fake_docker)
+
+
+def test_unsupported_app_fails_with_reason(client, fake_docker, monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_autostart", False)
+    express = {"svc/package.json": json.dumps({"dependencies": {"express": "4"}, "scripts": {"test": "jest"}}), "svc/index.js": "x"}
+    pid = _register(client, express, checks="api")
+    wait_ready(client, pid)
+    r = client.post(f"/api/v1/products/{pid}/sandbox")
+    assert r.status_code == 200, r.text
+    product = _wait_sandbox(client, pid)
+    assert product["sandbox"]["status"] == "failed" and product["sandbox"]["needed"] is True
+    assert product["sandbox"]["detail"] == "No start script in package.json"
+    assert {s["key"]: s["status"] for s in product["assessment"]["steps"]}["build"] == "failed"
+    assert not any(c[0] == "build" for c in fake_docker)  # nothing was built or run
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_desktop_app_needs_no_sandbox(client, fake_docker):
+    pid = _register(client, {"bank/banking_app.py": "import tkinter as tk\nroot = tk.Tk()\n"}, checks="ui,api,performance")
+    product = wait_ready(client, pid)
+    time.sleep(0.5)
+    product = client.get(f"/api/v1/products/{pid}").json()
+    assert product["productType"] == "Desktop app"
+    assert product["sandbox"] == {**product["sandbox"], "needed": False, "status": "none"}
+    assert "Desktop app" in product["sandbox"]["detail"]
+    steps = {s["key"]: (s["status"], s["detail"]) for s in product["assessment"]["steps"]}
+    assert steps["build"] == ("skipped", "Not needed") and steps["test"] == ("skipped", "Nothing applies")
+    assert {c["status"] for c in product["assessment"]["checks"]} == {"skipped"}
+    assert not any(c[0] == "build" for c in fake_docker)  # not auto-started
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_deleting_product_mid_build_cancels_cleanly(client, fake_docker):
+    fake_docker.state["build_seconds"] = 10
+    pid = _register(client)
+    wait_ready(client, pid)
+    deadline = time.time() + 10
+    while client.get(f"/api/v1/products/{pid}").json()["sandbox"]["status"] != "building" and time.time() < deadline:
+        time.sleep(0.1)
+    started = time.time()
+    assert client.delete(f"/api/v1/products/{pid}").status_code == 204
+    # The build notices within a second or two, never starts a container, and the job ends without crashing.
+    time.sleep(2.5)
+    assert not any(c[0] == "run" for c in fake_docker)
+    assert time.time() - started < 8
+    from app.db import SessionLocal
+    from app.models import Job
+
+    with SessionLocal() as db:
+        assert db.query(Job).filter(Job.product_id == pid).count() == 0
+
+
+def test_expired_sandbox_is_stopped(client, fake_docker):
+    pid = _register(client)
+    wait_ready(client, pid)
+    assert _wait_sandbox(client, pid)["sandbox"]["status"] == "running"
+    from app.db import SessionLocal
+    from app.models import Sandbox, utcnow
+
+    with SessionLocal() as db:
+        db.get(Sandbox, pid).expires_at = utcnow()
+        db.commit()
+    sandbox._expire_once()
+    sb = client.get(f"/api/v1/products/{pid}").json()["sandbox"]
+    assert sb["status"] == "stopped" and sb["detail"] == "Stopped after time limit"
+    client.delete(f"/api/v1/products/{pid}")
+
+
+# ── Real Docker ──────────────────────────────────────────────────────────────
+@pytest.mark.docker
+def test_real_docker_build_and_run(client, monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_autostart", True)
+    docker.reset_status_cache()
+    if not docker.status()[0]:
+        pytest.skip("Docker is not available")
+    files = {
+        "app/requirements.txt": "fastapi==0.115.0\nuvicorn==0.32.0\n",
+        "app/main.py": "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/items/{item_id}')\ndef item(item_id: int):\n    return {'id': item_id}\n",
+    }
+    pid = _register(client, files)
+    wait_ready(client, pid)
+    product = _wait_sandbox(client, pid, timeout=600)
+    assert product["sandbox"]["status"] == "running", client.get(f"/api/v1/products/{pid}/sandbox/logs").text
+    import httpx
+
+    assert httpx.get(product["sandbox"]["url"] + "/openapi.json", timeout=5).status_code == 200
+    client.delete(f"/api/v1/products/{pid}/sandbox")
+    client.delete(f"/api/v1/products/{pid}")
+
+
+@pytest.mark.docker
+def test_real_docker_flask_in_subfolder_without_requirements(client, monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_autostart", True)
+    docker.reset_status_cache()
+    if not docker.status()[0]:
+        pytest.skip("Docker is not available")
+    files = {k: v for k, v in FLASK_IN_SUBFOLDER.items()}
+    files["Stress Management Chatbot/app.py"] = files["Stress Management Chatbot/app.py"].replace("import google.generativeai as genai\n", "")
+    pid = _register(client, files, checks="ui,api,performance")
+    product = wait_ready(client, pid)
+    assert product["productType"] == "Full-stack app"  # Flask + HTML templates
+    product = _wait_sandbox(client, pid, timeout=600)
+    assert product["sandbox"]["status"] == "running", client.get(f"/api/v1/products/{pid}/sandbox/logs").text
+    assert "Stress Management Chatbot" in product["sandbox"]["detail"]
+    import httpx
+
+    assert "Hi" in httpx.get(product["sandbox"]["url"] + "/", timeout=5).text
+    client.delete(f"/api/v1/products/{pid}/sandbox")
+    client.delete(f"/api/v1/products/{pid}")

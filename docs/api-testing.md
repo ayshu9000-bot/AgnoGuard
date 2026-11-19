@@ -1,0 +1,59 @@
+# API testing (Schemathesis)
+
+The API check sends generated requests to every endpoint in the app's OpenAPI spec and reports server crashes, responses that don't match the spec, undocumented status codes and missing validation.
+
+Tool: **Schemathesis 4.33.4** (pinned in `backend/pyproject.toml`). Code: `backend/app/testing/adapters/schemathesis_adapter.py`. UI: `RunApiTestDialog.tsx`, `TestRunPage.tsx`.
+
+## Where requests go
+
+To the **live URL** if one is set and authorised, otherwise to the **running sandbox** (`http://127.0.0.1:<port>`). No target → the check is blocked. Production → refused.
+
+## Finding the spec
+
+In this order; the first that works is used:
+
+1. A spec path or URL given in the options (URL must be on the target's host).
+2. The running app's own spec when discovery saw FastAPI (`/openapi.json`).
+3. The first spec file found in the repository.
+4. Probing the app: `/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/api/openapi.json`, `/docs/openapi.json`.
+
+No spec → the run ends **blocked** with an "unsupported" result. It is never reported as passed.
+
+## Options (Run dialog)
+
+| Option | Default | Limits |
+|---|---|---|
+| Depth (`maxSeconds`) | 120 s (Quick 30 · Standard 120 · Deep 300) | 10–900 s |
+| Skip paths (`excludePaths`) | none | regex, max 20 |
+| Include POST/PUT/PATCH/DELETE (`allowStateChanging`) | off | needs the approval tick; refused (422) without it |
+| `maxExamples` | 25 per operation | 1–200 |
+| `ratePerSecond` | 20 | 1–100 |
+| `requestTimeout` | 10 s | 1–60 |
+| `seed` | random, recorded in the summary | – |
+
+## How it runs
+
+Fixed argument list, no shell, minimal environment, in a temporary folder:
+`schemathesis run <spec> --checks all --max-examples N --max-time S --workers 1 --request-timeout T --rate-limit R/s --max-redirects 0 --report json,junit,ndjson --output-sanitize true --generation-database none --seed X` plus `--include-method GET/HEAD/OPTIONS` unless state-changing requests are approved.
+
+`PYTHONIOENCODING=utf-8` is set: without it Schemathesis crashes on Windows ("unknown encoding: utf-8:surrogateescape").
+
+## Results
+
+Each operation becomes one result per finding:
+
+| Field | From |
+|---|---|
+| name | `GET /items/{item_id} · Server error + Undocumented status code` |
+| status | `failed` / `passed` / `error` / `skipped` |
+| severity | Schemathesis' severity (critical/high/medium/low) |
+| expected, actual | Parsed from the failure (e.g. `Received: 500`) |
+| reproduction | A `curl` command |
+
+Summary: operations tested/total, test cases generated, unique failures, passed/failed/errors, seed, spec used, methods.
+
+Evidence (redacted, with SHA-256): JSON report, JUnit XML, NDJSON request/response events, tool log.
+
+## Verified
+
+Against the deliberately buggy test API (`backend/tests/targets/buggy_api.py`) running in a real Docker sandbox: 526 requests over 4 operations, found the 500 crash on `GET /items/{item_id}` (critical) and the schema violation on `GET /users/{user_id}` (high).

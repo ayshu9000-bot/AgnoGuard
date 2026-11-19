@@ -1,0 +1,227 @@
+"""Creates test runs, executes them on the job queue through adapters, and stores normalised results."""
+
+import logging
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from .. import assessments, audit, workspace
+from ..config import settings
+from ..db import SessionLocal
+from ..jobs import JobCancelled, enqueue, handler
+from ..models import Job, Product, TestResult, TestRun, utcnow
+from ..products.service import capabilities, effective_target, live_target
+from ..security import User
+from .adapters.base import Adapter, RunContext
+from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
+from .adapters.schemathesis_adapter import ApiTestOptions, SchemathesisAdapter
+
+log = logging.getLogger("agnoguard.testing")
+
+ADAPTERS: dict[str, Adapter] = {"api": SchemathesisAdapter(), "performance": LocustAdapter()}
+OPTIONS: dict[str, type[BaseModel]] = {"api": ApiTestOptions, "performance": PerformanceOptions}
+APPROVAL_MESSAGE = {"api": "Approval required for state-changing requests.", "performance": "Approval required for high load."}
+# Capability states from which a run may start. API testing may still discover a spec at runtime.
+STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}}
+ACTIVE = ("queued", "running")
+
+
+class RunRequestError(Exception):
+    def __init__(self, message: str, status_code: int = 409):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def create_run(db: Session, product: Product, capability: str, options: dict[str, Any], approved: bool, user: User) -> TestRun:
+    if capability not in ADAPTERS:
+        raise RunRequestError("Not available yet.")
+    cap = next((c for c in capabilities(product) if c["key"] == capability), None)
+    if cap is None or cap["status"] not in STARTABLE[capability]:
+        raise RunRequestError(cap["reason"] if cap and cap["reason"] else "Not ready.")
+    target = effective_target(product)
+    if target is None:
+        raise RunRequestError("Needs sandbox or live URL.")
+    if live_target(product) and product.target_environment == "production":
+        raise RunRequestError("Not allowed on production targets.")
+    try:
+        opts = OPTIONS[capability].model_validate(options)
+    except ValidationError as exc:
+        raise RunRequestError(exc.errors()[0]["msg"].replace("Value error, ", ""), 422) from exc
+    except ValueError as exc:  # cross-field checks (e.g. total request rate)
+        raise RunRequestError(str(exc), 422) from exc
+
+    # API: state-changing methods. Performance: load above the normal limits.
+    needs_approval = bool(opts.needs_approval()) if hasattr(opts, "needs_approval") else bool(getattr(opts, "allow_state_changing", False))
+    if needs_approval and not approved:
+        raise RunRequestError(APPROVAL_MESSAGE[capability], 422)
+
+    busy = db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.capability == capability, TestRun.status.in_(ACTIVE))).first()
+    if busy:
+        raise RunRequestError("A run is already in progress.")
+
+    current = assessments.latest(db, product.id)
+    run = TestRun(
+        product_id=product.id,
+        assessment_id=current.id if current and capability in current.checks else None,
+        capability=capability,
+        target_url=target,
+        options=opts.model_dump(by_alias=True),
+        approved_by=user.id if needs_approval else None,
+        owner_id=user.id,
+        status="queued",
+    )
+    db.add(run)
+    db.commit()
+    job = enqueue(db, "testing.run", user.id, product.id, {"runId": run.id})
+    run.job_id = job.id
+    db.commit()
+    return run
+
+
+AUTO_ORDER = ("api", "performance")
+def _auto_options() -> dict[str, dict[str, Any]]:
+    """Options for automatic runs, from backend/.env. Validated like any run, so values above the
+    no-approval limits are refused rather than run (auto-runs never carry an approval)."""
+    return {
+        "api": {"maxSeconds": settings.auto_api_seconds},
+        "performance": {"users": settings.auto_perf_users, "durationSeconds": settings.auto_perf_seconds},
+    }
+
+
+AUTO_OPTIONS: dict[str, dict[str, Any]] | None = None  # tests may override
+
+
+def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
+    """Start the next check of the latest assessment once the app can be reached.
+
+    Choosing an assessment type is the request to run its checks, so they start by themselves,
+    with default settings only: API read-only, performance at normal load. Anything that needs
+    approval (state-changing requests, high load) is never started automatically.
+    One check at a time, so a load test doesn't disturb an API test. Each check runs once per
+    assessment; "Run again" stays manual.
+    """
+    if not settings.auto_run_checks:
+        return None
+    current = assessments.latest(db, product.id)
+    if current is None:
+        return None
+    if db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.status.in_(ACTIVE))).first():
+        return None
+    info = assessments.describe(db, product, current)
+    for key in AUTO_ORDER:
+        check = next((c for c in info["checks"] if c["key"] == key), None)
+        if check is None or check["status"] != "ready" or check["run_id"]:
+            continue
+        try:
+            options = (AUTO_OPTIONS or _auto_options())[key]
+            run = create_run(db, product, key, dict(options), False, User(id=user_id, display_name="AgnoGuard"))
+        except RunRequestError as exc:
+            log.info("Auto-run of %s skipped for %s: %s", key, product.id, exc)
+            continue
+        audit.record(db, user_id, "testing.run.auto", "test_run", run.id, {"capability": key, "target": run.target_url})
+        return run
+    return None
+
+
+def autorun_safely(db: Session, product_id: str, user_id: str) -> None:
+    """For hooks in other jobs: never let auto-run break the caller."""
+    try:
+        product = db.get(Product, product_id)
+        if product is not None:
+            autorun(db, product, user_id)
+    except Exception:
+        log.exception("Auto-run failed for %s", product_id)
+
+
+def cancel_run(db: Session, run: TestRun) -> None:
+    if run.status not in ACTIVE:
+        raise RunRequestError("Run is not active.")
+    job = db.get(Job, run.job_id) if run.job_id else None
+    if job:
+        job.cancel_requested = True
+    if run.status == "queued":
+        run.status, run.status_detail, run.finished_at = "cancelled", "Cancelled", utcnow()
+        if job and job.status == "queued":
+            job.status, job.finished_at = "cancelled", utcnow()
+    db.commit()
+
+
+def _cancel_requested(job_id: str) -> bool:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        return bool(job and job.cancel_requested)
+
+
+@handler("testing.run")
+def execute(db: Session, job: Job) -> None:
+    run = db.get(TestRun, job.payload["runId"])
+    if run is None or run.status == "cancelled":
+        return
+    product = db.get(Product, run.product_id)
+    if product is None:
+        return
+
+    # A re-queued run (after a restart) starts clean.
+    db.execute(delete(TestResult).where(TestResult.run_id == run.id))
+    run.status, run.status_detail, run.started_at, run.error = "running", "Running", utcnow(), None
+    db.commit()
+
+    adapter = ADAPTERS[run.capability]
+    work = Path(tempfile.mkdtemp(prefix=f"agnoguard-{run.id}-"))
+    try:
+        root = workspace.product_dir(product.id) / product.source_root if product.source_root else None
+        ctx = RunContext(
+            run_id=run.id,
+            target_url=run.target_url,
+            options=run.options,
+            work_dir=work,
+            product_root=root,
+            discovery=product.discovery or {},
+            should_cancel=lambda: _cancel_requested(job.id),
+        )
+        outcome = adapter.run(ctx)
+    except Exception:
+        log.exception("Adapter crashed for run %s", run.id)
+        run.status, run.status_detail, run.error, run.finished_at = "error", "Tool error", "The testing tool failed unexpectedly.", utcnow()
+        db.commit()
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    for r in outcome.results:
+        db.add(
+            TestResult(
+                run_id=run.id,
+                product_id=product.id,
+                assessment_id=run.assessment_id,
+                capability=run.capability,
+                name=r.name[:300],
+                status=r.status,
+                severity=r.severity,
+                code=r.code,
+                description=r.description,
+                expected=r.expected,
+                actual=r.actual,
+                reproduction=r.reproduction,
+                evidence=r.evidence,
+                screenshot=r.screenshot,
+                error=r.error,
+                duration_ms=r.duration_ms,
+                tool_version=outcome.tool_version,
+            )
+        )
+    run.status = outcome.status
+    run.status_detail = outcome.detail
+    run.tool, run.tool_version = outcome.tool, outcome.tool_version
+    run.summary, run.metrics, run.artifacts = outcome.summary, outcome.metrics, outcome.artifacts
+    run.finished_at = utcnow()
+    db.commit()
+    audit.record(db, run.owner_id, "testing.run.finished", "test_run", run.id, {"status": run.status, "capability": run.capability})
+    if outcome.status == "cancelled":
+        raise JobCancelled()
+    autorun_safely(db, product.id, run.owner_id)  # next check in line, if any

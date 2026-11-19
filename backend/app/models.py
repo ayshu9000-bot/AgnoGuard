@@ -1,0 +1,179 @@
+import secrets
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(6)}"
+
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("prd"))
+    name: Mapped[str] = mapped_column(String(120))
+    environment: Mapped[str] = mapped_column(String(20), default="development")
+    risk_tier: Mapped[str] = mapped_column(String(10), default="tier_3")
+    source_type: Mapped[str] = mapped_column(String(10))  # zip | github
+    repository_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    repository_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # queued | processing | ready | failed
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    status_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_root: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    discovery: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    target_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    target_environment: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    target_authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    target_authorized_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    sandbox: Mapped["Sandbox | None"] = relationship(back_populates="product", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class Sandbox(Base):
+    """The product's app, built and running in an isolated Docker container. One per product."""
+
+    __tablename__ = "sandboxes"
+
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    # building | starting | running | failed | stopped
+    status: Mapped[str] = mapped_column(String(20), default="building")
+    detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    recipe: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    image: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    container: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    product: Mapped["Product"] = relationship(back_populates="sandbox")
+
+
+class Assessment(Base):
+    """One request to check a product: which checks to run and who gets the report."""
+
+    __tablename__ = "assessments"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("asm"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    checks: Mapped[list[str]] = mapped_column(JSON, default=list)
+    owner_email: Mapped[str] = mapped_column(String(254))
+    # Set by the policy engine (Phase 11). Never set by AI.
+    verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Job(Base):
+    """A unit of background work executed by the job runner (the queue)."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("job"))
+    type: Mapped[str] = mapped_column(String(50))
+    product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # queued | running | succeeded | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    target_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class Setting(Base):
+    """Key/value settings. Secret values are stored encrypted."""
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    encrypted: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TestRun(Base):
+    """One execution of one testing capability (UI, API or performance) against a product."""
+
+    __tablename__ = "test_runs"
+    __test__ = False  # not a pytest test class
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("run"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
+    assessment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    capability: Mapped[str] = mapped_column(String(20))  # ui | api | performance
+    # queued | running | completed | error | blocked | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    status_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    target_url: Mapped[str] = mapped_column(String(500))
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tool: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    tool_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    metrics: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    artifacts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TestResult(Base):
+    """A normalised test result — the same shape for every testing tool."""
+
+    __tablename__ = "test_results"
+    __test__ = False
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("res"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("test_runs.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[str] = mapped_column(String(32))
+    assessment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    capability: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(300))
+    # passed | failed | error | blocked | unsupported | inconclusive | skipped
+    status: Mapped[str] = mapped_column(String(20))
+    severity: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actual: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reproduction: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[list[str]] = mapped_column(JSON, default=list)
+    screenshot: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

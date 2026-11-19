@@ -1,0 +1,335 @@
+/**
+ * Domain models consumed from the AgnoGuard backend.
+ * These mirror the PROPOSED contract in docs/api-contract.md and must be reconciled
+ * with the real backend models once they are available.
+ */
+
+export type RunStatus =
+  | 'pending'
+  | 'planning'
+  | 'awaiting_approval'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'inconclusive';
+
+export const RUN_STATUSES = [
+  'pending',
+  'planning',
+  'awaiting_approval',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+  'inconclusive',
+] as const satisfies readonly RunStatus[];
+
+export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  'pending',
+  'planning',
+  'awaiting_approval',
+  'running',
+]);
+
+export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  'completed',
+  'failed',
+  'cancelled',
+  'inconclusive',
+]);
+
+/** Final Policy Engine decision. Missing evidence or failed tools must never yield 'pass'. */
+export type Verdict = 'pass' | 'fail' | 'inconclusive';
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+
+export type AssessmentType = 'testing' | 'security' | 'deployment_readiness' | 'full';
+
+export const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
+  testing: 'Testing',
+  security: 'Security',
+  deployment_readiness: 'Deployment readiness',
+  full: 'Full assessment',
+};
+
+export type RiskTier = 'tier_1' | 'tier_2' | 'tier_3';
+
+export interface Product {
+  id: string;
+  name: string;
+  productType: string;
+  environment: string;
+  riskTier: RiskTier;
+  repositoryUrl: string | null;
+  registeredAt: string;
+  sourceType: 'zip' | 'github';
+  status: ProductStatus;
+  statusDetail: string | null;
+  discovery: ProductDiscovery | null;
+  target: ProductTarget | null;
+  capabilities: Capability[];
+  /** Latest assessment: what the owner asked to check. */
+  assessment: ProductAssessment | null;
+  sandbox: ProductSandbox;
+}
+
+export interface ProductSandbox {
+  /** Docker can be used on this machine. */
+  available: boolean;
+  /** False for products with no web server (desktop apps, libraries). */
+  needed: boolean;
+  status: 'none' | 'building' | 'starting' | 'running' | 'failed' | 'stopped';
+  detail: string | null;
+  recipe: string | null;
+  url: string | null;
+  startedAt: string | null;
+  expiresAt: string | null;
+}
+
+export type CheckKey = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
+export type CheckGroup = 'testing' | 'security' | 'deployment';
+export type CheckStatus = 'waiting' | 'ready' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled';
+export type StepStatus = 'pending' | 'active' | 'done' | 'failed' | 'blocked' | 'skipped';
+
+export interface AssessmentCheck {
+  key: CheckKey;
+  label: string;
+  group: CheckGroup;
+  status: CheckStatus;
+  reason: string | null;
+  runId: string | null;
+}
+
+export interface AssessmentStep {
+  key: 'fetch' | 'analyse' | 'build' | 'test' | 'report' | 'email';
+  label: string;
+  status: StepStatus;
+  detail: string | null;
+}
+
+export interface ProductAssessment {
+  id: string;
+  status: 'preparing' | 'running' | 'needs-action' | 'complete';
+  verdict: Verdict | null;
+  ownerEmail: string;
+  createdAt: string;
+  checks: AssessmentCheck[];
+  steps: AssessmentStep[];
+  /** What is happening now, or what the user should do next. */
+  next: { message: string; tone: 'info' | 'success' | 'warning' | 'danger' };
+}
+
+export interface AssessmentInput {
+  checks: CheckKey[];
+  ownerEmail: string;
+}
+
+export type ProductStatus = 'queued' | 'processing' | 'ready' | 'failed';
+export type TargetEnvironment = 'development' | 'staging' | 'production';
+
+export interface ProductTarget {
+  url: string;
+  environment: TargetEnvironment;
+  authorizedAt: string;
+}
+
+export interface Capability {
+  key: 'ui' | 'api' | 'performance';
+  label: string;
+  status: 'ready' | 'needs-target' | 'needs-spec' | 'unavailable' | 'blocked';
+  reason: string | null;
+}
+
+export interface ProductDiscovery {
+  analyzedAt: string;
+  fileCount: number;
+  totalBytes: number;
+  truncated: boolean;
+  languages: Array<{ name: string; files: number; percent: number }>;
+  frameworks: string[];
+  applicationType: 'full-stack' | 'web-frontend' | 'backend-api' | 'library' | 'desktop' | 'unknown';
+  packageManagers: string[];
+  dependencyCounts: Record<string, number>;
+  startCommands: Array<{ command: string; source: string }>;
+  apiSpecs: Array<{ path: string; format: string; title: string; operations: number }>;
+  runtimeApiSpec: string | null;
+  testConfigs: Array<{ tool: string; path: string }>;
+  containerFiles: string[];
+  runnable: { status: 'blocked' | 'ready'; reason: string | null };
+}
+
+export interface RegisterGithubRequest extends AssessmentInput {
+  repositoryUrl: string;
+  name?: string;
+  environment: TargetEnvironment;
+  riskTier: RiskTier;
+}
+
+export interface SetTargetRequest {
+  url: string;
+  environment: TargetEnvironment;
+  authorized: boolean;
+}
+
+export type TestRunStatus = 'queued' | 'running' | 'completed' | 'error' | 'blocked' | 'cancelled';
+export type TestResultStatus = 'passed' | 'failed' | 'error' | 'blocked' | 'unsupported' | 'inconclusive' | 'skipped';
+
+export interface TestArtifact {
+  name: string;
+  kind: string;
+  label: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface TestRun {
+  id: string;
+  productId: string;
+  assessmentId: string | null;
+  capability: Capability['key'];
+  status: TestRunStatus;
+  statusDetail: string | null;
+  targetUrl: string;
+  options: Record<string, unknown>;
+  approvedBy: string | null;
+  tool: string | null;
+  toolVersion: string | null;
+  summary: Record<string, unknown> | null;
+  metrics: Record<string, unknown> | null;
+  artifacts: TestArtifact[];
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface TestResult {
+  id: string;
+  name: string;
+  capability: string;
+  status: TestResultStatus;
+  severity: Severity | null;
+  code: string | null;
+  description: string | null;
+  expected: string | null;
+  actual: string | null;
+  reproduction: string | null;
+  evidence: string[];
+  screenshot: string | null;
+  error: string | null;
+  durationMs: number | null;
+  toolVersion: string | null;
+  executedAt: string;
+}
+
+export interface TestRunDetail extends TestRun {
+  results: TestResult[];
+}
+
+export interface StartRunRequest {
+  capability: Capability['key'];
+  options: Record<string, unknown>;
+  approved: boolean;
+}
+
+/** Settings from backend/.env. Secrets appear only as set / not set. */
+export interface AppConfig {
+  maxUploadMb: number;
+  maxExtractedMb: number;
+  maxFiles: number;
+  githubTokenSet: boolean;
+  sandboxMemory: string;
+  sandboxCpus: string;
+  sandboxTtlMinutes: number;
+  sandboxBuildTimeoutS: number;
+  sandboxAutostart: boolean;
+  autoRunChecks: boolean;
+  autoApiSeconds: number;
+  autoPerfUsers: number;
+  autoPerfSeconds: number;
+}
+
+export interface AiSettings {
+  provider: 'openrouter' | 'anthropic';
+  providers?: Array<{ id: string; label: string }>;
+  model: string;
+  configured: boolean;
+  keyHint: string | null;
+  verified: boolean | null;
+  updatedAt: string | null;
+}
+
+export interface Assessment {
+  id: string;
+  productId: string;
+  productName: string;
+  assessmentType: AssessmentType;
+  status: RunStatus;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  verdict: Verdict | null;
+}
+
+export type AgentCategory = 'planning' | 'testing' | 'security' | 'deployment' | 'monitoring';
+export type AgentRuntimeState = 'idle' | 'running' | 'disabled' | 'unhealthy';
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  category: AgentCategory;
+  state: AgentRuntimeState;
+  currentObjective: string | null;
+  assessmentId: string | null;
+  productName: string | null;
+  startedAt: string | null;
+  lastEvent: string | null;
+}
+
+export interface Finding {
+  id: string;
+  title: string;
+  severity: Severity;
+  status: 'open' | 'resolved' | 'accepted_risk';
+  productId: string;
+  productName: string;
+  assessmentId: string;
+  source: string;
+  detectedAt: string;
+}
+
+export interface FindingsPage {
+  items: Finding[];
+  /** Total open findings across all pages, when the backend reports it. */
+  total: number;
+}
+
+export type ComponentHealth = 'operational' | 'degraded' | 'down' | 'unknown';
+
+export interface PlatformComponentStatus {
+  id: string;
+  name: string;
+  health: ComponentHealth;
+  detail: string | null;
+  checkedAt: string | null;
+}
+
+export interface CurrentUser {
+  id: string;
+  displayName: string;
+  email: string | null;
+  organizationName: string | null;
+  roles: string[];
+}
+
+export interface ListResponse<T> {
+  items: T[];
+  total?: number;
+}
+
+export interface CreateAssessmentRequest {
+  productId: string;
+  assessmentType: AssessmentType;
+  objectives: string[];
+}

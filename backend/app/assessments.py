@@ -1,0 +1,272 @@
+"""Assessments: what the owner asked to check, and where each check stands.
+
+States are derived from real product and run data every time they are read. Nothing here
+claims a check passed: checks that can't run yet are reported as blocked or skipped.
+"""
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .models import Assessment, Product, TestRun
+
+CHECKS: dict[str, tuple[str, str]] = {
+    # key: (label, group)
+    "ui": ("UI", "testing"),
+    "api": ("API", "testing"),
+    "performance": ("Performance", "testing"),
+    "security": ("Security", "security"),
+    "deployment": ("Deployment", "deployment"),
+}
+CHECK_ORDER = list(CHECKS)
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_NOT_BUILT = "Not available yet"
+_RUN_STATE = {"queued": "running", "running": "running", "completed": "done", "error": "failed", "blocked": "blocked", "cancelled": "cancelled"}
+_FINISHED = {"done", "failed", "skipped", "cancelled"}
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+
+def normalize_checks(checks: list[str]) -> list[str]:
+    picked = {c.strip().lower() for c in checks if c and c.strip()}
+    unknown = picked - set(CHECKS)
+    if unknown:
+        raise ValueError(f"Unknown check: {sorted(unknown)[0]}")
+    if not picked:
+        raise ValueError("Pick at least one check.")
+    return [c for c in CHECK_ORDER if c in picked]
+
+
+def normalize_email(email: str) -> str:
+    value = email.strip().lower()
+    if len(value) > 254 or not _EMAIL.match(value):
+        raise ValueError("Enter a valid email address.")
+    return value
+
+
+def create(db: Session, product: Product, checks: list[str], owner_email: str, user_id: str) -> Assessment:
+    assessment = Assessment(product_id=product.id, checks=checks, owner_email=owner_email, owner_id=user_id)
+    db.add(assessment)
+    db.commit()
+    return assessment
+
+
+def latest(db: Session, product_id: str) -> Assessment | None:
+    return db.scalars(
+        select(Assessment).where(Assessment.product_id == product_id).order_by(Assessment.created_at.desc()).limit(1)
+    ).first()
+
+
+def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, str | None]:
+    d = product.discovery or {}
+    app_type = d.get("applicationType")
+    is_library = app_type in ("library", "desktop")  # nothing serves web requests
+    no_server = "Desktop app · no web server" if app_type == "desktop" else "No web server"
+    sb = product.sandbox
+
+    if product.status in ("queued", "processing"):
+        return "waiting", "Waiting for analysis"
+    if product.status == "failed":
+        return "blocked", "Source failed"
+
+    if key == "ui":
+        if is_library:
+            return "skipped", no_server
+        if app_type == "backend-api":
+            return "skipped", "No web UI"
+        return "blocked", _NOT_BUILT
+    if key in ("api", "performance"):
+        if is_library:
+            return "skipped", no_server
+        if run is not None:
+            return _RUN_STATE.get(run.status, "blocked"), run.status_detail
+        live = product.target_url and product.target_authorized_at
+        if live and product.target_environment == "production":
+            return "blocked", "Production blocked"
+        if live or (sb and sb.status == "running"):
+            return "ready", None
+        if sb and sb.status in ("building", "starting"):
+            return "waiting", "Waiting for sandbox"
+        return "blocked", "Needs sandbox or live URL"
+    if key == "deployment":
+        if is_library:
+            return "skipped", no_server
+        return "blocked", _NOT_BUILT
+    return "blocked", _NOT_BUILT  # security
+
+
+def describe(db: Session, product: Product, assessment: Assessment) -> dict[str, Any]:
+    runs = db.scalars(
+        select(TestRun).where(TestRun.assessment_id == assessment.id).order_by(TestRun.created_at.desc())
+    ).all()
+    latest_run: dict[str, TestRun] = {}
+    for r in runs:
+        latest_run.setdefault(r.capability, r)
+
+    checks = []
+    for key in assessment.checks:
+        label, group = CHECKS[key]
+        run = latest_run.get(key)
+        status, reason = _check_state(key, product, run)
+        checks.append({"key": key, "label": label, "group": group, "status": status, "reason": reason, "run_id": run.id if run else None})
+
+    states = [c["status"] for c in checks]
+    if product.status in ("queued", "processing"):
+        overall = "preparing"
+    elif "running" in states:
+        overall = "running"
+    elif all(s in _FINISHED for s in states):
+        overall = "complete"
+    else:
+        overall = "needs-action"
+
+    steps = _steps(product, states, needs_app=any(c["key"] in _RUNTIME and c["status"] != "skipped" for c in checks))
+    return {
+        "id": assessment.id,
+        "status": overall,
+        "verdict": assessment.verdict,
+        "owner_email": assessment.owner_email,
+        "created_at": _utc(assessment.created_at),
+        "checks": checks,
+        "steps": steps,
+        "next": _next(product, checks, steps),
+    }
+
+
+def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, Any]]) -> dict[str, str]:
+    """One plain sentence: what is happening now, or what the user should do. Never silent."""
+
+    def say(message: str, tone: str = "info") -> dict[str, str]:
+        return {"message": message, "tone": tone}
+
+    if product.status in ("queued", "processing"):
+        return say(f"{product.status_detail or 'Preparing'} the source…")
+    if product.status == "failed":
+        return say(f"Couldn't get the source: {product.status_detail}. Fix the repository or link, then add the product again.", "danger")
+
+    by = {c["key"]: c for c in checks}
+    running = [c["label"] for c in checks if c["status"] == "running"]
+    if running:
+        return say(f"Running the {', '.join(running)} check{'s' if len(running) > 1 else ''}. This page updates by itself.")
+
+    build = next(s for s in steps if s["key"] == "build")
+    if build["status"] == "active":
+        return say("Building and starting the app in the sandbox. Checks start by themselves when it's ready.")
+    ready = [c["label"] for c in checks if c["status"] == "ready"]
+    if ready:
+        return say(f"Ready: click Run on {' and '.join(ready)}.")
+    if build["status"] == "failed":
+        return say(f"The app couldn't be started: {build['detail']}. Open Logs on the Sandbox card, or add a Live URL.", "danger")
+    if build["status"] == "blocked":
+        return say(f"{build['detail']}. Start Docker Desktop, then click Start on the Sandbox card. Or add a Live URL.", "warning")
+    if any(c["status"] == "blocked" and c["reason"] == "Needs sandbox or live URL" for c in checks):
+        sb = product.sandbox
+        why = f" ({sb.detail})" if sb and sb.status == "stopped" and sb.detail else ""
+        return say(f"The sandbox isn't running{why}. Click Start on the Sandbox card to continue.", "warning")
+
+    failed = [c["label"] for c in checks if c["status"] == "failed"]
+    if failed:
+        return say(f"The {', '.join(failed)} check hit a tool error. Open the run for details, then run it again.", "danger")
+    if all(c["status"] == "skipped" for c in checks):
+        reason = checks[0]["reason"] if checks else "Nothing applies"
+        return say(f"Nothing to test here: {reason}.", "warning")
+    later = [c["label"] for c in checks if c["reason"] == _NOT_BUILT]
+    done = [c for c in checks if c["status"] in ("done", "cancelled") or c["run_id"]]
+    tail = f" {', '.join(later)} {'are' if len(later) > 1 else 'is'} not available yet." if later else ""
+    if done:
+        return say(f"Finished the checks that can run. Open each run below for results.{tail}", "success")
+    blocked = [f"{c['label']}: {c['reason']}" for c in checks if c["status"] == "blocked" and c["key"] in by]
+    return say("Nothing can run yet. " + "; ".join(blocked) + ".", "warning")
+
+
+_RUNTIME = {"ui", "api", "performance", "deployment"}  # checks that need the app running
+
+
+def _steps(product: Product, states: list[str], needs_app: bool = True) -> list[dict[str, Any]]:
+    detail = product.status_detail or ""
+    fetched = bool(product.source_root)
+
+    def step(key: str, label: str, status: str, detail: str | None = None) -> dict[str, Any]:
+        return {"key": key, "label": label, "status": status, "detail": detail}
+
+    if product.status == "queued":
+        fetch, analyse = step("fetch", "Fetch", "pending"), step("analyse", "Analyse", "pending")
+    elif product.status == "processing":
+        analysing = detail == "Analysing"
+        fetch = step("fetch", "Fetch", "done" if analysing else "active", None if analysing else detail)
+        analyse = step("analyse", "Analyse", "active" if analysing else "pending")
+    elif product.status == "failed":
+        fetch = step("fetch", "Fetch", "done" if fetched else "failed", None if fetched else product.status_detail)
+        analyse = step("analyse", "Analyse", "failed" if fetched else "pending", product.status_detail if fetched else None)
+    else:
+        fetch, analyse = step("fetch", "Fetch", "done"), step("analyse", "Analyse", "done")
+
+    ready = product.status == "ready"
+    sb = product.sandbox
+    if not ready:
+        build = step("build", "Build", "pending")
+    elif not needs_app:
+        build = step("build", "Build", "skipped", "Not needed")
+    elif product.target_url and product.target_authorized_at:
+        build = step("build", "Build", "skipped", "Live URL used")
+    elif sb and sb.status in ("building", "starting"):
+        build = step("build", "Build", "active", sb.detail)
+    elif sb and sb.status == "running":
+        build = step("build", "Build", "done", "Running")
+    elif sb and sb.status == "failed":
+        build = step("build", "Build", "failed", sb.detail)
+    else:
+        from .sandbox import docker  # late import keeps this module light for tests
+
+        available, why = docker.status()
+        build = step("build", "Build", "pending", "Stopped" if sb else "Not started") if available else step("build", "Build", "blocked", why)
+
+    if not ready:
+        test = step("test", "Run checks", "pending")
+    elif states and all(s == "skipped" for s in states):
+        test = step("test", "Run checks", "skipped", "Nothing applies")
+    elif "running" in states:
+        test = step("test", "Run checks", "active")
+    elif all(s in _FINISHED for s in states):
+        test = step("test", "Run checks", "done")
+    elif "ready" in states:
+        test = step("test", "Run checks", "pending", "Ready to run")
+    else:
+        test = step("test", "Run checks", "blocked", "Nothing can run yet")
+
+    return [
+        fetch,
+        analyse,
+        build,
+        test,
+        step("report", "Report", "pending", _NOT_BUILT),
+        step("email", "Email", "pending", _NOT_BUILT),
+    ]
+
+
+# Legacy shape for the Overview's "Recent assessments" table.
+_OVERVIEW_STATUS = {"preparing": "planning", "running": "running", "needs-action": "pending", "complete": "completed"}
+
+
+def overview_row(db: Session, product: Product, assessment: Assessment) -> dict[str, Any]:
+    info = describe(db, product, assessment)
+    groups = {CHECKS[c][1] for c in assessment.checks}
+    kind = "full" if len(groups) > 1 else {"testing": "testing", "security": "security", "deployment": "deployment_readiness"}[groups.pop()]
+    created = info["created_at"]
+    return {
+        "id": assessment.id,
+        "productId": product.id,
+        "productName": product.name,
+        "assessmentType": kind,
+        "status": _OVERVIEW_STATUS[info["status"]],
+        "createdAt": created,
+        "startedAt": created,
+        "completedAt": None,
+        "verdict": assessment.verdict,
+    }

@@ -1,0 +1,320 @@
+import secrets
+import zipfile
+from datetime import UTC
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import PlainTextResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import assessments, audit, workspace
+from ..config import settings
+from ..db import get_db
+from ..jobs import enqueue
+from ..models import Job, Product, TestRun, utcnow
+from ..testing import evidence
+from ..products.intake import IntakeError, parse_github_url
+from ..products.service import APP_TYPE_LABELS, capabilities, validate_target_url
+from ..schemas import (
+    AssessmentIn,
+    AssessmentOut,
+    Environment,
+    GitHubProductIn,
+    ListResponse,
+    ProductOut,
+    RiskTier,
+    SandboxOut,
+    TargetIn,
+    TargetOut,
+)
+from ..sandbox import docker
+from ..sandbox import service as sandbox
+from ..security import User, current_user
+from ..testing.service import autorun_safely
+
+router = APIRouter(prefix="/products", tags=["products"])
+
+_CHUNK = 1024 * 1024
+
+
+def _unprocessable(message: str) -> HTTPException:
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+
+
+def to_out(db: Session, p: Product) -> ProductOut:
+    d = p.discovery or {}
+    target = None
+    if p.target_url and p.target_authorized_at and p.target_environment:
+        authorized_at = p.target_authorized_at
+        if authorized_at.tzinfo is None:
+            authorized_at = authorized_at.replace(tzinfo=UTC)
+        target = TargetOut(url=p.target_url, environment=p.target_environment, authorized_at=authorized_at)
+    registered = p.registered_at if p.registered_at.tzinfo else p.registered_at.replace(tzinfo=UTC)
+    return ProductOut(
+        id=p.id,
+        name=p.name,
+        product_type=APP_TYPE_LABELS.get(d.get("applicationType", ""), "Analysing…" if p.status != "failed" else "—"),
+        environment=p.environment,
+        risk_tier=p.risk_tier,
+        repository_url=p.repository_url,
+        registered_at=registered,
+        source_type=p.source_type,
+        status=p.status,
+        status_detail=p.status_detail,
+        discovery=p.discovery,
+        target=target,
+        capabilities=capabilities(p),
+        assessment=_assessment_out(db, p),
+        sandbox=sandbox_out(p),
+    )
+
+
+def _utc(dt):
+    return dt.replace(tzinfo=UTC) if dt is not None and dt.tzinfo is None else dt
+
+
+def sandbox_out(p: Product) -> SandboxOut:
+    available, why = docker.status()
+    sb = p.sandbox
+    app_type = (p.discovery or {}).get("applicationType")
+    needed = app_type not in sandbox.NO_WEB_SERVER
+    if not needed and (sb is None or sb.status != "running"):
+        reason = "Desktop app · no web server to run" if app_type == "desktop" else "No web server to run"
+        return SandboxOut(available=available, needed=False, status="none", detail=reason, recipe=None, url=None, started_at=None, expires_at=None)
+    if sb is None:
+        return SandboxOut(available=available, needed=True, status="none", detail=None if available else why, recipe=None, url=None, started_at=None, expires_at=None)
+    return SandboxOut(
+        available=available,
+        needed=needed,
+        status=sb.status,
+        detail=sb.detail,
+        recipe=sb.recipe,
+        url=sb.url if sb.status == "running" else None,
+        started_at=_utc(sb.started_at),
+        expires_at=_utc(sb.expires_at),
+    )
+
+
+def _assessment_out(db: Session, p: Product) -> AssessmentOut | None:
+    a = assessments.latest(db, p.id)
+    return AssessmentOut.model_validate(assessments.describe(db, p, a)) if a else None
+
+
+def get_owned(db: Session, product_id: str, user: User) -> Product:
+    product = db.get(Product, product_id)
+    if product is None or product.owner_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
+    return product
+
+
+@router.get("", response_model=ListResponse[ProductOut])
+def list_products(db: Session = Depends(get_db), user: User = Depends(current_user)) -> ListResponse[ProductOut]:
+    rows = db.scalars(select(Product).where(Product.owner_id == user.id).order_by(Product.registered_at.desc())).all()
+    return ListResponse(items=[to_out(db, p) for p in rows], total=len(rows))
+
+
+@router.get("/{product_id}", response_model=ProductOut)
+def get_product(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    return to_out(db, get_owned(db, product_id, user))
+
+
+@router.post("/zip", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
+async def register_zip(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    name: Annotated[str, Form(min_length=1, max_length=120)],
+    checks: Annotated[str, Form(max_length=100, description="Comma separated, e.g. api,security")],
+    owner_email: Annotated[str, Form(alias="ownerEmail", max_length=254)],
+    environment: Annotated[Environment, Form()] = "development",
+    risk_tier: Annotated[RiskTier, Form(alias="riskTier")] = "tier_3",
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> ProductOut:
+    try:
+        picked = assessments.normalize_checks(checks.split(","))
+        email = assessments.normalize_email(owner_email)
+    except ValueError as exc:
+        raise _unprocessable(str(exc)) from exc
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise _unprocessable("Upload a .zip file.")
+
+    limit = settings.max_upload_mb * 1024 * 1024
+    upload_path = settings.uploads_dir / f"{secrets.token_hex(12)}.zip"
+    size = 0
+    try:
+        with open(upload_path, "wb") as out:
+            while chunk := await file.read(_CHUNK):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File is larger than {settings.max_upload_mb} MB.")
+                out.write(chunk)
+        if size == 0 or not zipfile.is_zipfile(upload_path):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a valid ZIP file.")
+    except HTTPException:
+        upload_path.unlink(missing_ok=True)
+        raise
+
+    product = Product(
+        name=name.strip(),
+        environment=environment,
+        risk_tier=risk_tier,
+        source_type="zip",
+        owner_id=user.id,
+        status="queued",
+        status_detail="Queued",
+    )
+    db.add(product)
+    db.commit()
+    assessment = assessments.create(db, product, picked, email, user.id)
+    enqueue(db, "product.intake", user.id, product.id, {"source": "zip", "uploadPath": str(upload_path)})
+    audit.record(db, user.id, "product.register", "product", product.id, {"source": "zip", "bytes": size}, request)
+    audit.record(db, user.id, "assessment.create", "assessment", assessment.id, {"checks": picked}, request)
+    return to_out(db, product)
+
+
+@router.post("/github", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
+def register_github(
+    body: GitHubProductIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> ProductOut:
+    try:
+        repo = parse_github_url(body.repository_url)
+        picked = assessments.normalize_checks(list(body.checks))
+    except (IntakeError, ValueError) as exc:
+        raise _unprocessable(str(exc)) from exc
+
+    product = Product(
+        name=(body.name or repo.repo).strip(),
+        environment=body.environment,
+        risk_tier=body.risk_tier,
+        source_type="github",
+        repository_url=repo.url,
+        repository_ref=repo.ref,
+        owner_id=user.id,
+        status="queued",
+        status_detail="Queued",
+    )
+    db.add(product)
+    db.commit()
+    assessment = assessments.create(db, product, picked, body.owner_email, user.id)
+    enqueue(db, "product.intake", user.id, product.id, {"source": "github", "owner": repo.owner, "repo": repo.repo, "ref": repo.ref})
+    audit.record(db, user.id, "product.register", "product", product.id, {"source": "github", "url": repo.url}, request)
+    audit.record(db, user.id, "assessment.create", "assessment", assessment.id, {"checks": picked}, request)
+    return to_out(db, product)
+
+
+@router.post("/{product_id}/assessments", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
+def new_assessment(
+    product_id: str,
+    body: AssessmentIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    try:
+        picked = assessments.normalize_checks(list(body.checks))
+    except ValueError as exc:
+        raise _unprocessable(str(exc)) from exc
+    assessment = assessments.create(db, product, picked, body.owner_email, user.id)
+    audit.record(db, user.id, "assessment.create", "assessment", assessment.id, {"checks": picked}, request)
+    sandbox.maybe_autostart(db, product, user.id)
+    autorun_safely(db, product.id, user.id)  # app already reachable: start right away
+    return to_out(db, product)
+
+
+@router.post("/{product_id}/sandbox", response_model=ProductOut)
+def start_sandbox(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    try:
+        sandbox.start(db, product, user.id)
+    except sandbox.SandboxError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    audit.record(db, user.id, "sandbox.start", "product", product.id, request=request)
+    return to_out(db, product)
+
+
+@router.delete("/{product_id}/sandbox", response_model=ProductOut)
+def stop_sandbox(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    sandbox.stop(db, product)
+    audit.record(db, user.id, "sandbox.stop", "product", product.id, request=request)
+    return to_out(db, product)
+
+
+@router.get("/{product_id}/sandbox/logs", response_class=PlainTextResponse)
+def sandbox_logs(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> PlainTextResponse:
+    product = get_owned(db, product_id, user)
+    # Plain text with nosniff: app output is never rendered as HTML.
+    return PlainTextResponse(sandbox.logs(product), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/{product_id}/rediscover", response_model=ProductOut)
+def rediscover(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    if product.status in ("queued", "processing"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Already in progress.")
+    if not product.source_root:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No source to analyse.")
+    product.status, product.status_detail = "queued", "Queued"
+    db.commit()
+    enqueue(db, "product.discover", user.id, product.id)
+    audit.record(db, user.id, "product.rediscover", "product", product.id, request=request)
+    return to_out(db, product)
+
+
+@router.put("/{product_id}/target", response_model=ProductOut)
+def set_target(
+    product_id: str,
+    body: TargetIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    try:
+        url = validate_target_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    product.target_url = url
+    product.target_environment = body.environment
+    product.target_authorized_at = utcnow()
+    product.target_authorized_by = user.id
+    db.commit()
+    audit.record(db, user.id, "product.target.authorize", "product", product.id, {"url": url, "environment": body.environment}, request)
+    autorun_safely(db, product.id, user.id)
+    return to_out(db, product)
+
+
+@router.delete("/{product_id}/target", response_model=ProductOut)
+def clear_target(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    product.target_url = product.target_environment = product.target_authorized_at = product.target_authorized_by = None
+    db.commit()
+    audit.record(db, user.id, "product.target.remove", "product", product.id, request=request)
+    sandbox.maybe_autostart(db, product, user.id)
+    return to_out(db, product)
+
+
+@router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_product(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> None:
+    product = get_owned(db, product_id, user)
+    if product.status in ("queued", "processing"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Wait until processing finishes.")
+    runs = db.scalars(select(TestRun).where(TestRun.product_id == product.id)).all()
+    if any(r.status in ("queued", "running") for r in runs):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cancel running tests first.")
+    run_ids = [r.id for r in runs]
+    sandbox.stop(db, product)
+    for job in db.scalars(select(Job).where(Job.product_id == product.id)):
+        db.delete(job)
+    db.delete(product)  # results and runs cascade in the database
+    db.commit()
+    workspace.remove_product_dir(product_id)
+    sandbox.destroy(product_id)
+    for run_id in run_ids:
+        evidence.remove_run(run_id)
+    audit.record(db, user.id, "product.delete", "product", product_id, {"name": product.name}, request)

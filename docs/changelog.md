@@ -1,0 +1,49 @@
+# Changelog
+
+Newest first. Every change adds a line here and updates the matching doc.
+
+## 2026-11-19
+
+### Docs
+- New [production-readiness.md](production-readiness.md): readiness by use, limitations, prioritised improvements, checklist.
+
+### Checks start by themselves; the card says what to do
+Users reported testing "stopping in the middle". Cause: the flow waited for a manual **Run** after Build, and blocked states didn't say what to do.
+- Checks now start automatically once the app is reachable: API, then Performance, one at a time, safe defaults only, once per assessment. → [assessments.md](assessments.md#automatic-runs)
+- New message line at the top of the Assessment card (`assessment.next`): what's happening or the exact next action. → [workflow.md](workflow.md#the-message-line)
+- New [user-guide.md](user-guide.md) with a "when it doesn't move" table.
+- Plain PHP sites (`index.php`) are recognised as web apps and run on Apache (`php:8.3.14-apache`, no database). Laravel is reported as not supported yet. → [sandbox.md](sandbox.md)
+- Verified live: a PHP shop from GitHub went Fetch → Analyse → Build (90 s) → API (blocked: no spec) → Performance (570 requests, p95 44 ms, 0 errors) with no clicks.
+
+### Apps in subfolders, Flask, desktop apps
+Found with two real repos: a Flask chatbot in a subfolder without `requirements.txt` ("Can't tell how to start this app"), and a Tkinter desktop program (shown as "Library" with a red Build step).
+- Discovery reads Python `import` lines: Flask, Streamlit and GUI toolkits are recognised without a requirements file. New app type `desktop`. A backend serving HTML templates counts as full-stack. → [product-intake.md](product-intake.md)
+- Sandbox finds the app's folder (root or a subfolder up to two levels deep) and builds from there. New recipes: Flask, Streamlit, static HTML site. Without `requirements.txt`, packages are taken from imports (mapped to pip names). → [sandbox.md](sandbox.md)
+- Desktop apps and libraries: checks skipped with a clear reason, no sandbox started, Sandbox card shows "Not needed", Build and Run checks steps show "skipped" instead of red/green. → [assessments.md](assessments.md)
+- Verified live: the Flask chatbot now builds and runs (home page 200; performance 146 requests, p95 58 ms, 0 errors; API honestly blocked: Flask has no OpenAPI spec).
+
+### Phase 6: performance testing (Locust)
+- Added Locust 2.47.0 (pinned) and `LocustAdapter` with AgnoGuard's own GET-only locustfile, endpoint choice from the API spec, load limits, approval above normal load, safety stop at > 50% errors. → [performance-testing.md](performance-testing.md)
+- Performance check is now runnable from the Assessment card ("Run" → load preset, paths, p95 threshold). Run page shows requests, req/s, p95, error rate and a per-endpoint table.
+- Approval is now decided per check by its options (`needs_approval()`), so API and performance share one rule.
+
+### Add-product flow
+- GitHub links: accept links without `https://`, with `www.`, `.git`, `git@github.com:`, query strings, and links to a branch, folder or file. A folder link analyses just that folder. → [product-intake.md](product-intake.md)
+- Clear errors: empty repository ("Push some code to it first"), wrong branch (lists the real branches), GitHub hourly limit (with the time to retry). Previously an empty repo showed "Branch or tag 'main' not found".
+- The "Type" step is back to one choice (Full assessment, Testing, Security, Deployment readiness) instead of ticking UI/API/Performance separately. → [assessments.md](assessments.md)
+
+### Sandbox fixes
+- Deleting a product while its sandbox builds now cancels the build cleanly (previously the job crashed).
+- Containers carry an instance label; startup cleanup only removes this installation's containers (a test run could previously remove real sandboxes).
+- New setting `AGNOGUARD_SANDBOX_AUTOSTART`; off during tests.
+- Docker calls get `ProgramFiles`/`ProgramData` and the CLI folder on PATH (fixes "buildx missing" and "docker-credential-desktop not found").
+
+### Phase 5: sandbox (Docker)
+- Build recipes (repo Dockerfile, generated Node and Python), locked-down containers, health check, 30-minute lifetime, logs, cleanup. API and performance checks use the sandbox URL when no live URL is set. → [sandbox.md](sandbox.md)
+- Verified with Docker 29.9.3: real build in ~10 s, container limits confirmed with `docker inspect`.
+
+### Phase 4: assessments and the new flow
+- Add product became three steps (source, type, owner email). New `assessments` table; product page shows progress steps and per-check states; "Live URL" is now optional. → [assessments.md](assessments.md), [workflow.md](workflow.md)
+
+### Phase 3: API testing (Schemathesis)
+- Schemathesis 4.33.4 adapter, evidence store, run page. → [api-testing.md](api-testing.md)

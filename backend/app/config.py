@@ -1,0 +1,76 @@
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Configuration. Override with AGNOGUARD_* environment variables or backend/.env."""
+
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_prefix="AGNOGUARD_", extra="ignore")
+
+    data_dir: Path = BACKEND_DIR / "data"
+    allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    # AI model (used by UI testing and the Testing Agent). Set the key in backend/.env only.
+    ai_provider: Literal["openrouter", "anthropic"] = "openrouter"
+    ai_model: str = ""  # empty = the provider's default (see ai_settings.DEFAULT_MODELS)
+    ai_api_key: SecretStr | None = None
+
+    # GitHub: a token allows private repos and raises the download limit (60 -> 5000 per hour).
+    github_token: SecretStr | None = None
+
+    # Product intake limits
+    max_upload_mb: int = 200
+    max_extracted_mb: int = 1024
+    max_files: int = 50_000
+    max_compression_ratio: int = 200
+    github_timeout_s: float = 60.0
+
+    # Automatic test runs (safe defaults; stronger runs are started by hand with approval)
+    auto_api_seconds: int = 120
+    auto_perf_users: int = 10
+    auto_perf_seconds: int = 60
+
+    worker_threads: int = 2
+
+    # Sandbox (Docker). Untrusted product code only ever runs inside these limits.
+    docker_path: str | None = None  # auto-detected when unset
+    sandbox_memory: str = "1g"
+    sandbox_cpus: str = "1.0"
+    sandbox_pids: int = 256
+    sandbox_ttl_minutes: int = 30
+    sandbox_build_timeout_s: int = 900
+    sandbox_health_timeout_s: int = 120
+    sandbox_autostart: bool = True  # start the sandbox when an assessment needs a running app
+    auto_run_checks: bool = True  # start ready checks (safe defaults only) when the app can be reached
+
+    @property
+    def database_url(self) -> str:
+        return f"sqlite:///{(self.data_dir / 'agnoguard.db').as_posix()}"
+
+    @property
+    def workspaces_dir(self) -> Path:
+        return self.data_dir / "workspaces"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def sandbox_dir(self) -> Path:
+        return self.data_dir / "sandbox"
+
+    @property
+    def secret_key_file(self) -> Path:
+        return self.data_dir / "secret.key"
+
+    def ensure_dirs(self) -> None:
+        for d in (self.data_dir, self.workspaces_dir, self.uploads_dir, self.sandbox_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()

@@ -1,0 +1,88 @@
+# API contract
+
+Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Interactive docs: `http://127.0.0.1:8000/docs`.
+
+## Conventions
+
+| Topic | Rule |
+|---|---|
+| Field names | camelCase in JSON |
+| Lists | `{ "items": [...], "total": n }` |
+| Errors | `{ "detail": "message" }`; validation errors `{ "detail": [{ "msg": ... }] }` |
+| Status codes | 201 created · 204 deleted · 404 not found or not yours · 409 conflict (busy, not ready, blocked) · 413 too large · 422 invalid input or approval missing |
+| Writes | Must send header `X-AgnoGuard-Client: web` (403 otherwise) |
+| Times | ISO 8601, UTC |
+| Endpoint registry | Every path the UI uses is in `frontend/src/api/endpoints.ts` |
+
+## Platform
+
+| Method & path | Returns |
+|---|---|
+| `GET /me` | Current user (local admin) |
+| `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
+| `GET /assessments` | Recent assessments (Overview shape: `assessmentType`, `status`, `verdict`) |
+| `GET /agents`, `GET /findings` | Empty lists until later phases |
+
+## Products
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /products` | – | `items: Product[]` |
+| `GET /products/{id}` | – | `Product` |
+| `POST /products/github` | `{ repositoryUrl, name?, environment, riskTier, checks[], ownerEmail }` | `Product` (201) |
+| `POST /products/zip` | multipart: `file`, `name`, `environment`, `riskTier`, `checks` (comma separated), `ownerEmail` | `Product` (201) |
+| `POST /products/{id}/rediscover` | – | `Product` |
+| `POST /products/{id}/assessments` | `{ checks[], ownerEmail }` | `Product` (201) |
+| `PUT /products/{id}/target` | `{ url, environment, authorized: true }` | `Product` |
+| `DELETE /products/{id}/target` | – | `Product` |
+| `POST /products/{id}/sandbox` | – | `Product` (409 if Docker unavailable, source not ready or already building) |
+| `DELETE /products/{id}/sandbox` | – | `Product` |
+| `GET /products/{id}/sandbox/logs` | – | plain text |
+| `DELETE /products/{id}` | – | 204 (409 while processing or while a test runs) |
+
+`checks` values: `ui`, `api`, `performance`, `security`, `deployment`. `environment`: `development`, `staging`, `production`. `riskTier`: `tier_1`, `tier_2`, `tier_3`.
+
+### Product
+
+```jsonc
+{
+  "id": "prd_…", "name": "shop", "productType": "API service",
+  "environment": "development", "riskTier": "tier_3",
+  "repositoryUrl": "https://github.com/o/r", "sourceType": "github",
+  "status": "ready", "statusDetail": null, "registeredAt": "…",
+  "discovery": { /* see product-intake.md */ },
+  "target": { "url": "…", "environment": "staging", "authorizedAt": "…" } | null,
+  "capabilities": [{ "key": "api", "label": "API", "status": "ready", "reason": null }],
+  "assessment": {
+    "id": "asm_…", "status": "needs-action", "verdict": null, "ownerEmail": "…", "createdAt": "…",
+    "checks": [{ "key": "api", "label": "API", "group": "testing", "status": "ready", "reason": null, "runId": null }],
+    "steps":  [{ "key": "build", "label": "Build", "status": "done", "detail": "Running" }],
+    "next":   { "message": "Running the API check. This page updates by itself.", "tone": "info" }
+  } | null,
+  "sandbox": { "available": true, "needed": true, "status": "running", "detail": null, "recipe": "python",
+               "url": "http://127.0.0.1:55165", "startedAt": "…", "expiresAt": "…" }
+}
+```
+
+## Test runs
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `POST /products/{id}/test-runs` | `{ capability: "api" \| "performance", options: {...}, approved: bool }` | `TestRun` (201) |
+| `GET /products/{id}/test-runs` | – | latest 50 |
+| `GET /test-runs/{id}` | – | `TestRun` + `results[]` |
+| `POST /test-runs/{id}/cancel` | – | `TestRun` |
+| `GET /test-runs/{id}/artifacts/{name}` | – | file download |
+
+Options: API → see [api-testing.md](api-testing.md); performance → see [performance-testing.md](performance-testing.md).
+
+`TestRun.status`: `queued`, `running`, `completed`, `error`, `blocked`, `cancelled`. `TestResult.status`: `passed`, `failed`, `error`, `blocked`, `unsupported`, `inconclusive`, `skipped`.
+
+## Settings
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /settings/ai` | – | provider, model, `configured`, masked `keyHint`, `verified` |
+| `PUT /settings/ai` | `{ provider, model, apiKey? }` | same |
+| `POST /settings/ai/test` | – | `{ ok, message }` |
+| `DELETE /settings/ai` | – | same (key removed) |

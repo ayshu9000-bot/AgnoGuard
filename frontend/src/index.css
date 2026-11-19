@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 17% 97%;
+    --foreground: 222 39% 12%;
+    --sidebar: 0 0% 100%;
+    --card: 0 0% 100%;
+    --muted: 220 14% 95%;
+    --muted-foreground: 220 9% 44%;
+    --border: 220 13% 90%;
+    --input: 220 13% 85%;
+    --ring: 217 72% 45%;
+    --primary: 219 68% 32%;
+    --primary-foreground: 0 0% 100%;
+    --accent: 176 56% 33%;
+    --accent-foreground: 0 0% 100%;
+    --success: 152 57% 32%;
+    --warning: 33 92% 40%;
+    --danger: 0 70% 48%;
+    --info: 211 78% 45%;
+    --radius: 0.5rem;
+    color-scheme: light;
+  }
+
+  .dark {
+    --background: 222 30% 8%;
+    --foreground: 220 20% 92%;
+    --sidebar: 222 30% 9%;
+    --card: 222 28% 11%;
+    --muted: 222 22% 16%;
+    --muted-foreground: 220 12% 62%;
+    --border: 222 20% 20%;
+    --input: 222 18% 27%;
+    --ring: 214 85% 60%;
+    --primary: 214 82% 64%;
+    --primary-foreground: 222 40% 10%;
+    --accent: 174 55% 48%;
+    --accent-foreground: 222 40% 8%;
+    --success: 152 50% 50%;
+    --warning: 38 92% 56%;
+    --danger: 0 75% 62%;
+    --info: 211 85% 64%;
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+}
+
+/* React Flow: align its chrome with the design tokens in both themes. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.55);
+  --xy-edge-stroke-selected: hsl(var(--primary));
+  --xy-connectionline-stroke: hsl(var(--primary));
+  --xy-minimap-background-color: hsl(var(--card));
+  --xy-controls-button-background-color: hsl(var(--card));
+  --xy-controls-button-background-color-hover: hsl(var(--muted));
+  --xy-controls-button-color: hsl(var(--foreground));
+  --xy-controls-button-border-color: hsl(var(--border));
+}
+
+.react-flow__controls,
+.react-flow__minimap {
+  @apply overflow-hidden rounded-md border shadow-card;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
