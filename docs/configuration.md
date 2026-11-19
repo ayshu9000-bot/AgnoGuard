@@ -1,0 +1,61 @@
+# Configuration
+
+All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (run `start-agnoguard.cmd` again). The Settings page shows the current values but can't change them.
+
+- `start-agnoguard.cmd` creates `backend/.env` from `backend/.env.example` on first run.
+- `backend/.env` is ignored by Git: secrets never get committed. `backend/.env.example` is committed and documents every option.
+- Every setting is optional; the defaults are safe for local use.
+
+## Settings people change most
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AGNOGUARD_AI_PROVIDER` | `openrouter` | `openrouter` or `anthropic` |
+| `AGNOGUARD_AI_MODEL` | provider default | e.g. `anthropic/claude-sonnet-4.5` (OpenRouter), `claude-opus-5-5` (Anthropic) |
+| `AGNOGUARD_AI_API_KEY` | empty | The AI key. Used by UI testing and the Testing Agent. |
+| `AGNOGUARD_GITHUB_TOKEN` | empty | Lets AgnoGuard read **private repos** and raises GitHub's limit from 60 to 5000 downloads an hour. Use a fine-grained token with read-only "Contents". |
+| `AGNOGUARD_MAX_UPLOAD_MB` | 200 | Largest ZIP upload or GitHub download. The Add product dialog shows the same limit. |
+| `AGNOGUARD_MAX_EXTRACTED_MB` | 1024 | Largest size after unzipping |
+| `AGNOGUARD_MAX_FILES` | 50000 | Most files in one product |
+
+## Sandbox
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AGNOGUARD_SANDBOX_MEMORY` | `1g` | Memory for the running app |
+| `AGNOGUARD_SANDBOX_CPUS` | `1.0` | CPUs for the running app |
+| `AGNOGUARD_SANDBOX_PIDS` | 256 | Process limit inside the container |
+| `AGNOGUARD_SANDBOX_TTL_MINUTES` | 30 | The app stops by itself after this |
+| `AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S` | 900 | Time allowed to build |
+| `AGNOGUARD_SANDBOX_HEALTH_TIMEOUT_S` | 120 | Time allowed for the app to answer after start |
+| `AGNOGUARD_SANDBOX_AUTOSTART` | true | Build and start the app after analysis |
+| `AGNOGUARD_DOCKER_PATH` | auto | Path to `docker.exe` if it isn't found |
+
+## Automatic test runs
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| `AGNOGUARD_AUTO_RUN_CHECKS` | true | | Start checks by themselves once the app is up |
+| `AGNOGUARD_AUTO_API_SECONDS` | 120 | 10–900 | Length of the automatic API test |
+| `AGNOGUARD_AUTO_PERF_USERS` | 10 | 1–20 | Users in the automatic performance test |
+| `AGNOGUARD_AUTO_PERF_SECONDS` | 60 | 15–120 | Length of the automatic performance test |
+
+Automatic runs never carry an approval. Values above the no-approval limits (20 users, 120 s) are refused, not run: heavier tests are started by hand from the Run dialog with the approval tick.
+
+## Advanced
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AGNOGUARD_WORKER_THREADS` | 2 | Background jobs at the same time |
+| `AGNOGUARD_DATA_DIR` | `backend/data` | Database, uploads, sandboxes, evidence |
+| `AGNOGUARD_MAX_COMPRESSION_RATIO` | 200 | Zip-bomb guard |
+| `AGNOGUARD_GITHUB_TIMEOUT_S` | 60 | GitHub request timeout |
+
+## How it's shown and protected
+
+- `GET /api/v1/settings/config` returns the non-secret values (the Settings page and the upload limit in Add product use it). Secrets are reported only as set / not set.
+- `GET /api/v1/settings/ai` returns provider, model and a key hint (last 4 characters). `POST /api/v1/settings/ai/test` checks the key with the provider.
+- Secrets are held as `SecretStr` in the backend, are never passed to test tools or sandboxes, and are redacted from logs and evidence.
+- `backend/.env` is a plain-text file on your machine. Keep the machine's account private; don't copy the file into the repo or share it.
+
+The frontend has its own small `frontend/.env` (`VITE_API_BASE_URL`, `VITE_ENABLE_SAMPLE_DATA`); it holds no secrets.

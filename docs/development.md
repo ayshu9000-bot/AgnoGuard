@@ -33,26 +33,15 @@ The backend doesn't auto-reload: restart it after backend changes.
 
 ## Configuration
 
-Environment variables (or `backend/.env`), all prefixed `AGNOGUARD_`:
+Everything (AI key, GitHub token, upload size, sandbox limits, automatic test settings) is in `backend/.env`, all prefixed `AGNOGUARD_`. See [configuration.md](configuration.md) for every option.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `DATA_DIR` | `backend/data` | Database, secrets key, workspaces, evidence |
-| `MAX_UPLOAD_MB` | 200 | ZIP upload and GitHub archive limit |
-| `MAX_EXTRACTED_MB` | 1024 | Extracted size limit |
-| `MAX_FILES` | 50000 | Files per archive |
-| `MAX_COMPRESSION_RATIO` | 200 | Zip-bomb guard |
-| `GITHUB_TIMEOUT_S` | 60 | GitHub requests |
-| `WORKER_THREADS` | 2 | Parallel background jobs |
-| `DOCKER_PATH` | auto | Docker CLI; auto-detects PATH, then `C:\Program Files\Docker\Docker\resources\bin\docker.exe` |
-| `SANDBOX_MEMORY` | `1g` | Container memory |
-| `SANDBOX_CPUS` | `1.0` | Container CPUs |
-| `SANDBOX_PIDS` | 256 | Container process limit |
-| `SANDBOX_TTL_MINUTES` | 30 | Auto-stop |
-| `SANDBOX_BUILD_TIMEOUT_S` | 900 | Build limit |
-| `SANDBOX_HEALTH_TIMEOUT_S` | 120 | Wait for the app to answer |
-| `SANDBOX_AUTOSTART` | true | Start the sandbox automatically after analysis |
-| `AUTO_RUN_CHECKS` | true | Start ready checks automatically (safe defaults only) |
+## Git and CI
+
+- Git: per-user MinGit at `%LOCALAPPDATA%\mingit\cmd\git.exe` (not on PATH; add it, or call it by full path). Branch `main`.
+- `.gitignore` keeps out `backend/.env`, `backend/data/` (database, product source, evidence), keys, virtualenvs, `node_modules`, build output.
+- `.gitattributes`: LF line endings, CRLF for `.cmd`/`.ps1`.
+- `.github/workflows/ci.yml` runs on every push and pull request once the repo is on GitHub: backend tests (`-m "not network and not docker"`) and frontend types, unit tests and build. Not yet run on GitHub: there is no remote yet.
+- To publish: create an empty **private** GitHub repo, then `git remote add origin <url>` and `git push -u origin main`.
 
 ## Tests
 
@@ -72,7 +61,7 @@ npx vite build                     # production build
 |---|---|
 | `test_intake.py` | ZIP safety, GitHub link parsing, branch/folder resolution, clear errors (mocked GitHub) |
 | `test_discovery.py` | Static discovery |
-| `test_api.py` | Registration, assessments, targets, settings, platform status |
+| `test_api.py` | Registration, assessments, targets, settings from `.env` (key never returned, can't be changed by API), config endpoint, upload limit, platform status |
 | `test_sandbox.py` | Recipes, container flags, lifecycle (Docker CLI faked, real app behind it), delete mid-build, expiry, real Docker |
 | `test_schemathesis_adapter.py` | Report parsing, options, real Schemathesis runs against the buggy API |
 | `test_locust_adapter.py` | Limits, approval, endpoints from spec, stats parsing, real Locust runs, safety stop |

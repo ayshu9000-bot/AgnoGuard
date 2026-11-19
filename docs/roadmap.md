@@ -23,7 +23,7 @@ Each phase ends with a real run; nothing is marked done from mocks. The shared p
 - Email provider for Phase 12 (Gmail app password, Outlook, or a service such as SendGrid).
 - Saved default owner email in Settings, or typed each time (today: typed each time).
 - "Deployment" = readiness check only (current plan), or real deployment too.
-- Private GitHub repos: add a GitHub token in Settings (also raises the 60/hour API limit).
+- Where to host the Git repository (a private GitHub repo makes the CI workflow run).
 
 ## Known follow-ups
 

@@ -38,8 +38,9 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 
 | Rule | How |
 |---|---|
-| Stored secrets are encrypted | Fernet key in `data/secret.key`, created on first use |
-| Secrets are never returned | API returns only a masked hint |
+| Secrets live only in `backend/.env` | AI key and GitHub token are read at start as `SecretStr`; the file is ignored by Git. The API can't set, change or return them ([configuration.md](configuration.md)). |
+| Secrets are never returned | API returns only a masked hint (AI key) or "set / not set" (GitHub token) |
+| GitHub token only goes to GitHub | Sent as a header on GitHub API requests; redirects to any other host are refused |
 | Tools get a minimal environment | `tool_env()`: system paths only; Docker gets `ProgramFiles`/`ProgramData` too. No API keys. |
 | Evidence and logs are redacted | `redact()`: Authorization/Cookie headers, Bearer tokens, `sk-ant-…`, GitHub tokens, AWS keys, JSON password/token fields, credentials in URLs |
 | Tool output is never rendered as HTML | Shown as plain text; downloads use `application/octet-stream` + `nosniff` |

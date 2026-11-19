@@ -11,7 +11,8 @@ These docs describe what is built today. They are updated together with every ch
 | [user-guide.md](user-guide.md) | For users: adding a product, what you see, what to do when it stops |
 | [workflow.md](workflow.md) | The end-to-end flow, from "Add product" to results, and every status you can see in the UI |
 | [architecture.md](architecture.md) | Components, data model, job queue, folders on disk |
-| [development.md](development.md) | Running AgnoGuard, configuration, tests |
+| [configuration.md](configuration.md) | `backend/.env`: AI key, GitHub token, upload size, sandbox and test limits |
+| [development.md](development.md) | Running AgnoGuard, Git and CI, tests |
 
 ## Features
 

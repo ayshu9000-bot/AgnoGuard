@@ -4,6 +4,13 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-19
 
+### Settings in `backend/.env`; Git and CI
+- The AI provider, model and key now come from `backend/.env` (`AGNOGUARD_AI_*`), not the Settings page. The key saved earlier in the database was moved into `.env` and removed from the database. The API can no longer set or delete the key. → [configuration.md](configuration.md)
+- `backend/.env.example` documents every option: upload size and limits, GitHub token, sandbox memory/CPU/time limits, automatic test lengths. `start-agnoguard.cmd` creates `.env` from it on first run.
+- New: `AGNOGUARD_GITHUB_TOKEN` for private repos and a 5000/hour GitHub limit. New: `AGNOGUARD_AUTO_API_SECONDS`, `AUTO_PERF_USERS`, `AUTO_PERF_SECONDS`.
+- Settings page is read-only: shows the AI model (with Test key) and every limit with its `.env` name. Add product reads the upload limit from the backend.
+- Project is now a Git repository (`main`), with `.gitignore`, `.gitattributes` and a GitHub Actions CI workflow (backend tests, frontend types/tests/build). → [development.md](development.md#git-and-ci)
+
 ### Docs
 - New [production-readiness.md](production-readiness.md): readiness by use, limitations, prioritised improvements, checklist.
 

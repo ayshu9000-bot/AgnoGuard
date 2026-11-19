@@ -48,7 +48,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 | Performance tests send GET requests only | No load on forms, logins or checkout flows |
 | No login support for the app under test | Pages behind a login aren't tested |
 | Desktop apps and libraries | Nothing to run; only security checks (Phase 8) will apply |
-| Public GitHub repos only, 60 downloads per hour | Private repos fail; heavy use hits GitHub's limit |
+| Private repos and the 5000/hour limit need `AGNOGUARD_GITHUB_TOKEN` | Without a token: public repos only, 60 downloads per hour |
 | "Re-analyse" doesn't fetch new commits | Re-add the product for the latest code |
 
 ### Platform
@@ -65,7 +65,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 | Sandbox port is reachable by any program on the same machine | Fine on a personal PC, not on a shared server |
 | Polling every 1.5–2 s, no live push | Wasteful with many open pages |
 | No monitoring, metrics or alerting | Failures are only visible in the UI and logs |
-| No CI pipeline, and the project is not in Git | No history, review or automatic testing of changes |
+| In Git with a CI workflow, but not pushed to GitHub yet | CI hasn't run on GitHub; no shared history or review |
 | Windows-focused start scripts and paths | Linux server deployment not tried |
 | Overview, Agent Studio and some menu items are partly placeholders ("Soon") | Unfinished screens are visible to users |
 
@@ -73,11 +73,11 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 
 ### 1. Make what exists dependable (small to medium)
 
-1. Put the project in Git and add CI that runs the backend and frontend tests on every change.
+1. ~~Put the project in Git and add CI~~ (done 2026-11-19). Remaining: push to a private GitHub repo so CI runs.
 2. Per-product environment variables and secrets, encrypted, injected only into the sandbox.
 3. Database services for the sandbox (MySQL or Postgres container on a private network) when discovery finds a driver.
 4. Compose support for multi-service apps.
-5. A GitHub token in Settings: private repos and a higher download limit.
+5. ~~GitHub token for private repos and a higher limit~~ (done: `AGNOGUARD_GITHUB_TOKEN`).
 6. "Update source" button that fetches the latest commit.
 7. Block sandbox internet access after the build (internal network, test tools attached to it).
 8. Disk clean-up policy for old evidence and workspaces.
@@ -108,7 +108,7 @@ Phases 7–12: UI testing, security checks, deployment readiness, the Testing Ag
 | Tools and base images pinned | Yes |
 | Secrets encrypted and redacted | Yes |
 | Audit log | Yes |
-| Source control and CI | No |
+| Source control and CI | Partly (Git + CI workflow; not on GitHub yet) |
 | Authentication and authorisation | No |
 | Production database and migrations | No |
 | Separate workers | No |

@@ -80,9 +80,10 @@ Options: API → see [api-testing.md](api-testing.md); performance → see [perf
 
 ## Settings
 
+Read-only: values come from `backend/.env` ([configuration.md](configuration.md)).
+
 | Method & path | Body | Returns |
 |---|---|---|
-| `GET /settings/ai` | – | provider, model, `configured`, masked `keyHint`, `verified` |
-| `PUT /settings/ai` | `{ provider, model, apiKey? }` | same |
+| `GET /settings/ai` | – | provider, model, `configured`, masked `keyHint`, `verified` (last test) |
 | `POST /settings/ai/test` | – | `{ ok, message }` |
-| `DELETE /settings/ai` | – | same (key removed) |
+| `GET /settings/config` | – | `maxUploadMb`, `maxExtractedMb`, `maxFiles`, `githubTokenSet`, sandbox limits, auto-run settings |
