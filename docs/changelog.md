@@ -4,6 +4,9 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-19
 
+### Blocked runs explain themselves
+- The run page now explains blocked runs in plain words (e.g. what "No API spec found" means and what to do) and hides the "approved" line when nothing was sent. → [api-testing.md](api-testing.md#what-is-an-openapi-spec)
+
 ### Settings in `backend/.env`; Git and CI
 - The AI provider, model and key now come from `backend/.env` (`AGNOGUARD_AI_*`), not the Settings page. The key saved earlier in the database was moved into `.env` and removed from the database. The API can no longer set or delete the key. → [configuration.md](configuration.md)
 - `backend/.env.example` documents every option: upload size and limits, GitHub token, sandbox memory/CPU/time limits, automatic test lengths. `start-agnoguard.cmd` creates `.env` from it on first run.

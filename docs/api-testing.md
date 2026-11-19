@@ -17,7 +17,19 @@ In this order; the first that works is used:
 3. The first spec file found in the repository.
 4. Probing the app: `/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/api/openapi.json`, `/docs/openapi.json`.
 
-No spec → the run ends **blocked** with an "unsupported" result. It is never reported as passed.
+No spec → the run ends **blocked** with an "unsupported" result. It is never reported as passed. Nothing is sent to the app, so all numbers on the run page are empty and the duration is 0 s. The run page explains this under the warning (and hides the "state-changing requests approved" line, since no requests were sent).
+
+### What is an OpenAPI spec?
+
+A file (`openapi.json` / `openapi.yaml`, also called Swagger) that lists every endpoint of an API: its path, method, inputs and the responses it returns. Schemathesis reads it to know what to call and what a correct answer looks like. Without it there's nothing to generate tests from.
+
+| App | Has a spec? |
+|---|---|
+| FastAPI | Yes, automatically at `/openapi.json` |
+| NestJS, Spring Boot, ASP.NET | Usually, if Swagger is enabled |
+| Express, Flask, Django, plain PHP, static sites | No, unless the developers added one |
+
+To enable API testing for an app without one: add an `openapi.yaml` to the repo (AgnoGuard finds it automatically), or have the app serve one at `/openapi.json`. Performance testing doesn't need a spec.
 
 ## Options (Run dialog)
 

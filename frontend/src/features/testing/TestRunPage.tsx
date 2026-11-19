@@ -75,10 +75,14 @@ function RunView({ run }: { run: TestRunDetail }) {
         </div>
       </div>
 
-      {run.status === 'blocked' && <Notice tone="warning" title={run.statusDetail ?? 'Blocked'} />}
+      {run.status === 'blocked' && (
+        <Notice tone="warning" title={run.statusDetail ?? 'Blocked'}>
+          {BLOCKED_HELP[run.statusDetail ?? ''] ?? 'The test could not start, so nothing was tested. This is not a pass.'}
+        </Notice>
+      )}
       {run.status === 'error' && <Notice tone="danger" title={run.statusDetail ?? 'Tool error'}>{run.error}</Notice>}
       {cancel.isError && <Notice tone="danger" title={describeError(cancel.error).message} />}
-      {run.approvedBy && (
+      {run.approvedBy && run.status !== 'blocked' && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <ShieldCheck className="h-3.5 w-3.5" /> State-changing requests approved by {run.approvedBy}
         </p>
@@ -220,6 +224,15 @@ function Detail({ label, value, mono }: { label: string; value: string; mono?: b
     </div>
   );
 }
+
+/** Plain explanations for blocked runs. Nothing was sent to the app in any of these cases. */
+const BLOCKED_HELP: Record<string, string> = {
+  'No API spec found':
+    "API testing needs an OpenAPI (Swagger) file that lists the app's endpoints. This app doesn't have one, so nothing was tested. Normal for PHP and Flask sites. Performance testing still works. To enable API testing, add an openapi.json or openapi.yaml to the repo.",
+  'Target unreachable': "The app didn't answer. Check the Sandbox card (it may have stopped) or the Live URL, then run again.",
+  'Unknown spec file.': 'The chosen spec file is not in the repository.',
+  "Spec URL must be on the target's host.": 'The spec URL must be on the same address as the app.',
+};
 
 interface EndpointStat {
   name: string;
