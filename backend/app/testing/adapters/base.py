@@ -54,6 +54,12 @@ class RunContext:
     headers: dict[str, str] = field(default_factory=dict)
     # The product's secret values: removed from everything stored as evidence.
     secrets: list[str] = field(default_factory=list)
+    product_id: str = ""
+    # Sandbox runs: the container whose network a browser joins, and the app's URL inside it.
+    sandbox_network: str | None = None
+    sandbox_inner_url: str | None = None
+    # Shows what the run is doing right now (e.g. "Downloading the browser").
+    progress: Callable[[str], None] = lambda _detail: None
 
 
 class Adapter(Protocol):

@@ -28,7 +28,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 
 | Missing | Impact | Phase |
 |---|---|---|
-| UI testing (Browser Use) | The UI check is always "Not available yet" | 7 |
+| AI-driven UI journeys (Browser Use) | The UI check opens pages and follows links, but doesn't log in, fill forms or walk flows like checkout | 7b |
 | Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP) | No vulnerability, secret or dependency findings | 8 |
 | Deployment readiness | Only "does it build and start" is known, from the sandbox | 9 |
 | Testing Agent (AI planner) | Checks use fixed defaults, not a plan tailored to the app | 10 |

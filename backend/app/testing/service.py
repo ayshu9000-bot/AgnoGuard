@@ -20,11 +20,12 @@ from ..security import User
 from .adapters.base import Adapter, RunContext
 from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
 from .adapters.schemathesis_adapter import ApiTestOptions, SchemathesisAdapter
+from .adapters.ui_adapter import UiAdapter, UiTestOptions
 
 log = logging.getLogger("agnoguard.testing")
 
-ADAPTERS: dict[str, Adapter] = {"api": SchemathesisAdapter(), "performance": LocustAdapter()}
-OPTIONS: dict[str, type[BaseModel]] = {"api": ApiTestOptions, "performance": PerformanceOptions}
+ADAPTERS: dict[str, Adapter] = {"ui": UiAdapter(), "api": SchemathesisAdapter(), "performance": LocustAdapter()}
+OPTIONS: dict[str, type[BaseModel]] = {"ui": UiTestOptions, "api": ApiTestOptions, "performance": PerformanceOptions}
 APPROVAL_MESSAGE = {"api": "Approval required for state-changing requests.", "performance": "Approval required for high load."}
 # Capability states from which a run may start. API testing may still discover a spec at runtime.
 STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}}
@@ -83,11 +84,12 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     return run
 
 
-AUTO_ORDER = ("api", "performance")
+AUTO_ORDER = ("api", "ui", "performance")
 def _auto_options() -> dict[str, dict[str, Any]]:
     """Options for automatic runs, from backend/.env. Validated like any run, so values above the
     no-approval limits are refused rather than run (auto-runs never carry an approval)."""
     return {
+        "ui": {"maxPages": settings.auto_ui_pages},
         "api": {"maxSeconds": settings.auto_api_seconds},
         "performance": {"users": settings.auto_perf_users, "durationSeconds": settings.auto_perf_seconds},
     }
@@ -157,6 +159,32 @@ def _cancel_requested(job_id: str) -> bool:
         return bool(job and job.cancel_requested)
 
 
+def _progress(run_id: str, detail: str) -> None:
+    with SessionLocal() as s:
+        run = s.get(TestRun, run_id)
+        if run is not None and run.status == "running":
+            run.status_detail = detail[:500]
+            s.commit()
+
+
+def _sandbox_network(product: Product, target_url: str) -> tuple[str | None, str | None]:
+    """For a run against the sandbox: the container a browser joins and the app's URL inside it.
+    Live URLs (or a sandbox that can't be found) return (None, None): normal Docker network."""
+    if live_target(product) or not product.sandbox or product.sandbox.url != target_url:
+        return None, None
+    from urllib.parse import urlparse
+
+    from ..sandbox import docker
+
+    port = urlparse(target_url).port
+    try:
+        found = docker.publisher_of(product.id, port) if port else None
+    except Exception:  # Docker hiccup: fall back to the normal network
+        log.warning("Couldn't find the sandbox network for %s", product.id, exc_info=True)
+        found = None
+    return (found[0], f"http://localhost:{found[1]}") if found else (None, None)
+
+
 @handler("testing.run")
 def execute(db: Session, job: Job) -> None:
     run = db.get(TestRun, job.payload["runId"])
@@ -175,6 +203,7 @@ def execute(db: Session, job: Job) -> None:
     work = Path(tempfile.mkdtemp(prefix=f"agnoguard-{run.id}-"))
     try:
         root = workspace.product_dir(product.id) / product.source_root if product.source_root else None
+        network, inner_url = _sandbox_network(product, run.target_url) if run.capability == "ui" else (None, None)
         ctx = RunContext(
             run_id=run.id,
             target_url=run.target_url,
@@ -185,6 +214,10 @@ def execute(db: Session, job: Job) -> None:
             should_cancel=lambda: _cancel_requested(job.id),
             headers=product_settings.values(db, product.id, "test"),
             secrets=product_settings.secret_values(db, product.id),
+            product_id=product.id,
+            sandbox_network=network,
+            sandbox_inner_url=inner_url,
+            progress=lambda detail: _progress(run.id, detail),
         )
         outcome = adapter.run(ctx)
     except Exception:

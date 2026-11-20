@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     auto_api_seconds: int = 120
     auto_perf_users: int = 10
     auto_perf_seconds: int = 60
+    auto_ui_pages: int = 15
 
     worker_threads: int = 2
 

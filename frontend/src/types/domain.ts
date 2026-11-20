@@ -104,6 +104,8 @@ export interface FailureExplanation {
 }
 
 export type CheckKey = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
+/** Checks that run as test runs today. */
+export type RunnableCheck = 'ui' | 'api' | 'performance';
 export type CheckGroup = 'testing' | 'security' | 'deployment';
 export type CheckStatus = 'waiting' | 'ready' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled';
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed' | 'blocked' | 'skipped';

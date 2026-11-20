@@ -75,13 +75,9 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
     if product.status == "failed":
         return "blocked", "Source failed"
 
-    if key == "ui":
-        if is_library:
-            return "skipped", no_server
-        if app_type == "backend-api":
-            return "skipped", "No web UI"
-        return "blocked", _NOT_BUILT
-    if key in ("api", "performance"):
+    if key == "ui" and app_type == "backend-api" and not is_library:
+        return "skipped", "No web UI"
+    if key in ("ui", "api", "performance"):
         if is_library:
             return "skipped", no_server
         if run is not None:

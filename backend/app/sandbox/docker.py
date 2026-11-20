@@ -201,6 +201,52 @@ def published_ports(container: str) -> dict[int, int]:
     return mapping
 
 
+def sandbox_containers(product_id: str) -> list[str]:
+    """Names of this product's running sandbox containers (app and databases)."""
+    out = run(["ps", "--filter", f"label={LABEL}={product_id}", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}", "--format", "{{.Names}}"])
+    return [c for c in out.stdout.split() if c]
+
+
+def publisher_of(product_id: str, host_port: int) -> tuple[str, int] | None:
+    """(container, container port) that publishes `host_port` for this product's sandbox.
+
+    The app's ports are published by the app itself, or by its first database when it has one
+    (they share one network). A browser joining that container's network reaches the app at
+    localhost:<container port>, without going through the host."""
+    for name in sandbox_containers(product_id):
+        for inner, outer in published_ports(name).items():
+            if outer == host_port:
+                return name, inner
+    return None
+
+
+# Pinned image with Python, Playwright and Chromium. Changing it is a deliberate upgrade.
+BROWSER_IMAGE = "mcr.microsoft.com/playwright/python:v1.49.1-noble"
+
+
+def browser_args(name: str, product_id: str, network_of: str | None) -> list[str]:
+    """`docker create` for AgnoGuard's own UI crawler. The page's JavaScript runs in here, so it
+    gets the same limits as the app: no host folders, no Docker socket, all capabilities dropped,
+    memory/CPU/process caps. Files go in and out with `docker cp`."""
+    args = [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--memory", "1g", "--memory-swap", "1g",
+        "--cpus", "1.0",
+        "--pids-limit", "512",  # Chromium starts many processes
+        "--shm-size", "256m",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--user", "pwuser",
+        "--restart", "no",
+    ]  # fmt: skip
+    if network_of:
+        args += ["--network", f"container:{network_of}"]
+    return [*args, BROWSER_IMAGE, "python", "/tmp/ui_crawler.py", "/tmp/agnoguard-ui.json"]
+
+
 def is_running(container: str) -> bool:
     out = run(["inspect", "--format", "{{.State.Running}}", container])
     return out.returncode == 0 and out.stdout.strip() == "true"

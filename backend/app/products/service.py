@@ -164,7 +164,7 @@ def capabilities(product: Product) -> list[dict[str, Any]]:
         cap("ui", "UI", "needs-target", "Needs sandbox or live URL")
         if not has_target
         else cap("ui", "UI", "unavailable", "No web UI detected")
-        if app_type in ("backend-api", "library")
+        if app_type in ("backend-api", "library", "desktop")
         else cap("ui", "UI", "ready")
     )
 

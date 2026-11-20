@@ -11,6 +11,7 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | The running app can't touch the host | No host folders, no Docker socket, no privileged mode, capabilities dropped, no-new-privileges, memory/CPU/process limits, localhost-only port | `sandbox/docker.py` |
 | Databases next to the app are contained too | Same rules; 512 MB, 0.5 CPU; only `DAC_OVERRIDE`/`FOWNER` added for their entrypoints; the only shared mount is a per-product socket volume; removed with their data when the sandbox stops | `sandbox/services.py`, `sandbox/docker.py` |
 | Nothing runs forever | Build 15 min, health 120 s, lifetime 30 min, cleanup on restart and delete | `sandbox/service.py` |
+| The app's web pages never run in a browser on the host | The UI test's browser runs in its own container: no mounts, capabilities dropped, no-new-privileges, non-root, 1 GB / 1 CPU / 512 processes, removed after the run. Screenshots are stored only if they are real PNGs. | `sandbox/docker.py`, `testing/adapters/ui_adapter.py` |
 | The product's own test scripts aren't run on the host | AgnoGuard's own locustfile is used; repo start commands only run inside the container | `testing/adapters/` |
 | Start commands are validated | `uvicorn` targets must look like `module:app` | `sandbox/recipe.py` |
 
@@ -21,7 +22,7 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Only authorised targets | A live URL needs an explicit "I'm allowed to test this app"; it's recorded with time and user. The sandbox is ours by definition. |
 | No production testing | Runs against a live URL marked Production are refused. |
 | No credentials in URLs, no cloud metadata, no link-local addresses | `validate_target_url` |
-| Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. |
+| Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. UI: opens pages only, never submits forms, skips logout/delete-style links; test-login headers go to the app only. |
 | State changes need approval | `allowStateChanging` + approval tick, else 422 |
 | Load is capped | Users ≤ 50, duration ≤ 300 s, total ≤ 100 req/s; above 20 users / 120 s / 25 req/s needs approval |
 | Tests stop at safety limits | Time limits, process kill at limit + 60 s, Locust safety stop at > 50% errors |

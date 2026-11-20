@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
 import { RunApiTestDialog } from '@/features/testing/RunApiTestDialog';
 import { RunPerformanceTestDialog } from '@/features/testing/RunPerformanceTestDialog';
+import { RunUiTestDialog } from '@/features/testing/RunUiTestDialog';
 import { RunsCard } from '@/features/testing/RunsCard';
 import { useDeleteProduct, useProduct, useRediscover } from '@/api/queries';
 import { describeError } from '@/api/errors';
@@ -12,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
-import type { Product, ProductDiscovery } from '@/types/domain';
+import type { Product, ProductDiscovery, RunnableCheck } from '@/types/domain';
 import { formatRelative } from '@/lib/utils';
 import { AssessmentCard } from './AssessmentCard';
 import { ENVIRONMENT_LABELS, ProductStatusBadge, RISK_LABELS, SourceIcon } from './ProductBadges';
@@ -56,7 +57,7 @@ function ProductView({ product }: { product: Product }) {
   const rediscover = useRediscover(product.id);
   const remove = useDeleteProduct(product.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [running, setRunning] = useState<'api' | 'performance' | null>(null);
+  const [running, setRunning] = useState<RunnableCheck | null>(null);
   const hasTarget = Boolean(product.target || product.sandbox.url);
   const busy = product.status === 'queued' || product.status === 'processing';
   const d = product.discovery;
@@ -116,6 +117,7 @@ function ProductView({ product }: { product: Product }) {
 
       {hasTarget && (
         <>
+          <RunUiTestDialog product={product} open={running === 'ui'} onOpenChange={(o) => setRunning(o ? 'ui' : null)} />
           <RunApiTestDialog product={product} open={running === 'api'} onOpenChange={(o) => setRunning(o ? 'api' : null)} />
           <RunPerformanceTestDialog product={product} open={running === 'performance'} onOpenChange={(o) => setRunning(o ? 'performance' : null)} />
         </>

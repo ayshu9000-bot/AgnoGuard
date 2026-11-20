@@ -33,7 +33,7 @@ Everything from here happens by itself. The **Assessment** card shows:
 | Fetch | Downloads the repo or unpacks the ZIP | seconds |
 | Analyse | Reads the code: languages, frameworks, how to start it, API specs | seconds |
 | Build | Builds the app into a container and starts it (the **Sandbox** card on the right shows progress and the app's local address) | 10 s – 3 min (first build of a stack is slowest) |
-| Run checks | Starts the checks one after another: API first, then Performance | API up to 2 min, Performance 1 min |
+| Run checks | Starts the checks one after another: API, then UI, then Performance | API up to 2 min, UI up to 3 min (first UI run also downloads the browser, ~2 GB), Performance 1 min |
 | Report, Email | Coming in a later update | – |
 
 Automatic runs only use safe settings: API tests send read-only requests, performance tests use normal load (10 users, 1 minute). Anything stronger (sending POST/DELETE requests, heavy load) only runs when **you** click **Run** and tick the approval box.
@@ -44,6 +44,7 @@ The page refreshes by itself while something is running.
 
 - **Test runs** lists every run. Click one to open it.
 - A run page shows the numbers at the top, then **Issues** (only problems) or **All**. Click a row for what happened, what was expected, what came back, and how to reproduce it.
+- A UI run has a screenshot inside each page's row.
 - **Evidence** at the bottom: the tool's raw reports, with a fingerprint (SHA-256) so they can't be changed unnoticed.
 - **Run again** on a check row repeats it, with your own settings.
 

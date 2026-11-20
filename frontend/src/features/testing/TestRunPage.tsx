@@ -42,6 +42,15 @@ function RunView({ run }: { run: TestRunDetail }) {
           { label: 'Users', value: s.users },
           duration,
         ]
+      : run.capability === 'ui'
+      ? [
+          { label: 'Pages', value: s.pages },
+          { label: 'Broken', value: s.brokenPages, tone: 'text-danger' },
+          { label: 'JS errors', value: s.jsErrors, tone: 'text-danger' },
+          { label: 'Failed requests', value: s.failedRequests, tone: 'text-warning' },
+          { label: 'Forms', value: s.forms },
+          duration,
+        ]
       : [
           { label: 'Failed', value: s.failed, tone: 'text-danger' },
           { label: 'Passed', value: s.passed, tone: 'text-success' },
@@ -159,7 +168,7 @@ function RunView({ run }: { run: TestRunDetail }) {
         ) : (
           <ul className="divide-y">
             {shown.map((r) => (
-              <ResultRow key={r.id} result={r} />
+              <ResultRow key={r.id} result={r} runId={run.id} />
             ))}
           </ul>
         )}
@@ -188,9 +197,9 @@ function RunView({ run }: { run: TestRunDetail }) {
   );
 }
 
-function ResultRow({ result: r }: { result: TestResult }) {
+function ResultRow({ result: r, runId }: { result: TestResult; runId: string }) {
   const [open, setOpen] = useState(false);
-  const hasDetail = Boolean(r.description || r.expected || r.actual || r.reproduction || r.error);
+  const hasDetail = Boolean(r.description || r.expected || r.actual || r.reproduction || r.error || r.screenshot);
   return (
     <li>
       <button
@@ -213,6 +222,14 @@ function ResultRow({ result: r }: { result: TestResult }) {
           {r.actual && <Detail label="Actual" value={r.actual} />}
           {r.error && <Detail label="Error" value={r.error} />}
           {r.reproduction && <Detail label="Reproduce" value={r.reproduction} mono />}
+          {r.screenshot && (
+            <img
+              src={testRunService.artifactUrl(runId, r.screenshot)}
+              alt={`Screenshot of ${r.name}`}
+              loading="lazy"
+              className="max-h-80 rounded border bg-card"
+            />
+          )}
         </div>
       )}
     </li>

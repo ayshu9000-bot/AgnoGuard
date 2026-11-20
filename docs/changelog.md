@@ -4,6 +4,14 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-20
 
+### UI testing (Phase 7a)
+- The **UI** check now runs: a browser opens the app's pages, follows its links and reports pages that don't load, return HTTP errors, throw JavaScript errors or have failed requests. One screenshot per page. → [ui-testing.md](ui-testing.md)
+- The browser runs in its own locked-down container, never on the host. It never submits forms and skips data-changing links (logout, delete, …). Test-login headers go only to the app.
+- Runs by itself in an assessment (after API, before performance), or with **Run** (pages limit, start path). New `.env` setting: `AGNOGUARD_AUTO_UI_PAGES` (15).
+- Run page: pages, broken pages, JS errors, failed requests, forms, and the screenshot inside each result.
+- UI is also reported as not applicable for desktop apps.
+- Not yet run against a real app: Docker's disk on C: was full (read-only storage) when this was built. The two real-Docker sandbox tests fail for the same reason; the other 164 tests pass.
+
 ### Sign-in and roles
 - Everyone signs in with email and password. First run shows **Create the admin account**. → [users-and-roles.md](users-and-roles.md)
 - Roles: **admin** (everything + users), **tester** (add products, run checks), **viewer** (read only). Enforced by the backend on every request; the UI hides what a role can't do.

@@ -68,4 +68,4 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Logins for tests (a token or header sent with every request) | Done (headers) |
 | Cookie / form logins for tests | Later |
 | Compose apps | Later |
-| UI testing for sites without an API spec | Phase 7 |
+| UI testing for sites without an API spec | Done (page crawl, [ui-testing.md](ui-testing.md)) · AI journeys in 7b |

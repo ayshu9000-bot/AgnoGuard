@@ -24,6 +24,7 @@ These docs describe what is built today. They are updated together with every ch
 | [sandbox.md](sandbox.md) | Building and running the app in Docker, limits, lifecycle |
 | [api-testing.md](api-testing.md) | API checks with Schemathesis |
 | [performance-testing.md](performance-testing.md) | Load tests with Locust |
+| [ui-testing.md](ui-testing.md) | Browser check of the app's pages |
 | [users-and-roles.md](users-and-roles.md) | Sign-in, admin / tester / viewer, managing users |
 | [security-model.md](security-model.md) | Every safety control and why it exists |
 | [api-contract.md](api-contract.md) | REST endpoints the frontend uses |

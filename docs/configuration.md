@@ -41,6 +41,7 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 | `AGNOGUARD_AUTO_API_SECONDS` | 120 | 10–900 | Length of the automatic API test |
 | `AGNOGUARD_AUTO_PERF_USERS` | 10 | 1–20 | Users in the automatic performance test |
 | `AGNOGUARD_AUTO_PERF_SECONDS` | 60 | 15–120 | Length of the automatic performance test |
+| `AGNOGUARD_AUTO_UI_PAGES` | 15 | 1–50 | Pages the automatic UI test opens |
 
 Automatic runs never carry an approval. Values above the no-approval limits (20 users, 120 s) are refused, not run: heavier tests are started by hand from the Run dialog with the approval tick.
 

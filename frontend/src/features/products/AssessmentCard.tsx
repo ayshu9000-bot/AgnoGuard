@@ -10,7 +10,7 @@ import { Card, CardHeader } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { EmptyState, Notice } from '@/components/ui/feedback';
 import { Field, Input } from '@/components/ui/form';
-import type { AssessmentCheck, AssessmentStep, CheckKey, CheckStatus, Product, StepStatus } from '@/types/domain';
+import type { AssessmentCheck, AssessmentStep, CheckKey, CheckStatus, Product, RunnableCheck, StepStatus } from '@/types/domain';
 import { cn } from '@/lib/utils';
 import { AssessmentKindPicker, EMAIL_PATTERN, KIND_CHECKS, kindFromChecks, type AssessmentKind } from './ChecksPicker';
 
@@ -37,13 +37,14 @@ const STEP_META: Record<StepStatus, { icon: LucideIcon; className: string }> = {
 const GROUP_LABELS = { testing: 'Testing', security: 'Security', deployment: 'Deployment' } as const;
 
 /** Checks that can be started from here today. */
-const RUNNABLE: Partial<Record<CheckKey, ReadonlyArray<string>>> = { api: ['ready', 'needs-spec'], performance: ['ready'] };
+const RUNNABLE: Record<RunnableCheck, ReadonlyArray<string>> = { ui: ['ready'], api: ['ready', 'needs-spec'], performance: ['ready'] };
+const isRunnable = (key: CheckKey): key is RunnableCheck => key in RUNNABLE;
 
-export function AssessmentCard({ product, onRun }: { product: Product; onRun: (check: 'api' | 'performance') => void }) {
+export function AssessmentCard({ product, onRun }: { product: Product; onRun: (check: RunnableCheck) => void }) {
   const [creating, setCreating] = useState(false);
   const a = product.assessment;
-  const canStart = (key: CheckKey) =>
-    product.capabilities.some((c) => c.key === key && (RUNNABLE[key] ?? []).includes(c.status)) && product.target?.environment !== 'production';
+  const canStart = (key: RunnableCheck) =>
+    product.capabilities.some((c) => c.key === key && RUNNABLE[key].includes(c.status)) && product.target?.environment !== 'production';
 
   return (
     <Card>
@@ -74,8 +75,8 @@ export function AssessmentCard({ product, onRun }: { product: Product; onRun: (c
                 key={c.key}
                 check={c}
                 groupStart={c.group !== a.checks[i - 1]?.group ? GROUP_LABELS[c.group] : null}
-                canRun={(c.key === 'api' || c.key === 'performance') && canStart(c.key) && c.status !== 'running' && c.status !== 'waiting'}
-                onRun={() => onRun(c.key as 'api' | 'performance')}
+                canRun={isRunnable(c.key) && canStart(c.key) && c.status !== 'running' && c.status !== 'waiting'}
+                onRun={() => isRunnable(c.key) && onRun(c.key)}
               />
             ))}
           </ul>

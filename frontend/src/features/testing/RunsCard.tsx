@@ -43,7 +43,9 @@ export function RunsCard({ productId }: { productId: string }) {
 }
 
 export function summaryLine(r: TestRun): string {
-  const s = r.summary as { passed?: number; failed?: number; errors?: number; p95Ms?: number; rps?: number; errorRate?: number } | null;
+  const s = r.summary as { passed?: number; failed?: number; errors?: number; p95Ms?: number; rps?: number; errorRate?: number; pages?: number; brokenPages?: number; jsErrors?: number } | null;
+  if (r.status === 'completed' && s && r.capability === 'ui')
+    return `${s.pages ?? 0} pages · ${s.brokenPages ?? 0} broken · ${s.jsErrors ?? 0} JS errors`;
   if (r.status === 'completed' && s && r.capability === 'performance')
     return `p95 ${s.p95Ms ?? '—'} ms · ${s.rps ?? '—'} req/s · ${s.errorRate ?? 0}% errors${s.failed ? ` · ${s.failed} failed` : ''}`;
   if (r.status === 'completed' && s) return `${s.failed ?? 0} failed · ${s.passed ?? 0} passed${s.errors ? ` · ${s.errors} errors` : ''}`;
