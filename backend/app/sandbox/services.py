@@ -174,11 +174,13 @@ def detect(app: Path) -> tuple[list[Service], dict[str, str]]:
         })  # fmt: skip
     if "mysql" in kinds:
         user = db.user if db.user and _NAME.match(db.user) else "root"
-        m_env = {"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MYSQL_DATABASE": name, "MYSQL_ROOT_HOST": "%"}
+        # Time-zone tables take ~1 min to load on first start and apps rarely need them.
+        base = {"MYSQL_DATABASE": name, "MYSQL_ROOT_HOST": "%", "MYSQL_INITDB_SKIP_TZINFO": "yes"}
+        m_env = {"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", **base}
         if user != "root":
             m_env |= {"MYSQL_USER": user, "MYSQL_PASSWORD": db.password or "agnoguard"}
         elif db.password:
-            m_env = {"MYSQL_ROOT_PASSWORD": db.password, "MYSQL_DATABASE": name, "MYSQL_ROOT_HOST": "%"}
+            m_env = {"MYSQL_ROOT_PASSWORD": db.password, **base}
         password = m_env.get("MYSQL_PASSWORD") or m_env.get("MYSQL_ROOT_PASSWORD") or ""
         ping = ["mysqladmin", "ping", "-h", "127.0.0.1", "-uroot"] + ([f"-p{m_env['MYSQL_ROOT_PASSWORD']}"] if "MYSQL_ROOT_PASSWORD" in m_env else [])
         services.append(Service("mysql", MYSQL_IMAGE, 3306, m_env, ping, "/var/run/mysqld", dumps if "postgres" not in kinds else []))

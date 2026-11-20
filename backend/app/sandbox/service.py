@@ -124,6 +124,14 @@ def _start_services(product_id: str, recipe, work: Path, job_id: str) -> tuple[s
     """Start the databases. Returns (container whose network the app joins, error message)."""
     if not recipe.services:
         return None, None
+    try:
+        return _start_services_unchecked(product_id, recipe, work, job_id)
+    except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+        log.warning("Starting databases failed for %s", product_id, exc_info=True)
+        return None, "Docker didn't answer in time while starting the database"
+
+
+def _start_services_unchecked(product_id: str, recipe, work: Path, job_id: str) -> tuple[str | None, str | None]:
     volume = f"agnoguard-{product_id.lower()}-sock"
     docker.create_volume(volume, product_id)
     holder = None
@@ -149,13 +157,16 @@ def _start_services(product_id: str, recipe, work: Path, job_id: str) -> tuple[s
     return holder, None
 
 
-def _wait_service(name: str, health: list[str], job_id: str, timeout_s: float = 120) -> bool:
-    deadline = time.monotonic() + timeout_s
+def _wait_service(name: str, health: list[str], job_id: str, timeout_s: float | None = None) -> bool:
+    deadline = time.monotonic() + (timeout_s or settings.sandbox_db_ready_timeout_s)
     while time.monotonic() < deadline:
         if _cancelled(job_id):
             return False
-        if docker.run(["exec", name, *health], timeout=30).returncode == 0:
-            return True
+        try:
+            if docker.run(["exec", name, *health], timeout=30).returncode == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            pass  # a busy database; try again until the deadline
         time.sleep(2)
     return False
 
@@ -251,8 +262,47 @@ def _abandon(product_id: str) -> None:
     raise JobCancelled()
 
 
+def _pull_services(db: Session, sb: Sandbox, recipe, work: Path) -> str | None:
+    """Download database images first, with the build time limit and a status the owner can see
+    (`docker create` would pull silently and hit the short command timeout)."""
+    for svc in recipe.services:
+        label = SERVICE_LABELS[svc.kind]
+        try:
+            if docker.run(["image", "inspect", svc.image], timeout=30).returncode == 0:
+                continue
+            _set(db, sb, "starting", f"Downloading {label}")
+            out = docker.run(["pull", svc.image], timeout=settings.sandbox_build_timeout_s)
+        except subprocess.TimeoutExpired:
+            return f"Downloading {label} took too long"
+        except (docker.DockerError, OSError) as exc:
+            return f"Docker error: {exc}"[:500]
+        if out.returncode != 0:
+            (work / "app.log").write_text(f"── docker pull {svc.image} ──\n{out.stderr}", encoding="utf-8")
+            return f"{label} couldn't be downloaded · see logs"
+    return None
+
+
 @handler("sandbox.up")
 def bring_up(db: Session, job: Job) -> None:
+    try:
+        _bring_up(db, job)
+    except JobCancelled:
+        raise
+    except Exception:
+        # Never leave the sandbox stuck on "Building"/"Starting": mark it failed, clean up, and let
+        # the job runner record the error.
+        db.rollback()
+        sb = db.get(Sandbox, job.product_id)
+        if sb is not None and sb.status in ACTIVE:
+            try:
+                docker.remove_all(job.product_id)
+            except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+                pass
+            _set(db, sb, "failed", "Something went wrong while starting · try again")
+        raise
+
+
+def _bring_up(db: Session, job: Job) -> None:
     product = db.get(Product, job.product_id)
     sb = product.sandbox if product else None
     if product is None or sb is None or sb.status not in ACTIVE:
@@ -310,6 +360,11 @@ def bring_up(db: Session, job: Job) -> None:
         _abandon(product.id)
     docker.remove_all(product.id)  # databases left from an earlier run start fresh
     if recipe.services:
+        if error := _pull_services(db, sb, recipe, work):
+            _set(db, sb, "failed", error)
+            return
+        if not _still_wanted(product.id):
+            _abandon(product.id)
         _set(db, sb, "starting", "Starting " + ", ".join(SERVICE_LABELS[s.kind] for s in recipe.services))
     holder, error = _start_services(product.id, recipe, work, job.id)
     if not _still_wanted(product.id):

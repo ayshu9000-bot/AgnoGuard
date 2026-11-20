@@ -207,7 +207,7 @@ def test_php_shop_gets_mysql_with_its_own_credentials_and_dump(tmp: Path):
     assert [s.kind for s in r.services] == ["mysql"]
     mysql = r.services[0]
     assert mysql.image == "mysql:8.4.3" and mysql.socket_dir == "/var/run/mysqld"
-    assert mysql.env == {"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MYSQL_DATABASE": "onlineshop", "MYSQL_ROOT_HOST": "%"}
+    assert mysql.env == {"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MYSQL_DATABASE": "onlineshop", "MYSQL_ROOT_HOST": "%", "MYSQL_INITDB_SKIP_TZINFO": "yes"}
     assert [d.name for d in mysql.dumps] == ["onlineshop.sql"]
     assert "mysqli.default_socket=/var/run/mysqld/mysqld.sock" in r.dockerfile  # "localhost" reaches the shared socket
     assert r.note == "App found in 'shop' · MySQL started · PHP on Apache"
@@ -507,4 +507,79 @@ def test_real_docker_flask_in_subfolder_without_requirements(client, monkeypatch
 
     assert "Hi" in httpx.get(product["sandbox"]["url"] + "/", timeout=5).text
     client.delete(f"/api/v1/products/{pid}/sandbox")
+    client.delete(f"/api/v1/products/{pid}")
+
+
+PY_APP_REDIS = {**PY_APP, "svc/requirements.txt": "fastapi\nuvicorn\nredis\n"}
+
+
+def _wrap_run(monkeypatch, react):
+    """Let `react(args, timeout)` answer some Docker commands; the rest go to fake_docker."""
+    inner = docker.run
+
+    def run(args, timeout=60):
+        out = react(args, timeout)
+        return out if out is not None else inner(args, timeout)
+
+    monkeypatch.setattr(docker, "run", run)
+
+
+class _Done:
+    def __init__(self, rc=0, err=""):
+        self.returncode, self.stdout, self.stderr = rc, "", err
+
+
+def test_missing_database_image_is_downloaded_with_the_build_time_limit(client, fake_docker, monkeypatch):
+    pulls: list = []
+
+    def react(args, timeout):
+        if args[:2] == ["image", "inspect"]:
+            return _Done(1)  # not on this machine yet
+        if args[0] == "pull":
+            pulls.append((args[1], timeout))
+        return None
+
+    _wrap_run(monkeypatch, react)
+    pid = _register(client, PY_APP_REDIS)
+    wait_ready(client, pid)
+    assert _wait_sandbox(client, pid)["sandbox"]["status"] == "running"
+    assert pulls == [("redis:7.4.1-alpine", settings.sandbox_build_timeout_s)]
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_failed_download_is_reported(client, fake_docker, monkeypatch):
+    _wrap_run(monkeypatch, lambda a, t: _Done(1, "manifest unknown") if a[:2] == ["image", "inspect"] or a[0] == "pull" else None)
+    pid = _register(client, PY_APP_REDIS)
+    wait_ready(client, pid)
+    sb = _wait_sandbox(client, pid)["sandbox"]
+    assert (sb["status"], sb["detail"]) == ("failed", "Redis couldn't be downloaded · see logs")
+    assert "manifest unknown" in client.get(f"/api/v1/products/{pid}/sandbox/logs").text
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_docker_timeout_while_starting_a_database_fails_instead_of_hanging(client, fake_docker, monkeypatch):
+    import subprocess
+
+    def react(args, timeout):
+        if args[0] == "create":
+            raise subprocess.TimeoutExpired(args, timeout)
+        return None
+
+    _wrap_run(monkeypatch, react)
+    pid = _register(client, PY_APP_REDIS)
+    wait_ready(client, pid)
+    sb = _wait_sandbox(client, pid)["sandbox"]
+    assert (sb["status"], sb["detail"]) == ("failed", "Docker didn't answer in time while starting the database")
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_unexpected_error_never_leaves_the_sandbox_starting(client, fake_docker, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(sandbox, "_pull_services", boom)
+    pid = _register(client, PY_APP_REDIS)
+    wait_ready(client, pid)
+    sb = _wait_sandbox(client, pid)["sandbox"]
+    assert (sb["status"], sb["detail"]) == ("failed", "Something went wrong while starting · try again")
     client.delete(f"/api/v1/products/{pid}")

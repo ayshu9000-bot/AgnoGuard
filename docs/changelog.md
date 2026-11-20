@@ -11,6 +11,8 @@ From [limitations.md](limitations.md).
 - **Compatibility mode:** a Python build that fails with a known old-package error is retried once with Python 3.8 and older build tools.
 - **Databases next to the app:** PostgreSQL, MySQL, MongoDB and Redis, detected from dependencies, Django settings and PHP connect calls. Reachable at `localhost`, sockets shared, `.sql` dumps in the repo loaded, connection details given to the app. → [sandbox.md](sandbox.md#databases-next-to-the-app)
 - **Django:** `migrate` runs before `runserver`.
+- Fix (found live with a PHP shop): the first MySQL start hung on "Starting MySQL" forever. `docker create` was silently downloading the 600 MB image and hit its 60 s limit, and the error left the sandbox in "starting". Database images are now downloaded first ("Downloading MySQL", build time limit), Docker timeouts become clear failures, and no unexpected error can leave a sandbox stuck. → [sandbox.md](sandbox.md#databases-next-to-the-app)
+- Fix: MySQL's first start (loading time zones and the shop's `.sql` dump on 0.5 CPU) took longer than the 120 s ready limit. Time-zone loading is skipped, and the limit is 300 s (`AGNOGUARD_SANDBOX_DB_READY_TIMEOUT_S`).
 
 ### AI explains build failures to the owner
 Found with a real Django repo (`Final-Senior-Year-Project-`): "Build failed · see logs" with no clue why.

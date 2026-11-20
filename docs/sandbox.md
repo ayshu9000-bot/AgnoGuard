@@ -89,8 +89,11 @@ Started when the app needs one, before the app container:
 - **Names and users.** Taken from Django `DATABASES` or PHP connect calls when they are written as plain strings (e.g. `mysqli_connect("localhost","root","","shop")`); otherwise database `app`, user `postgres`/`root`, no password. Access needs no password inside the sandbox; nothing outside this PC can reach it.
 - **Connection details for the app:** `DATABASE_URL`, `DB_HOST/PORT/NAME/USER/PASSWORD`, plus `POSTGRES_*`, `MYSQL_*`, `MONGODB_URI`/`MONGO_URL`/`MONGO_URI`, `REDIS_URL/HOST/PORT`. The owner's own **App settings** override them.
 - **Data.** `.sql` files in the repo (not in `migrations/`, `node_modules/`, virtualenvs; up to 10 files, 20 MB) are loaded into MySQL or Postgres on first start.
-- **Limits:** 512 MB, 0.5 CPU, 256 processes, `cap-drop ALL` + `CHOWN,SETUID,SETGID,DAC_OVERRIDE,FOWNER` (what the official entrypoints need to set up their data folder), `no-new-privileges`. Ready check: `pg_isready` / `mysqladmin ping` / `mongosh ping` / `redis-cli ping`, up to 120 s; otherwise "MySQL didn't become ready · see logs".
+- **Limits:** 512 MB, 0.5 CPU, 256 processes, `cap-drop ALL` + `CHOWN,SETUID,SETGID,DAC_OVERRIDE,FOWNER` (what the official entrypoints need to set up their data folder), `no-new-privileges`. Ready check: `pg_isready` / `mysqladmin ping` / `mongosh ping` / `redis-cli ping`, up to 300 s (`AGNOGUARD_SANDBOX_DB_READY_TIMEOUT_S`; MySQL skips loading time-zone tables to start faster); otherwise "MySQL didn't become ready · see logs".
+- **Download.** A database image not yet on this machine is pulled first ("Downloading MySQL"), within the build time limit. Errors: "Downloading MySQL took too long", "MySQL couldn't be downloaded · see logs".
 - **Data is thrown away** when the sandbox stops; every start begins from the dumps again.
+
+**Never stuck.** Any unexpected error while building or starting marks the sandbox "failed" ("Something went wrong while starting · try again") and removes its containers; a Docker command that doesn't answer becomes a clear failure, not an endless "Starting".
 
 Common ports probed in addition: 3000, 8000, 8080, 5000, 80, 4200, 5173 (max 8). The first port that gives **any** HTTP response is used (a 404 at `/` still means the app is up).
 

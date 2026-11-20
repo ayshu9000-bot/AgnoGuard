@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     sandbox_ttl_minutes: int = 30
     sandbox_build_timeout_s: int = 900
     sandbox_health_timeout_s: int = 120
+    sandbox_db_ready_timeout_s: int = 300  # a database's first start loads the repo's .sql dumps
     sandbox_autostart: bool = True  # start the sandbox when an assessment needs a running app
     auto_run_checks: bool = True  # start ready checks (safe defaults only) when the app can be reached
 
