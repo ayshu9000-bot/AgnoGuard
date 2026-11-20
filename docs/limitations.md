@@ -19,8 +19,8 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Limitation | What you see | What to do |
 |---|---|---|
 | Stacks built automatically: Node, Python (FastAPI, Flask, Django, Streamlit), plain PHP, static sites | "Can't tell how to start this app", "Laravel apps aren't supported yet" | Add a `Dockerfile`, or use Live URL |
-| Fixed language versions (Python 3.12, Node 22) | Old projects fail to install | See section "Fixes" below |
-| Old or abandoned dependencies (e.g. Python 2-era packages) | "Build failed" + AI explanation "Fix in your repository" | Update `requirements.txt` / `package.json` |
+| Language versions: Python 3.8–3.13 and Node 12–22 only. **(fixed)** The version is read from the project | Python 2: "Python 2 apps aren't supported" | Port the app to Python 3, or use Live URL |
+| Old or abandoned dependencies. **(partly fixed)** Known legacy build errors (e.g. `use_2to3`) are retried once in compatibility mode (Python 3.8, older setuptools) | "Build failed · see logs (also in compatibility mode)" + AI explanation | Update `requirements.txt` / `package.json` |
 | No `requirements.txt`: packages guessed from imports | Build fails on a wrongly named package | Add `requirements.txt` |
 | Compose apps (several services) | "Compose apps aren't supported yet" | Use Live URL |
 | Build limit 15 min, 1 GB memory | "Build took too long" | Raise `AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S` / `_MEMORY` |
@@ -30,11 +30,11 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 
 | Limitation | What you see | What to do |
 |---|---|---|
-| No database is started (MySQL, Postgres, MongoDB, Redis) | Pages that read data show errors; tests report them | See "Fixes" |
-| The app gets no environment variables or secrets | Features needing an API key fail (e.g. a chatbot without `GEMINI_API_KEY`) | See "Fixes" |
-| Django migrations and sample data aren't run | Empty or broken pages | See "Fixes" |
+| Databases. **(fixed)** PostgreSQL, MySQL, MongoDB and Redis are started next to the app when its dependencies or code use them. `.sql` files in the repo are loaded (up to 10 files, 20 MB) | Credentials read from env vars or config files AgnoGuard can't parse fall back to defaults; the app may fail to connect | Use the `DB_*` / `DATABASE_URL` variables, or set your own in **App settings → Environment** |
+| Environment variables and secrets. **(fixed)** Set per product in **App settings → Environment** | Variables the code reads are suggested | Add the values, then restart the sandbox |
+| Django migrations. **(fixed)** `migrate` runs before the app starts. Sample data (fixtures) is not loaded | Empty pages | Load data from a `.sql` dump, or use Live URL |
 | Calls to outside services (payments, email, cloud) | Those features fail or hang | Test against a staging Live URL |
-| Login-protected pages and endpoints | Only public parts are tested | See "Fixes" |
+| Login-protected pages and endpoints. **(fixed for header logins)** Add a token or API key in **App settings → Test login**; it is sent with every test request | Cookie/form logins aren't supported yet | Use a header-based token |
 | 30-minute lifetime, 1 CPU, 1 GB | App stops; heavy apps run slowly | Raise the limits in `.env` |
 | Desktop, mobile, command-line programs, libraries | "Nothing to test here" | Nothing; security checks (Phase 8) will still apply |
 
@@ -44,7 +44,7 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 |---|---|
 | API | Needs an OpenAPI spec. Flask, PHP and Express apps usually have none → "No API spec found" |
 | API | POST/PUT/PATCH/DELETE only with your approval in the Run dialog |
-| API, Performance | Endpoints behind a login answer 401/403, so they're barely exercised |
+| API, Performance | Endpoints behind a login answer 401/403 unless a **Test login** header is set |
 | Performance | GET requests only: forms, login and checkout aren't load-tested |
 | Performance | Path IDs are filled with `1`; if no record 1 exists, those requests get 404 |
 | Performance | Numbers come from a 1-CPU sandbox: useful for comparing runs, not as production figures |
@@ -61,9 +61,11 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 
 | Limitation | Status |
 |---|---|
-| Per-product environment variables and secrets | Planned (next) |
-| Language version from the project (`.nvmrc`, `engines`, `runtime.txt`, `.python-version`, `python_requires`) | Planned (next) |
-| Database next to the app; Django migrations | Planned (next) |
-| Logins for tests (a token or header sent with every request) | Planned (next) |
+| Per-product environment variables and secrets | Done |
+| Language version from the project (`.python-version`, `runtime.txt`, `Pipfile`, `pyproject.toml`, `setup.py`, `.nvmrc`, `.node-version`, `volta`, `engines`) | Done |
+| Compatibility-mode retry for legacy Python packages | Done |
+| Database next to the app; Django migrations | Done |
+| Logins for tests (a token or header sent with every request) | Done (headers) |
+| Cookie / form logins for tests | Later |
 | Compose apps | Later |
 | UI testing for sites without an API spec | Phase 7 |

@@ -64,6 +64,18 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 }
 ```
 
+## Product settings
+
+Environment variables for the app (`scope: "app"`) and headers sent with every test request (`scope: "test"`). Values are stored encrypted; secret values are never returned and never written to the audit log.
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /products/{id}/settings` | – | `ProductSettings` |
+| `PUT /products/{id}/settings` | `{ scope, name, value, secret = true }` | `ProductSettings` (422 for a reserved or invalid name, e.g. `PATH`, `PORT`, `Host`, or a multi-line value) |
+| `DELETE /products/{id}/settings/{scope}/{name}` | – | `ProductSettings` (404 if missing) |
+
+`ProductSettings`: `{ items: [{ scope, name, secret, value (null if secret), hint ("…0001" if secret) }], suggested: [env var names the code reads, not set yet], restartNeeded: bool }`.
+
 ## Test runs
 
 | Method & path | Body | Returns |

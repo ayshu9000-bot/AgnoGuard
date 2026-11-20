@@ -4,6 +4,14 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-20
 
+### Fewer projects that can't be tested
+From [limitations.md](limitations.md).
+- **App settings** on the product page: **Environment** (variables and secrets for the app, e.g. `GEMINI_API_KEY`; variables the code reads are suggested) and **Test login** (a header such as `Authorization` or `X-Api-Key`, sent with every API and performance test request). Stored encrypted; secret values are never returned, logged or stored in evidence. → [sandbox.md](sandbox.md)
+- **Language versions** from the project (`.python-version`, `runtime.txt`, `Pipfile`, `pyproject.toml`, `setup.py`, `.nvmrc`, `.node-version`, `volta`, `engines`): Python 3.8–3.13, Node 12–22, pinned. Python 2 is refused clearly. → [sandbox.md](sandbox.md#how-the-app-is-built)
+- **Compatibility mode:** a Python build that fails with a known old-package error is retried once with Python 3.8 and older build tools.
+- **Databases next to the app:** PostgreSQL, MySQL, MongoDB and Redis, detected from dependencies, Django settings and PHP connect calls. Reachable at `localhost`, sockets shared, `.sql` dumps in the repo loaded, connection details given to the app. → [sandbox.md](sandbox.md#databases-next-to-the-app)
+- **Django:** `migrate` runs before `runserver`.
+
 ### AI explains build failures to the owner
 Found with a real Django repo (`Final-Senior-Year-Project-`): "Build failed · see logs" with no clue why.
 - New: when the sandbox fails, the AI model reads the redacted log end and writes a short explanation for the owner (title, cause, the log line, fix steps, and whether the fix is in the repo or AgnoGuard). Shown on the Sandbox card with **Explain again**; the Assessment message uses its title. Advisory only. → [ai-explanations.md](ai-explanations.md)

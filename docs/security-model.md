@@ -8,7 +8,8 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 |---|---|---|
 | Product code never runs on the host | Intake and discovery only read files. Builds and runs happen in Docker. | `products/`, `sandbox/` |
 | Archives can't escape their folder | Path, symlink, device-name, size, file-count and zip-bomb checks | `products/intake.py` |
-| The running app can't touch the host | No mounts, no Docker socket, no privileged mode, capabilities dropped, no-new-privileges, memory/CPU/process limits, localhost-only port | `sandbox/docker.py` |
+| The running app can't touch the host | No host folders, no Docker socket, no privileged mode, capabilities dropped, no-new-privileges, memory/CPU/process limits, localhost-only port | `sandbox/docker.py` |
+| Databases next to the app are contained too | Same rules; 512 MB, 0.5 CPU; only `DAC_OVERRIDE`/`FOWNER` added for their entrypoints; the only shared mount is a per-product socket volume; removed with their data when the sandbox stops | `sandbox/services.py`, `sandbox/docker.py` |
 | Nothing runs forever | Build 15 min, health 120 s, lifetime 30 min, cleanup on restart and delete | `sandbox/service.py` |
 | The product's own test scripts aren't run on the host | AgnoGuard's own locustfile is used; repo start commands only run inside the container | `testing/adapters/` |
 | Start commands are validated | `uvicorn` targets must look like `module:app` | `sandbox/recipe.py` |
@@ -41,6 +42,9 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 |---|---|
 | Secrets live only in `backend/.env` | AI key and GitHub token are read at start as `SecretStr`; the file is ignored by Git. The API can't set, change or return them ([configuration.md](configuration.md)). |
 | Secrets are never returned | API returns only a masked hint (AI key) or "set / not set" (GitHub token) |
+| Product settings are encrypted | App variables and test login headers are stored with Fernet (key in the data folder). Secret values: never returned (hint only), never in the audit log (name only) | `product_settings.py` |
+| App secrets don't leak at start | Passed with a temporary `--env-file`, never as `--env` arguments; the file is deleted once the container has started; values are redacted from sandbox logs | `sandbox/service.py` |
+| Test login values stay out of evidence | Removed from results, tool output and stored artifacts; Locust's stored config keeps header names only | `testing/adapters/` |
 | GitHub token only goes to GitHub | Sent as a header on GitHub API requests; redirects to any other host are refused |
 | Tools get a minimal environment | `tool_env()`: system paths only; Docker gets `ProgramFiles`/`ProgramData` too. No API keys. |
 | Evidence and logs are redacted | `redact()`: Authorization/Cookie headers, Bearer tokens, `sk-ant-…`, GitHub tokens, AWS keys, JSON password/token fields, credentials in URLs |

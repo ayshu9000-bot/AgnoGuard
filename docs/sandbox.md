@@ -37,14 +37,14 @@ stateDiagram-v2
 | Found | Recipe | Ports probed |
 |---|---|---|
 | `Dockerfile` | The repo's own Dockerfile | Its `EXPOSE` ports, then common ports |
-| `package.json` with a `start` script | Generated: `node:22.12-alpine`, `npm ci` (or `npm install`), `npm run build` if present, `npm start`, user `node` | 3000 |
+| `package.json` with a `start` script | Generated: `node:<version>-alpine` (see "Language versions"), `npm ci` (or `npm install`), `npm run build` if present, `npm start`, user `node` | 3000 |
 | `package.json` with `dev` + Vite / Next | Generated: dev server bound to `0.0.0.0:3000` | 3000 |
 | Python with `app = FastAPI(` | `python -m uvicorn module:app --host 0.0.0.0 --port 8000` | 8000 |
 | Python with `app = Flask(` | `python -m flask --app module:app run --host 0.0.0.0 --port 8000` | 8000 |
 | Python importing `streamlit` | `python -m streamlit run file.py --server.port 8000 --server.address 0.0.0.0 --server.headless true` | 8000 |
-| `manage.py` | `python manage.py runserver 0.0.0.0:8000 --noreload` | 8000 |
+| `manage.py` | `python manage.py migrate --noinput`, then `runserver 0.0.0.0:8000 --noreload`. If migrate fails the app still starts and the log says "AgnoGuard: migrate failed" | 8000 |
 | Procfile `web:` | That command, inside the container only | 8000 |
-| `index.php` (plain PHP, no framework) | `php:8.3.14-apache` with `mysqli` and `pdo_mysql`; no database is started ("PHP on Apache · no database started") | 80 |
+| `index.php` (plain PHP, no framework) | `php:8.3.14-apache` with `mysqli` and `pdo_mysql`. MySQL is started when the code uses it ("MySQL started · PHP on Apache"); otherwise "PHP on Apache · no database started" | 80 |
 | `artisan` (Laravel) | Not started: "Laravel apps aren't supported yet" | – |
 | Only `index.html` (and no web server code) | Static site: `python -m http.server 8000` | 8000 |
 | Python importing a GUI toolkit, no web entry | Not started: "Desktop app (opens a window) · no web server to test" | – |
@@ -52,7 +52,18 @@ stateDiagram-v2
 | Only a compose file | "Compose apps aren't supported yet" | – |
 | Anything else (Go, Java, Ruby…) | "Can't tell how to start this app" | – |
 
-All Python recipes use `python:3.12.8-slim` and run as user `app` (uid 10001).
+Python recipes run as user `app` (uid 10001).
+
+**Language versions.** The version comes from the project; the Sandbox card shows it and where it was found (e.g. "Python 3.9 (runtime.txt)").
+
+| Language | Read from, first match wins | Images (pinned) | Default |
+|---|---|---|---|
+| Python | `.python-version`, `runtime.txt`, `Pipfile` `python_version`, `pyproject.toml` `requires-python`, `setup.py` `python_requires` | `python:3.8.20` / `3.9.21` / `3.10.16` / `3.11.11` / `3.12.8` / `3.13.1-slim` | 3.12 |
+| Node | `.nvmrc`, `.node-version`, `package.json` `volta.node`, `package.json` `engines.node` | `node:12.22.12` / `14.21.3` / `16.20.2` / `18.20.5` / `20.18.1` / `22.12.0-alpine` | 22 |
+
+A range picks the newest allowed Python (`>=3.8,<3.11` → 3.10). A Node version that isn't pinned here gets the nearest higher one (`19` → 20); a minimum (`>=16`) or `lts/*` gets 22; LTS names work (`lts/gallium` → 16). Python 2 is refused: "Python 2 apps aren't supported".
+
+**Compatibility mode.** If a Python build fails with a known old-package error (`use_2to3 is invalid`, `invalid command 'bdist_wheel'`, `No module named 'distutils'`, setuptools `Feature`, `six.ensure_str`), it is rebuilt once with Python 3.8, `setuptools<58`, `wheel<0.38`, `pip<24.1` and no build isolation. The card shows "Building in compatibility mode". The first log is kept as `build-first-try.log`. If that fails too: "Build failed · see logs (also in compatibility mode)".
 
 **System packages.** The slim Python image has no compilers or `git`. When `requirements.txt` / `pyproject.toml` needs them, they're installed first: `git` for `git+https://…` requirements, `build-essential pkg-config default-libmysqlclient-dev` for `mysqlclient`, `build-essential libpq-dev` for `psycopg2` (not `-binary`).
 
@@ -60,7 +71,26 @@ All Python recipes use `python:3.12.8-slim` and run as user `app` (uid 10001).
 
 **3. Python dependencies.** `requirements.txt` → `pip install -r`; an installable `pyproject.toml` → `pip install .`. **Neither** → packages are taken from the code's `import` lines: standard-library and the project's own modules are left out, and import names are mapped to their pip names where they differ (`dotenv` → `python-dotenv`, `flask_cors` → `flask-cors`, `google` → `google-generativeai`, `cv2` → `opencv-python-headless`, `PIL` → `pillow`, `sklearn` → `scikit-learn`, `yaml` → `pyyaml`, …). The Sandbox card says "No requirements.txt · packages taken from imports". A wrong guess shows up as a build failure in the logs; adding a `requirements.txt` to the repo fixes it.
 
-**Apps that need secrets.** Nothing from your machine is passed into the container, so an app that reads an API key from the environment (e.g. `GEMINI_API_KEY`) starts without it. Pages that don't use the key work; features that do will fail, and tests will report those failures. Setting per-product environment variables is a planned feature.
+**Apps that need secrets.** Nothing from your machine is passed into the container. Set the app's variables (e.g. `GEMINI_API_KEY`) on the product page under **App settings → Environment**; variables the code reads are suggested. They are written to a temporary `--env-file` (never on the command line), which is deleted as soon as the container has started. Changing a value shows "Restart it to apply". Secret values are hidden in the UI and redacted from logs.
+
+## Databases next to the app
+
+Started when the app needs one, before the app container:
+
+| Database | Detected from | Image |
+|---|---|---|
+| PostgreSQL | `psycopg2`, `psycopg`, `asyncpg`, `pg8000`; npm `pg`, `postgres`, `pg-promise`; Django `ENGINE` with `postgresql` | `postgres:16.6-alpine` |
+| MySQL | `mysqlclient`, `pymysql`, `mysql-connector-python`, `aiomysql`; npm `mysql`, `mysql2`; Django `ENGINE` with `mysql`; PHP `mysqli_connect`, `new mysqli`, `mysql:host=`, `mysql_connect(` | `mysql:8.4.3` |
+| MongoDB | `pymongo`, `motor`, `mongoengine`, `djongo`; npm `mongodb`, `mongoose` | `mongo:7.0.16` |
+| Redis | `redis`, `django-redis`, `aioredis`, `rq`; npm `redis`, `ioredis`, `bull`, `bullmq` | `redis:7.4.1-alpine` |
+
+- **Same network as the app.** The app joins the first database container's network, so `localhost` works (as in most student and legacy code). That container publishes the app's ports on 127.0.0.1.
+- **Sockets.** MySQL and Postgres share their socket folder with the app through a per-product Docker volume (never a host folder), so `localhost` socket connections (PHP mysqli, Django `HOST: ''`) work.
+- **Names and users.** Taken from Django `DATABASES` or PHP connect calls when they are written as plain strings (e.g. `mysqli_connect("localhost","root","","shop")`); otherwise database `app`, user `postgres`/`root`, no password. Access needs no password inside the sandbox; nothing outside this PC can reach it.
+- **Connection details for the app:** `DATABASE_URL`, `DB_HOST/PORT/NAME/USER/PASSWORD`, plus `POSTGRES_*`, `MYSQL_*`, `MONGODB_URI`/`MONGO_URL`/`MONGO_URI`, `REDIS_URL/HOST/PORT`. The owner's own **App settings** override them.
+- **Data.** `.sql` files in the repo (not in `migrations/`, `node_modules/`, virtualenvs; up to 10 files, 20 MB) are loaded into MySQL or Postgres on first start.
+- **Limits:** 512 MB, 0.5 CPU, 256 processes, `cap-drop ALL` + `CHOWN,SETUID,SETGID,DAC_OVERRIDE,FOWNER` (what the official entrypoints need to set up their data folder), `no-new-privileges`. Ready check: `pg_isready` / `mysqladmin ping` / `mongosh ping` / `redis-cli ping`, up to 120 s; otherwise "MySQL didn't become ready · see logs".
+- **Data is thrown away** when the sandbox stops; every start begins from the dumps again.
 
 Common ports probed in addition: 3000, 8000, 8080, 5000, 80, 4200, 5173 (max 8). The first port that gives **any** HTTP response is used (a 404 at `/` still means the app is up).
 
@@ -79,11 +109,11 @@ Every container is started by `docker.run_args()` with:
 | `--pids-limit` | 256 | Stops fork bombs |
 | `--cap-drop ALL` + `--cap-add CHOWN,SETUID,SETGID,NET_BIND_SERVICE` | | Only what common servers need to start |
 | `--security-opt no-new-privileges` | | No privilege escalation via setuid binaries |
-| `--publish 127.0.0.1::<port>` | random host port | Reachable from this PC only, not from the network |
+| `--publish 127.0.0.1::<port>` | random host port | Reachable from this PC only, not from the network. With a database, the database container publishes and the app uses `--network container:<db>` |
 | `--restart no` | | A crashed app stays down |
 | Labels `agnoguard.sandbox=<product>`, `agnoguard.instance=<id>` | | Cleanup finds exactly our containers |
-| No `--volume`/`--mount`, no `--privileged`, no host network, no Docker socket | | The app can't touch the host |
-| Env: only `PORT`/`HOST` | | No host secrets go in |
+| No host folders, no `--privileged`, no host network, no Docker socket. Only mount: the database socket volume | | The app can't touch the host |
+| Env: `PORT`/`HOST`, database details, the owner's App settings (`--env-file`) | | No host secrets go in |
 
 These were confirmed on a real container with `docker inspect` (Memory 1073741824, NanoCpus 1000000000, PidsLimit 256, CapDrop ALL, no mounts, port bound to 127.0.0.1, user `app`).
 
@@ -93,8 +123,8 @@ Build limits: 15 minutes (`AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S`), `--pull` for fre
 
 | Event | What is removed |
 |---|---|
-| Stop / time limit | Container (image kept, so a restart is quick) |
-| Product deleted | Container, image (`agnoguard/<product>:latest`), build folder |
+| Stop / time limit | App and database containers, socket volume and database data (image kept, so a restart is quick) |
+| Product deleted | All of the above, image (`agnoguard/<product>:latest`), build folder |
 | Product deleted while building | The build notices within ~1 s, never starts a container, the job ends as cancelled |
 | Backend start | All containers labelled with **this** installation's instance id; sandboxes marked "Stopped by restart" |
 
@@ -111,10 +141,10 @@ Docker is called with a minimal environment (no secrets). Two variables had to b
 ## Known gaps
 
 - The app can reach the internet while it runs (default bridge network). Blocking egress needs the test tools moved into the sandbox network.
-- One container per app: databases and other services from compose files aren't started.
+- Compose files aren't read: only the databases above are started, not other services (queues, search, other apps).
 - Only Node, Python, plain PHP and static sites are generated; other stacks need their own Dockerfile.
-- No database is started (MySQL/Postgres apps run without data).
-- No way yet to give the app environment variables or secrets.
+- Database credentials read from env vars or config AgnoGuard can't parse fall back to defaults.
+- Django fixtures (sample data) aren't loaded.
 - Desktop programs can't be tested (they have no web interface to send requests to).
 
 ## API

@@ -40,13 +40,12 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 | Limitation | Effect |
 |---|---|
 | Only Node, Python (FastAPI, Flask, Django, Streamlit), plain PHP and static sites are built automatically | Go, Java, .NET, Ruby, Laravel need their own Dockerfile or a Live URL |
-| One container per app; no compose | Multi-service apps don't start |
-| No database in the sandbox | Pages that read data show errors |
-| No way to give the app environment variables or secrets | Features that need an API key fail inside the sandbox |
+| No compose; only PostgreSQL, MySQL, MongoDB and Redis are started next to the app | Apps needing other services (queues, search, other apps) don't fully work |
+| Database credentials AgnoGuard can't read fall back to defaults | Some apps can't connect; set them in App settings |
 | Dependencies guessed from imports when there's no `requirements.txt` | A wrong guess means a failed build (shown in Logs) |
 | API testing needs an OpenAPI spec | Flask/PHP sites without one only get performance tests |
 | Performance tests send GET requests only | No load on forms, logins or checkout flows |
-| No login support for the app under test | Pages behind a login aren't tested |
+| Test login is header-only (token, API key) | Cookie/form logins aren't supported |
 | Desktop apps and libraries | Nothing to run; only security checks (Phase 8) will apply |
 | Private repos and the 5000/hour limit need `AGNOGUARD_GITHUB_TOKEN` | Without a token: public repos only, 60 downloads per hour |
 | "Re-analyse" doesn't fetch new commits | Re-add the product for the latest code |
@@ -74,8 +73,8 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 ### 1. Make what exists dependable (small to medium)
 
 1. ~~Put the project in Git and add CI~~ (done 2026-11-19). Remaining: push to a private GitHub repo so CI runs.
-2. Per-product environment variables and secrets, encrypted, injected only into the sandbox.
-3. Database services for the sandbox (MySQL or Postgres container on a private network) when discovery finds a driver.
+2. ~~Per-product environment variables and secrets~~ (done 2026-11-20, with test login headers).
+3. ~~Database services for the sandbox~~ (done 2026-11-20: PostgreSQL, MySQL, MongoDB, Redis; also language versions and compatibility mode).
 4. Compose support for multi-service apps.
 5. ~~GitHub token for private repos and a higher limit~~ (done: `AGNOGUARD_GITHUB_TOKEN`).
 6. "Update source" button that fetches the latest commit.

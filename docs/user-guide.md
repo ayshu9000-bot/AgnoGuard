@@ -56,7 +56,8 @@ Read the message line on the Assessment card first: it names the problem. This t
 | "The sandbox isn't running (Stopped by restart)" | AgnoGuard was restarted (every run of `start-agnoguard.cmd` restarts it) | Click **Start** on the Sandbox card |
 | "The sandbox isn't running (Stopped after time limit)" | A sandbox runs for 30 minutes, then stops to free the machine | Click **Start** |
 | "The app couldn't be started: Build failed · see logs" | The app didn't build (missing package, error in the code, wrong guess of dependencies) | Sandbox card → **Logs**: the last lines say why. Often fixed by adding a `requirements.txt` / `package-lock.json` to the repo, then **Re-analyse** and **Retry** |
-| "…App didn't respond" | It built, but nothing answered on a web port within 2 minutes (crashed at start, needs a database or a secret key) | **Logs** → look for the error at the end |
+| "…App didn't respond" | It built, but nothing answered on a web port within 2 minutes (crashed at start, often a missing secret key) | **Logs** → look for the error at the end; add missing keys in **App settings** |
+| "MySQL didn't become ready · see logs" (or PostgreSQL…) | The database next to the app didn't start, often a broken `.sql` dump | **Logs** show the database's output |
 | "Can't tell how to start this app" / "…not supported yet" | A stack AgnoGuard can't build yet (Go, Java, Ruby, Laravel, compose files) | Add a `Dockerfile` to the repo, or run the app yourself and use **Live URL** |
 | "Nothing to test here: Desktop app · no web server" | It's a desktop program (opens a window) or a code library. There's no website or API to send requests to. | Nothing. Security checks (later update) will still work on it |
 | API check "blocked · No API spec found" | The app doesn't publish an OpenAPI description, so there's no list of endpoints to test | Normal for Flask/PHP sites without one. Performance still runs. Add an OpenAPI spec to test the API |
@@ -72,6 +73,8 @@ Instead of building, point AgnoGuard at an app you run yourself (for example on 
 
 ## Things to know
 
-- Apps get **no secret keys** from your machine. If the app needs one (for example `GEMINI_API_KEY`), the parts that use it will fail in the sandbox, and tests will show those failures.
-- Apps that need a **database** (MySQL, Postgres) start without one; pages that read data will show errors.
+- **Secret keys:** apps get none from your machine. Add them on the product page under **App settings → Environment** (for example `GEMINI_API_KEY`; keys the code reads are suggested), then restart the sandbox. Secret values are never shown again.
+- **Logins:** for APIs behind a login, add the header under **App settings → Test login** (for example `Authorization: Bearer …`). Every test request sends it.
+- **Databases** (PostgreSQL, MySQL, MongoDB, Redis) are started next to the app when it uses them; `.sql` files in the repo are loaded. Their data is reset each time the sandbox starts.
+- **Versions:** the Python or Node version is read from the project (`runtime.txt`, `.nvmrc`, `engines`…). Old Python projects are retried once in compatibility mode.
 - To check new commits, add the product again (Re-analyse re-reads the code already downloaded).
