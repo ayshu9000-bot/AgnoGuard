@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Bell, Boxes, Check, ChevronDown, Moon, Sun, UserRound } from 'lucide-react';
-import { useCurrentUser, useProducts } from '@/api/queries';
+import { Bell, Boxes, Check, ChevronDown, KeyRound, LogOut, Moon, Sun, UserRound } from 'lucide-react';
+import { useCurrentUser, useLogout, useProducts } from '@/api/queries';
+import { ChangePasswordDialog } from '@/features/auth/ChangePasswordDialog';
 import { describeError } from '@/api/errors';
 import { env } from '@/config/env';
 import { Button } from '@/components/ui/button';
@@ -165,6 +166,8 @@ function ThemeToggle() {
 
 function UserMenu() {
   const query = useCurrentUser();
+  const logout = useLogout();
+  const [changing, setChanging] = useState(false);
   const user = query.data?.data;
   const initials = user
     ? user.displayName
@@ -197,24 +200,24 @@ function UserMenu() {
             <div>
               <div className="font-medium">{user.displayName}</div>
               {user.email && <div className="text-xs text-muted-foreground">{user.email}</div>}
-            </div>
-            <div>
-              <div className="mb-1 text-xs font-medium text-muted-foreground">Roles</div>
-              <div className="flex flex-wrap gap-1">
-                {user.roles.length ? (
-                  user.roles.map((r) => (
-                    <span key={r} className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                      {r}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-xs text-muted-foreground">No roles assigned</span>
-                )}
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {user.roles.map((r) => (
+                  <span key={r} className="rounded border bg-muted px-1.5 py-0.5 text-[11px] capitalize">
+                    {r}
+                  </span>
+                ))}
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Permissions are enforced by the AgnoGuard backend. The interface only reflects them.
-            </p>
+            {env.apiBaseUrl && (
+              <div className="flex gap-2 border-t pt-3">
+                <Button variant="outline" size="sm" onClick={() => setChanging(true)}>
+                  <KeyRound /> Password
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => logout.mutate(undefined)} disabled={logout.isPending}>
+                  <LogOut /> Sign out
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="text-sm">
@@ -225,6 +228,7 @@ function UserMenu() {
           </div>
         )}
       </PopoverContent>
+      <ChangePasswordDialog open={changing} onOpenChange={setChanging} />
     </Popover>
   );
 }

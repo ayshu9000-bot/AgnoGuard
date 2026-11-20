@@ -21,13 +21,42 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 HEADERS = {"X-AgnoGuard-Client": "test"}
+ADMIN = {"name": "Test Admin", "email": "admin@example.com", "password": "admin-password-1"}
 
 
 @pytest.fixture(scope="session")
-def client():
+def app_client():
+    """Signed-out client (first-run setup already done)."""
     with TestClient(app) as c:
         c.headers.update(HEADERS)
+        r = c.post("/api/v1/auth/setup", json=ADMIN)
+        assert r.status_code == 201, r.text
+        c.cookies.clear()
         yield c
+
+
+@pytest.fixture(scope="session")
+def client(app_client):
+    """Signed in as the first admin. Has its own cookie jar."""
+    c = TestClient(app)
+    c.headers.update(HEADERS)
+    r = c.post("/api/v1/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]})
+    assert r.status_code == 200, r.text
+    yield c
+
+
+def signed_in(client: TestClient, role: str, email: str | None = None) -> TestClient:
+    """A new user with `role`, created by the admin `client`, signed in on its own client."""
+    import secrets
+
+    email = email or f"{role}-{secrets.token_hex(4)}@example.com"
+    r = client.post("/api/v1/users", json={"name": role.title(), "email": email, "role": role, "password": "user-password-1"})
+    assert r.status_code == 201, r.text
+    c = TestClient(app)
+    c.headers.update(HEADERS)
+    assert c.post("/api/v1/auth/login", json={"email": email, "password": "user-password-1"}).status_code == 200
+    c.user_id = r.json()["id"]  # type: ignore[attr-defined]
+    return c
 
 
 def make_zip(files: dict[str, str | bytes]) -> bytes:

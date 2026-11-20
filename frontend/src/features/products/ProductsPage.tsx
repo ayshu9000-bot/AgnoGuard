@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Boxes, Plus } from 'lucide-react';
 import { useProducts } from '@/api/queries';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { QueryState } from '@/components/shared/QueryState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -18,9 +19,11 @@ export function ProductsPage() {
   const canAdd = products.data?.source === 'live';
 
   const addButton = (
-    <Button onClick={() => setAdding(true)} disabled={!canAdd}>
-      <Plus /> Add product
-    </Button>
+    <EditOnly>
+      <Button onClick={() => setAdding(true)} disabled={!canAdd}>
+        <Plus /> Add product
+      </Button>
+    </EditOnly>
   );
 
   return (

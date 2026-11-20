@@ -39,6 +39,12 @@ class Settings(BaseSettings):
 
     worker_threads: int = 2
 
+    # Sign-in. Sessions end after this many idle hours, and always after session_max_days.
+    session_idle_hours: int = 12
+    session_max_days: int = 7
+    # Send the session cookie over HTTPS only. Turn on when AgnoGuard is served over HTTPS.
+    cookie_secure: bool = False
+
     # Sandbox (Docker). Untrusted product code only ever runs inside these limits.
     docker_path: str | None = None  # auto-detected when unset
     sandbox_memory: str = "1g"

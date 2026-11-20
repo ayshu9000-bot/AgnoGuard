@@ -70,6 +70,9 @@ erDiagram
 | `test_results` | one normalised result: name, status, severity, expected/actual, reproduction, evidence |
 | `jobs` | type, payload, status, attempts, cancel flag |
 | `audit_log` | who did what, when, to which object |
+| `users` | email, name, scrypt password hash, role (admin/tester/viewer), active |
+| `user_sessions` | SHA-256 of the session token, user, last seen, expiry |
+| `product_settings` | per-product app variables and test headers, encrypted |
 | `settings` | key/value; secrets encrypted |
 
 All tables are created automatically on start (`Base.metadata.create_all`). There are no migrations yet: new **tables** appear on their own, but a new **column** on an existing table needs a migration or a fresh database.

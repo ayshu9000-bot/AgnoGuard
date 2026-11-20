@@ -3,6 +3,7 @@ import { Loader2, Pencil, Target } from 'lucide-react';
 import { useClearTarget, useSetTarget } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge } from '@/components/ui/badge';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -27,9 +28,11 @@ export function TargetCard({ product }: { product: Product }) {
         title="Live URL"
         actions={
           product.target && !editing ? (
-            <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
-              <Pencil /> Edit
-            </Button>
+            <EditOnly>
+              <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
+                <Pencil /> Edit
+              </Button>
+            </EditOnly>
           ) : !product.target ? (
             <span className="text-xs text-muted-foreground">Optional</span>
           ) : undefined
@@ -39,9 +42,11 @@ export function TargetCard({ product }: { product: Product }) {
         {!product.target && !editing ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Already running somewhere? Test it there instead of building it.</p>
-            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-              Add URL
-            </Button>
+            <EditOnly>
+              <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                Add URL
+              </Button>
+            </EditOnly>
           </div>
         ) : product.target && !editing ? (
           <div className="space-y-3">
@@ -57,9 +62,11 @@ export function TargetCard({ product }: { product: Product }) {
               </Badge>
               Authorised {formatRelative(product.target.authorizedAt)}
             </div>
-            <Button variant="ghost" size="sm" className="text-danger hover:bg-danger/10 hover:text-danger" onClick={() => setConfirmRemove(true)}>
-              Remove
-            </Button>
+            <EditOnly>
+              <Button variant="ghost" size="sm" className="text-danger hover:bg-danger/10 hover:text-danger" onClick={() => setConfirmRemove(true)}>
+                Remove
+              </Button>
+            </EditOnly>
           </div>
         ) : (
           <TargetForm product={product} onDone={() => setEditing(false)} onCancel={() => setEditing(false)} />

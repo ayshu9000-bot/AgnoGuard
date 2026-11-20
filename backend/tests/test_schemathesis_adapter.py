@@ -159,7 +159,7 @@ def test_api_testing_finds_real_bugs(client, buggy_url):
     r = _start(client, pid, allowStateChanging=True, approved=True, maxSeconds=30)
     assert r.status_code == 201
     run = wait_run(client, r.json()["id"])
-    assert run["approvedBy"] == "local-admin"
+    assert run["approvedBy"] == client.get("/api/v1/me").json()["id"]  # the signed-in admin
     assert any(res["name"].startswith("POST /orders") and res["status"] == "failed" for res in run["results"]), [x["name"] for x in run["results"]]
 
 

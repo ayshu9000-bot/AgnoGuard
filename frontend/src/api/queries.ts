@@ -5,12 +5,15 @@ import type {
   Product,
   ProductSettings,
   RegisterGithubRequest,
+  Role,
   SetTargetRequest,
   StartRunRequest,
   TestRun,
 } from '@/types/domain';
 import {
   testRunService,
+  authService,
+  usersService,
   agentService,
   aiSettingsService,
   configService,
@@ -25,6 +28,8 @@ import {
 
 export const queryKeys = {
   currentUser: ['current-user'] as const,
+  authStatus: ['auth-status'] as const,
+  users: ['users'] as const,
   platformStatus: ['platform-status'] as const,
   products: ['products'] as const,
   product: (id: string) => ['products', id] as const,
@@ -47,6 +52,58 @@ const isBusy = (p: Product) =>
 
 export const useCurrentUser = () =>
   useQuery({ queryKey: queryKeys.currentUser, queryFn: ({ signal }) => userService.current(signal), staleTime: 5 * 60_000 });
+
+// ── Sign-in and users ────────────────────────────────────────────────────────
+export const useAuthStatus = () =>
+  useQuery({ queryKey: queryKeys.authStatus, queryFn: ({ signal }) => authService.status(signal), staleTime: 60_000, retry: false });
+
+/** After signing in or out, every cached answer belongs to someone else: start fresh. */
+function useAuthMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.authStatus[0] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.authStatus });
+    },
+  });
+}
+
+export const useLogin = () => useAuthMutation((input: { email: string; password: string }) => authService.login(input));
+export const useSetup = () =>
+  useAuthMutation((input: { name: string; email: string; password: string }) => authService.setup(input));
+export const useLogout = () => useAuthMutation(() => authService.logout());
+export const useChangePassword = () =>
+  useMutation({ mutationFn: (input: { currentPassword: string; newPassword: string }) => authService.changePassword(input) });
+
+/** The signed-in user's role (sample mode: viewer). Only hides buttons; the backend enforces it. */
+export function useRole(): Role | null {
+  const user = useCurrentUser().data?.data;
+  const role = user?.roles[0];
+  return role === 'admin' || role === 'tester' || role === 'viewer' ? role : null;
+}
+
+/** Testers and admins can change things; viewers only read. */
+export const useCanEdit = () => {
+  const role = useRole();
+  return role === 'admin' || role === 'tester';
+};
+
+export const useUsers = () => useQuery({ queryKey: queryKeys.users, queryFn: ({ signal }) => usersService.list(signal) });
+
+function useUsersMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.users }) });
+}
+
+export const useCreateUser = () =>
+  useUsersMutation((input: { name: string; email: string; role: Role; password: string }) => usersService.create(input));
+export const useUpdateUser = () =>
+  useUsersMutation((input: { id: string; name?: string; role?: Role; active?: boolean; password?: string }) => {
+    const { id, ...rest } = input;
+    return usersService.update(id, rest);
+  });
+export const useDeleteUser = () => useUsersMutation((id: string) => usersService.remove(id));
 
 export const usePlatformStatus = () =>
   useQuery({ queryKey: queryKeys.platformStatus, queryFn: ({ signal }) => platformService.status(signal), refetchInterval: 60_000 });

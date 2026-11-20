@@ -5,6 +5,7 @@ For anyone using AgnoGuard. How to add a product, what you'll see on screen, and
 ## Before you start
 
 - AgnoGuard is open at http://localhost:5173 (double-click `start-agnoguard.cmd`).
+- **Sign in.** The very first time, create the admin account (name, email, password). Admins add everyone else under **Users**. Viewers can look but not change anything: [users-and-roles.md](users-and-roles.md).
 - **Docker Desktop is running** (whale icon in the taskbar, "Engine running"). Without it AgnoGuard can analyse code but can't run the app, so no tests can run.
 
 ## 1. Add the product

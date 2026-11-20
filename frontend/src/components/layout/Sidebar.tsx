@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { useRole } from '@/api/queries';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -13,6 +14,8 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
+  const isAdmin = useRole() === 'admin';
+  const visible = NAV_ITEMS.filter((i) => !i.adminOnly || isAdmin);
   return (
     <aside
       aria-label="Primary navigation"
@@ -37,7 +40,7 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
             {index > 0 && <div className="my-2 border-t" />}
             {!collapsed && <SectionLabel>{group.label}</SectionLabel>}
             <ul className="space-y-0.5">
-              {NAV_ITEMS.filter((i) => i.group === group.id).map((item) => (
+              {visible.filter((i) => i.group === group.id).map((item) => (
                 <li key={item.path}>
                   <SidebarLink item={item} collapsed={collapsed} />
                 </li>

@@ -9,8 +9,9 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 | Field names | camelCase in JSON |
 | Lists | `{ "items": [...], "total": n }` |
 | Errors | `{ "detail": "message" }`; validation errors `{ "detail": [{ "msg": ... }] }` |
-| Status codes | 201 created · 204 deleted · 404 not found or not yours · 409 conflict (busy, not ready, blocked) · 413 too large · 422 invalid input or approval missing |
+| Status codes | 201 created · 204 deleted · 401 not signed in · 403 role doesn't allow it · 404 not found · 409 conflict (busy, not ready, blocked) · 413 too large · 422 invalid input or approval missing |
 | Writes | Must send header `X-AgnoGuard-Client: web` (403 otherwise) |
+| Sign-in | Session cookie from `POST /auth/login`. Without it: 401. A viewer's POST/PUT/DELETE: 403. Endpoints: [users-and-roles.md](users-and-roles.md#api) |
 | Times | ISO 8601, UTC |
 | Endpoint registry | Every path the UI uses is in `frontend/src/api/endpoints.ts` |
 
@@ -18,7 +19,7 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 
 | Method & path | Returns |
 |---|---|
-| `GET /me` | Current user (local admin) |
+| `GET /me` | Signed-in user: `id`, `displayName`, `email`, `roles` (`["admin"]`, `["tester"]` or `["viewer"]`) |
 | `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
 | `GET /assessments` | Recent assessments (Overview shape: `assessmentType`, `status`, `verdict`) |
 | `GET /agents`, `GET /findings` | Empty lists until later phases |

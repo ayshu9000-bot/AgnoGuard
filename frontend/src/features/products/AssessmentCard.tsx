@@ -4,6 +4,7 @@ import { Check, ChevronRight, Circle, ClipboardCheck, Loader2, Lock, Mail, Minus
 import { useNewAssessment } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -55,9 +56,11 @@ export function AssessmentCard({ product, onRun }: { product: Product; onRun: (c
                 <Mail className="h-3.5 w-3.5" aria-hidden /> {a.ownerEmail}
               </span>
             )}
-            <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
-              <Plus /> New
-            </Button>
+            <EditOnly>
+              <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+                <Plus /> New
+              </Button>
+            </EditOnly>
           </div>
         }
       />
@@ -139,9 +142,11 @@ function CheckRow({
           </Link>
         )}
         {canRun && (
-          <Button size="sm" onClick={onRun}>
-            <Play /> {c.runId ? 'Run again' : 'Run'}
-          </Button>
+          <EditOnly>
+            <Button size="sm" onClick={onRun}>
+              <Play /> {c.runId ? 'Run again' : 'Run'}
+            </Button>
+          </EditOnly>
         )}
       </span>
     </li>

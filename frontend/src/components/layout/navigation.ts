@@ -26,6 +26,8 @@ export interface NavItem {
   group: 'workspace' | 'administration';
   summary: string;
   planned?: string[];
+  /** Shown to admins only (the backend refuses others anyway). */
+  adminOnly?: boolean;
 }
 
 export const NAV_GROUPS = [
@@ -151,12 +153,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // ── Administration ─────────────────────────────────────────────────────────
   {
     path: '/admin/users',
-    label: 'Users & Roles',
+    label: 'Users',
     icon: Users,
-    status: 'planned',
+    status: 'ready',
     group: 'administration',
-    summary: 'Who can view, approve and change what.',
-    planned: ['Users and role assignments', 'Approver roles for approval gates'],
+    summary: 'Who can sign in, and what they can change.',
+    adminOnly: true,
   },
   {
     path: '/admin/policies',

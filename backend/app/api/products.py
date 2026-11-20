@@ -107,15 +107,16 @@ def _assessment_out(db: Session, p: Product) -> AssessmentOut | None:
 
 
 def get_owned(db: Session, product_id: str, user: User) -> Product:
+    """All signed-in users share one workspace; what they may change is decided by their role."""
     product = db.get(Product, product_id)
-    if product is None or product.owner_id != user.id:
+    if product is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
     return product
 
 
 @router.get("", response_model=ListResponse[ProductOut])
 def list_products(db: Session = Depends(get_db), user: User = Depends(current_user)) -> ListResponse[ProductOut]:
-    rows = db.scalars(select(Product).where(Product.owner_id == user.id).order_by(Product.registered_at.desc())).all()
+    rows = db.scalars(select(Product).order_by(Product.registered_at.desc())).all()
     return ListResponse(items=[to_out(db, p) for p in rows], total=len(rows))
 
 

@@ -75,11 +75,10 @@ def platform_status(db: Session = Depends(get_db), _: User = Depends(current_use
 
 
 @router.get("/assessments")
-def list_assessments(db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict:
+def list_assessments(db: Session = Depends(get_db), _: User = Depends(current_user)) -> dict:
     rows = db.execute(
         select(Assessment, Product)
         .join(Product, Product.id == Assessment.product_id)
-        .where(Assessment.owner_id == user.id)
         .order_by(Assessment.created_at.desc())
         .limit(50)
     ).all()

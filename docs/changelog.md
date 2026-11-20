@@ -4,6 +4,14 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-20
 
+### Sign-in and roles
+- Everyone signs in with email and password. First run shows **Create the admin account**. → [users-and-roles.md](users-and-roles.md)
+- Roles: **admin** (everything + users), **tester** (add products, run checks), **viewer** (read only). Enforced by the backend on every request; the UI hides what a role can't do.
+- New **Users** page (admins): add, change role, new password, turn off, delete. Always at least one active admin.
+- User menu: **Password** and **Sign out**.
+- One shared workspace: every signed-in user sees all products and runs (before, products were tied to the single local admin).
+- Security: scrypt passwords, `HttpOnly` + `SameSite=Strict` session cookie stored only as a hash, 12 h idle / 7 day limit, wrong-password limit, sign-in events in the audit log. New `.env` settings: `AGNOGUARD_SESSION_IDLE_HOURS`, `AGNOGUARD_SESSION_MAX_DAYS`, `AGNOGUARD_COOKIE_SECURE`.
+
 ### Fewer projects that can't be tested
 From [limitations.md](limitations.md).
 - **App settings** on the product page: **Environment** (variables and secrets for the app, e.g. `GEMINI_API_KEY`; variables the code reads are suggested) and **Test login** (a header such as `Authorization` or `X-Api-Key`, sent with every API and performance test request). Stored encrypted; secret values are never returned, logged or stored in evidence. → [sandbox.md](sandbox.md)

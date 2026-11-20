@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight, Download, ShieldCheck, Square } from 'lucide-r
 import { useCancelRun, useTestRun } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { testRunService } from '@/api/services';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
@@ -68,9 +69,11 @@ function RunView({ run }: { run: TestRunDetail }) {
             </p>
           </div>
           {active && (
-            <Button variant="outline" size="sm" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
-              <Square /> Stop
-            </Button>
+            <EditOnly>
+              <Button variant="outline" size="sm" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+                <Square /> Stop
+              </Button>
+            </EditOnly>
           )}
         </div>
       </div>

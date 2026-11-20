@@ -10,6 +10,9 @@ import {
 import type {
   AiSettings,
   AppConfig,
+  AppUser,
+  AuthStatus,
+  Role,
   AssessmentInput,
   StartRunRequest,
   TestRun,
@@ -171,4 +174,26 @@ export const userService = {
       () => apiRequest<CurrentUser>(endpoints.currentUser, { signal }),
       () => SAMPLE_USER,
     ),
+};
+
+/** Sign-in uses an HttpOnly session cookie set by the backend; the frontend never sees the token. */
+export const authService = {
+  status: (signal?: AbortSignal) => live(() => apiRequest<AuthStatus>(endpoints.authStatus, { signal })),
+  setup: (input: { name: string; email: string; password: string }) =>
+    live(() => apiRequest<CurrentUser>(endpoints.authSetup, { method: 'POST', body: input })),
+  login: (input: { email: string; password: string }) =>
+    live(() => apiRequest<CurrentUser>(endpoints.authLogin, { method: 'POST', body: input })),
+  logout: () => live(() => apiRequest<void>(endpoints.authLogout, { method: 'POST' })),
+  changePassword: (input: { currentPassword: string; newPassword: string }) =>
+    live(() => apiRequest<void>(endpoints.authPassword, { method: 'PUT', body: input })),
+};
+
+export const usersService = {
+  list: (signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<AppUser>>(endpoints.users, { signal }).then((r) => r.items)),
+  create: (input: { name: string; email: string; role: Role; password: string }) =>
+    live(() => apiRequest<AppUser>(endpoints.users, { method: 'POST', body: input })),
+  update: (id: string, input: { name?: string; role?: Role; active?: boolean; password?: string }) =>
+    live(() => apiRequest<AppUser>(endpoints.user(id), { method: 'PUT', body: input })),
+  remove: (id: string) => live(() => apiRequest<void>(endpoints.user(id), { method: 'DELETE' })),
 };

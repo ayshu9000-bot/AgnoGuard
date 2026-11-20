@@ -7,7 +7,7 @@ Status on 2026-11-19. Updated whenever a gap is closed.
 | Use | Readiness |
 |---|---|
 | Internal tool, one person, one Windows machine | **Usable now** for API and performance checks on Node, Python, PHP and static apps |
-| Team tool on a shared server | **Not ready.** Needs login, a real database, a server deployment, monitoring |
+| Team tool on a shared server | **Not ready.** Sign-in and roles are done (2026-11-20). Still needs a real database, a server deployment with HTTPS, monitoring |
 | Product sold to customers | **Far.** Needs everything above, plus the remaining checks, reports, email, multi-tenant isolation and a security review |
 
 About half of the planned features are built (phases 1–6 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **breadth** (more checks, reports, email) and **platform** (users, deployment, operations).
@@ -54,7 +54,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 
 | Limitation | Risk |
 |---|---|
-| Single user (local admin), no login | Can't be shared safely; anyone on the machine has full access |
+| Email and password only; one shared workspace | No SSO or two-factor; everyone sees every product |
 | API on 127.0.0.1 only, no HTTPS | Not reachable by a team; fine for local use |
 | SQLite database | One machine only; no concurrent servers; manual backups |
 | No database migrations | A new column on an existing table needs a fresh database |
@@ -87,7 +87,7 @@ Phases 7–12: UI testing, security checks, deployment readiness, the Testing Ag
 
 ### 3. Make it a server product (large)
 
-1. Login and roles (SSO for companies), with every query scoped to the user's organisation.
+1. ~~Login and roles~~ (done 2026-11-20: admin / tester / viewer, [users-and-roles.md](users-and-roles.md)). Remaining: SSO and two-factor for companies; organisations if it's ever sold to several customers.
 2. Postgres instead of SQLite, with Alembic migrations.
 3. A separate worker service and queue (e.g. Redis-based), so API restarts don't stop work and workers can scale.
 4. Sandboxes on separate, disposable hosts or a Kubernetes cluster, never on the API server.

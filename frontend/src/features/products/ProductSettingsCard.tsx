@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { KeyRound, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useDeleteSetting, useProductSettings, usePutSetting } from '@/api/queries';
 import { describeError } from '@/api/errors';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
@@ -40,7 +41,9 @@ export function ProductSettingsCard({ productId }: { productId: string }) {
           <>
             {scope === 'app' && query.data.restartNeeded && <Notice tone="warning" title="Changed since the sandbox started. Restart it to apply." />}
             <SettingsList productId={productId} items={query.data.items.filter((i) => i.scope === scope)} />
-            <AddSetting productId={productId} scope={scope} suggested={scope === 'app' ? query.data.suggested : []} />
+            <EditOnly>
+              <AddSetting productId={productId} scope={scope} suggested={scope === 'app' ? query.data.suggested : []} />
+            </EditOnly>
           </>
         )}
       </div>
@@ -58,14 +61,16 @@ function SettingsList({ productId, items }: { productId: string; items: ProductS
           {s.secret && <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Secret" />}
           <span className="min-w-0 flex-1 truncate font-mono text-xs">{s.name}</span>
           <span className="max-w-[40%] truncate font-mono text-xs text-muted-foreground">{s.secret ? s.hint : s.value}</span>
-          <button
-            type="button"
-            className="rounded p-1 text-muted-foreground hover:bg-danger/10 hover:text-danger"
-            aria-label={`Remove ${s.name}`}
-            onClick={() => remove.mutate({ scope: s.scope, name: s.name })}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          <EditOnly>
+            <button
+              type="button"
+              className="rounded p-1 text-muted-foreground hover:bg-danger/10 hover:text-danger"
+              aria-label={`Remove ${s.name}`}
+              onClick={() => remove.mutate({ scope: s.scope, name: s.name })}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </EditOnly>
         </li>
       ))}
     </ul>

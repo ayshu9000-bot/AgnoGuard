@@ -1,16 +1,35 @@
-"""Identity, secret encryption and request guards.
+"""Identity, sign-in, secret encryption and request guards.
 
-V1 runs in single-user local mode: the API binds to 127.0.0.1 and every request
-acts as the local admin. All endpoints still depend on `current_user`, so real
-login can replace it without touching the routes.
+Every request is made by a signed-in user (session cookie). Roles:
+  admin  - everything, plus managing users
+  tester - add products, run checks, start sandboxes, change product settings
+  viewer - read only
+
+The role rule is enforced in one place: `current_user` refuses any state-changing request
+(POST/PUT/DELETE) from a viewer, so a new route can't forget it. Admin-only routes add
+`require_admin`.
 """
 
+import base64
+import hashlib
+import hmac
 import os
+import secrets
+import threading
+import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session
 
 from .config import settings
+from .db import get_db
+
+ROLES = ("admin", "tester", "viewer")
+COOKIE = "agnoguard_session"
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 @dataclass(frozen=True)
@@ -21,12 +40,168 @@ class User:
     email: str | None = None
     organization_name: str | None = None
 
+    @property
+    def role(self) -> str:
+        return self.roles[0] if self.roles else "viewer"
 
-LOCAL_ADMIN = User(id="local-admin", display_name="Local admin", roles=["admin"], organization_name="AgnoGuard")
+
+# ── Passwords ────────────────────────────────────────────────────────────────
+_SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+MIN_PASSWORD = 10
 
 
-def current_user() -> User:
-    return LOCAL_ADMIN
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, **_SCRYPT, maxmem=64 * 1024 * 1024, dklen=32)
+    b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
+    return f"scrypt${_SCRYPT['n']}${_SCRYPT['r']}${_SCRYPT['p']}${b64(salt)}${b64(digest)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, n, r, p, salt, digest = stored.split("$")
+        if algo != "scrypt":
+            return False
+        got = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), maxmem=64 * 1024 * 1024, dklen=32)
+        return hmac.compare_digest(got, base64.b64decode(digest))
+    except (ValueError, TypeError):
+        return False
+
+
+_DUMMY_HASH = hash_password(secrets.token_hex(16))  # same work when the email is unknown
+
+
+def check_password_rules(password: str) -> str | None:
+    if len(password) < MIN_PASSWORD:
+        return f"Use at least {MIN_PASSWORD} characters."
+    if len(password) > 200:
+        return "Use at most 200 characters."
+    return None
+
+
+# ── Failed sign-in limit ─────────────────────────────────────────────────────
+class LoginThrottle:
+    """5 wrong passwords for one email (or 20 from one address) in 15 minutes → wait 15 minutes."""
+
+    WINDOW_S, PER_EMAIL, PER_IP = 15 * 60, 5, 20
+
+    def __init__(self) -> None:
+        self._fails: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> list[float]:
+        times = [t for t in self._fails.get(key, []) if now - t < self.WINDOW_S]
+        self._fails[key] = times
+        return times
+
+    def wait_minutes(self, email: str, ip: str) -> int:
+        now = time.monotonic()
+        with self._lock:
+            for key, limit in ((f"e:{email}", self.PER_EMAIL), (f"i:{ip}", self.PER_IP)):
+                times = self._recent(key, now)
+                if len(times) >= limit:
+                    return max(1, int((self.WINDOW_S - (now - times[0])) // 60) + 1)
+        return 0
+
+    def failed(self, email: str, ip: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for key in (f"e:{email}", f"i:{ip}"):
+                self._recent(key, now).append(now)
+
+    def succeeded(self, email: str) -> None:
+        with self._lock:
+            self._fails.pop(f"e:{email}", None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._fails.clear()
+
+
+throttle = LoginThrottle()
+
+
+# ── Sessions ─────────────────────────────────────────────────────────────────
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def create_session(db: Session, user_id: str) -> str:
+    from .models import UserSession
+
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(UTC)
+    db.add(UserSession(token_hash=_token_hash(token), user_id=user_id, created_at=now, last_seen_at=now,
+                       expires_at=now + timedelta(days=settings.session_max_days)))  # fmt: skip
+    db.commit()
+    return token
+
+
+def end_session(db: Session, token: str | None) -> None:
+    from .models import UserSession
+
+    if token:
+        db.query(UserSession).filter(UserSession.token_hash == _token_hash(token)).delete()
+        db.commit()
+
+
+def end_all_sessions(db: Session, user_id: str) -> None:
+    from .models import UserSession
+
+    db.query(UserSession).filter(UserSession.user_id == user_id).delete()
+    db.commit()
+
+
+def session_user(db: Session, token: str | None):
+    """The active user behind a session token, or None. Expired sessions are removed."""
+    from .models import User as UserRow, UserSession
+
+    if not token:
+        return None
+    s = db.get(UserSession, _token_hash(token))
+    if s is None:
+        return None
+    now = datetime.now(UTC)
+    if now >= _aware(s.expires_at) or now - _aware(s.last_seen_at) > timedelta(hours=settings.session_idle_hours):
+        db.delete(s)
+        db.commit()
+        return None
+    row = db.get(UserRow, s.user_id)
+    if row is None or not row.active:
+        return None
+    if now - _aware(s.last_seen_at) > timedelta(minutes=1):
+        s.last_seen_at = now
+        db.commit()
+    return row
+
+
+def to_identity(row) -> User:
+    return User(id=row.id, display_name=row.name, roles=[row.role], email=row.email, organization_name="AgnoGuard")
+
+
+def signed_in_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """Any signed-in user, whatever the request method (sign out, own password)."""
+    row = session_user(db, request.cookies.get(COOKIE))
+    if row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.")
+    return to_identity(row)
+
+
+def current_user(request: Request, user: User = Depends(signed_in_user)) -> User:
+    """A signed-in user; viewers may only read."""
+    if request.method not in _SAFE_METHODS and user.role == "viewer":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Viewers can't change anything. Ask an admin for tester access.")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can do this.")
+    return user
 
 
 # ── Secret encryption ────────────────────────────────────────────────────────

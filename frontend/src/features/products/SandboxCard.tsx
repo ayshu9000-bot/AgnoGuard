@@ -3,6 +3,7 @@ import { Box, FileText, Loader2, Lock, Play, RotateCw, Sparkles, Square } from '
 import { useExplainSandbox, useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -79,18 +80,20 @@ export function SandboxCard({ product }: { product: Product }) {
         {(start.isError || stop.isError) && <Notice tone="danger" title={describeError(start.error ?? stop.error).message} />}
 
         <div className="flex flex-wrap gap-2">
-          {busy || sb.status === 'running' ? (
-            <Button variant="outline" size="sm" onClick={() => stop.mutate(undefined)} disabled={stop.isPending}>
-              <Square /> Stop
-            </Button>
-          ) : (
-            sb.available && (
-              <Button size="sm" onClick={() => start.mutate(undefined)} disabled={!canStart || start.isPending}>
-                {sb.status === 'failed' || sb.status === 'stopped' ? <RotateCw /> : <Play />}
-                {sb.status === 'failed' ? 'Retry' : 'Start'}
+          <EditOnly>
+            {busy || sb.status === 'running' ? (
+              <Button variant="outline" size="sm" onClick={() => stop.mutate(undefined)} disabled={stop.isPending}>
+                <Square /> Stop
               </Button>
-            )
-          )}
+            ) : (
+              sb.available && (
+                <Button size="sm" onClick={() => start.mutate(undefined)} disabled={!canStart || start.isPending}>
+                  {sb.status === 'failed' || sb.status === 'stopped' ? <RotateCw /> : <Play />}
+                  {sb.status === 'failed' ? 'Retry' : 'Start'}
+                </Button>
+              )
+            )}
+          </EditOnly>
           {hasLogs && (
             <Button variant="ghost" size="sm" onClick={() => setShowLogs(true)}>
               <FileText /> Logs
@@ -109,9 +112,11 @@ const OWNER_LABEL = { repo: 'Fix in your repository', agnoguard: 'AgnoGuard limi
 function ExplanationBox({ productId, explanation: e }: { productId: string; explanation: FailureExplanation | null }) {
   const again = useExplainSandbox(productId);
   const retry = (
-    <Button variant="ghost" size="sm" onClick={() => again.mutate(undefined)} disabled={again.isPending || e?.status === 'pending'}>
-      <Sparkles /> {e ? 'Explain again' : 'Explain'}
-    </Button>
+    <EditOnly>
+      <Button variant="ghost" size="sm" onClick={() => again.mutate(undefined)} disabled={again.isPending || e?.status === 'pending'}>
+        <Sparkles /> {e ? 'Explain again' : 'Explain'}
+      </Button>
+    </EditOnly>
   );
 
   if (again.isError) return <Notice tone="danger" title={describeError(again.error).message} />;

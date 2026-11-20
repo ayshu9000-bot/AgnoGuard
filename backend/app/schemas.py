@@ -28,6 +28,54 @@ class CurrentUserOut(Camel):
     roles: list[str]
 
 
+Role = Literal["admin", "tester", "viewer"]
+
+
+class AuthStatusOut(Camel):
+    setup_needed: bool  # no users yet: the first person creates the admin account
+    user: CurrentUserOut | None
+
+
+class LoginIn(Camel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+
+
+class SetupIn(Camel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+
+
+class PasswordIn(Camel):
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(max_length=200)
+
+
+class UserOut(Camel):
+    id: str
+    name: str
+    email: str
+    role: Role
+    active: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class UserIn(Camel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(max_length=254)
+    role: Role
+    password: str = Field(max_length=200)
+
+
+class UserUpdateIn(Camel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    role: Role | None = None
+    active: bool | None = None
+    password: str | None = Field(default=None, max_length=200)  # admin sets a new password
+
+
 class ComponentStatus(Camel):
     id: str
     name: str

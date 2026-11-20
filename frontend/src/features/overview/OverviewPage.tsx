@@ -5,6 +5,7 @@ import { useAgents, useAssessments, useOpenFindings, usePlatformStatus, useProdu
 import { BackendNotConfiguredError } from '@/api/errors';
 import { env } from '@/config/env';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { DataSourceBadge, Notice } from '@/components/ui/feedback';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -43,10 +44,12 @@ export function OverviewPage() {
         : 'Loading…';
 
   const createButton = (
-    <Button onClick={() => setCreateOpen(true)} disabled={!canCreate}>
-      <Plus />
-      New assessment
-    </Button>
+    <EditOnly>
+      <Button onClick={() => setCreateOpen(true)} disabled={!canCreate}>
+        <Plus />
+        New assessment
+      </Button>
+    </EditOnly>
   );
 
   return (

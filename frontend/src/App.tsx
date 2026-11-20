@@ -1,7 +1,10 @@
 import { lazy, Suspense } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import { shouldRetry } from '@/api/errors';
+import { ApiError, shouldRetry } from '@/api/errors';
+import { queryKeys } from '@/api/queries';
+import { AuthGate } from '@/features/auth/AuthGate';
+import { UsersPage } from '@/features/users/UsersPage';
 import { AppShell } from '@/components/layout/AppShell';
 import { NAV_ITEMS } from '@/components/layout/navigation';
 import { Spinner } from '@/components/ui/feedback';
@@ -25,7 +28,14 @@ const pageFallback = (
   </div>
 );
 
-const queryClient = new QueryClient({
+/** A 401 anywhere means the session ended: re-check sign-in, which shows the sign-in screen. */
+const onError = (error: unknown) => {
+  if (error instanceof ApiError && error.status === 401) void queryClient.invalidateQueries({ queryKey: queryKeys.authStatus });
+};
+
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({ onError }),
+  mutationCache: new MutationCache({ onError }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,
@@ -42,9 +52,11 @@ export function App() {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={250}>
+          <AuthGate>
           <BrowserRouter>
             <Routes>
               <Route element={<AppShell />}>
+                <Route path="admin/users" element={<UsersPage />} />
                 <Route index element={<OverviewPage />} />
                 <Route path="products" element={<ProductsPage />} />
                 <Route path="products/:productId" element={<ProductDetailPage />} />
@@ -65,6 +77,7 @@ export function App() {
               </Route>
             </Routes>
           </BrowserRouter>
+          </AuthGate>
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

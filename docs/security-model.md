@@ -56,8 +56,10 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 |---|---|
 | Not reachable from the network | Binds to `127.0.0.1` |
 | Cross-site requests blocked | Every non-GET `/api` request needs the `X-AgnoGuard-Client` header (CORS only allows the app's origin) |
-| Everything important is audited | `audit_log`: register, delete, target authorise/remove, assessments, sandbox start/stop/expiry, test runs |
-| One user for now | `LOCAL_ADMIN`; all routes still go through `current_user` so real login can be added without changing them |
+| Everything important is audited | `audit_log`: register, delete, target authorise/remove, assessments, sandbox start/stop/expiry, test runs, sign-in, user changes |
+| Everyone signs in | Session cookie (`HttpOnly`, `SameSite=Strict`, hashed in the database); every endpoint except sign-in answers 401 without it |
+| Roles are enforced by the backend | Admin / tester / viewer. Viewers' changes are refused centrally in `current_user`; user management needs `require_admin`. Details: [users-and-roles.md](users-and-roles.md) |
+| Passwords | scrypt; 10+ characters; wrong-password limit per email and address |
 
 ## Supply chain
 

@@ -354,6 +354,25 @@ export interface CurrentUser {
   roles: string[];
 }
 
+/** admin: everything + users · tester: add products, run checks · viewer: read only. */
+export type Role = 'admin' | 'tester' | 'viewer';
+
+export interface AuthStatus {
+  /** No users yet: the first person creates the admin account. */
+  setupNeeded: boolean;
+  user: CurrentUser | null;
+}
+
+export interface AppUser {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 export interface ListResponse<T> {
   items: T[];
   total?: number;

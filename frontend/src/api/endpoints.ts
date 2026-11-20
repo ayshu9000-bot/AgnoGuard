@@ -9,6 +9,13 @@ const seg = (value: string) => encodeURIComponent(value);
 
 export const endpoints = {
   currentUser: '/me',
+  authStatus: '/auth/status',
+  authSetup: '/auth/setup',
+  authLogin: '/auth/login',
+  authLogout: '/auth/logout',
+  authPassword: '/auth/password',
+  users: '/users',
+  user: (id: string) => `/users/${seg(id)}`,
   platformStatus: '/platform/status',
   products: '/products',
   product: (id: string) => `/products/${seg(id)}`,

@@ -6,6 +6,7 @@ import { RunPerformanceTestDialog } from '@/features/testing/RunPerformanceTestD
 import { RunsCard } from '@/features/testing/RunsCard';
 import { useDeleteProduct, useProduct, useRediscover } from '@/api/queries';
 import { describeError } from '@/api/errors';
+import { EditOnly } from '@/components/shared/EditOnly';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
@@ -82,14 +83,16 @@ function ProductView({ product }: { product: Product }) {
               )}
             </div>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => rediscover.mutate(undefined)} disabled={busy || rediscover.isPending || !d}>
-              <RefreshCw /> Re-analyse
-            </Button>
-            <Button variant="ghost" size="sm" className="text-danger hover:bg-danger/10 hover:text-danger" onClick={() => setConfirmDelete(true)} disabled={busy}>
-              <Trash2 /> Delete
-            </Button>
-          </div>
+          <EditOnly>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => rediscover.mutate(undefined)} disabled={busy || rediscover.isPending || !d}>
+                <RefreshCw /> Re-analyse
+              </Button>
+              <Button variant="ghost" size="sm" className="text-danger hover:bg-danger/10 hover:text-danger" onClick={() => setConfirmDelete(true)} disabled={busy}>
+                <Trash2 /> Delete
+              </Button>
+            </div>
+          </EditOnly>
         </div>
       </div>
 

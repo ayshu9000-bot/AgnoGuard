@@ -44,6 +44,16 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 
 Automatic runs never carry an approval. Values above the no-approval limits (20 users, 120 s) are refused, not run: heavier tests are started by hand from the Run dialog with the approval tick.
 
+## Sign-in
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AGNOGUARD_SESSION_IDLE_HOURS` | 12 | Signed out after this many hours without use |
+| `AGNOGUARD_SESSION_MAX_DAYS` | 7 | Signed out after this many days, whatever happens |
+| `AGNOGUARD_COOKIE_SECURE` | false | Session cookie over HTTPS only. Turn on once AgnoGuard is served over HTTPS |
+
+Users and roles are managed in the app (**Users**), not in `.env`. See [users-and-roles.md](users-and-roles.md).
+
 ## Advanced
 
 | Setting | Default | What it does |

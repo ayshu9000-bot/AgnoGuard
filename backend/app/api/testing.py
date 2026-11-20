@@ -81,7 +81,7 @@ def run_out(run: TestRun) -> RunOut:
 
 def get_owned_run(db: Session, run_id: str, user: User) -> TestRun:
     run = db.get(TestRun, run_id)
-    if run is None or run.owner_id != user.id:
+    if run is None:  # one shared workspace, as for products
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found.")
     return run
 
