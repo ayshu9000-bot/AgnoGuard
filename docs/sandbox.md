@@ -54,6 +54,10 @@ stateDiagram-v2
 
 All Python recipes use `python:3.12.8-slim` and run as user `app` (uid 10001).
 
+**System packages.** The slim Python image has no compilers or `git`. When `requirements.txt` / `pyproject.toml` needs them, they're installed first: `git` for `git+https://…` requirements, `build-essential pkg-config default-libmysqlclient-dev` for `mysqlclient`, `build-essential libpq-dev` for `psycopg2` (not `-binary`).
+
+**When a build fails**, the AI explains why on the Sandbox card ([ai-explanations.md](ai-explanations.md)).
+
 **3. Python dependencies.** `requirements.txt` → `pip install -r`; an installable `pyproject.toml` → `pip install .`. **Neither** → packages are taken from the code's `import` lines: standard-library and the project's own modules are left out, and import names are mapped to their pip names where they differ (`dotenv` → `python-dotenv`, `flask_cors` → `flask-cors`, `google` → `google-generativeai`, `cv2` → `opencv-python-headless`, `PIL` → `pillow`, `sklearn` → `scikit-learn`, `yaml` → `pyyaml`, …). The Sandbox card says "No requirements.txt · packages taken from imports". A wrong guess shows up as a build failure in the logs; adding a `requirements.txt` to the repo fixes it.
 
 **Apps that need secrets.** Nothing from your machine is passed into the container, so an app that reads an API key from the environment (e.g. `GEMINI_API_KEY`) starts without it. Pages that don't use the key work; features that do will fail, and tests will report those failures. Setting per-product environment variables is a planned feature.

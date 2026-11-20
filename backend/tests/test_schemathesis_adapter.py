@@ -135,7 +135,8 @@ def test_api_testing_finds_real_bugs(client, buggy_url):
 
     failed = [n for n, res in names.items() if res["status"] == "failed"]
     assert any(n.startswith("GET /users/{user_id}") and "schema" in n.lower() for n in failed), failed
-    assert any(n.startswith("GET /items/{item_id}") and "Server error" in n for n in failed), failed
+    tool_log = client.get(f"/api/v1/test-runs/{run['id']}/artifacts/schemathesis.log").text
+    assert any(n.startswith("GET /items/{item_id}") and "Server error" in n for n in failed), (failed, run["summary"], tool_log[-3000:])
     assert names["GET /health"]["status"] == "passed"
     # Safe mode: no state-changing operations were exercised.
     assert not any(n.startswith("POST") for n in names)
@@ -154,7 +155,8 @@ def test_api_testing_finds_real_bugs(client, buggy_url):
     # State-changing requests need explicit approval
     r = _start(client, pid, allowStateChanging=True)
     assert r.status_code == 422 and "Approval" in r.json()["detail"]
-    r = _start(client, pid, allowStateChanging=True, approved=True)
+    # 30 s like the first run: the seed fixes the inputs, but how many fit in the time depends on machine load.
+    r = _start(client, pid, allowStateChanging=True, approved=True, maxSeconds=30)
     assert r.status_code == 201
     run = wait_run(client, r.json()["id"])
     assert run["approvedBy"] == "local-admin"

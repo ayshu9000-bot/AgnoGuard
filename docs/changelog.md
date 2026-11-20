@@ -2,6 +2,16 @@
 
 Newest first. Every change adds a line here and updates the matching doc.
 
+## 2026-11-20
+
+### AI explains build failures to the owner
+Found with a real Django repo (`Final-Senior-Year-Project-`): "Build failed · see logs" with no clue why.
+- New: when the sandbox fails, the AI model reads the redacted log end and writes a short explanation for the owner (title, cause, the log line, fix steps, and whether the fix is in the repo or AgnoGuard). Shown on the Sandbox card with **Explain again**; the Assessment message uses its title. Advisory only. → [ai-explanations.md](ai-explanations.md)
+- Fix: Python builds now install `git` when requirements use `git+https://…` (the first cause of that repo's failure), and compilers/headers for `mysqlclient` and `psycopg2`. → [sandbox.md](sandbox.md)
+- **Test key** now also checks that the configured model exists. The saved model `anthropic/claude-3.5-sonnet` had been retired on OpenRouter (404); `.env` switched to `anthropic/claude-sonnet-4.5`. Clear messages for retired models, refused keys and no credit.
+- Tests never use the real keys from `backend/.env`.
+- The buggy test API now declares `item_id ≥ 0`, so the planted crash at 0 is found deterministically instead of depending on machine speed.
+
 ## 2026-11-19
 
 ### Blocked runs explain themselves

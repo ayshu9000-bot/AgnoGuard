@@ -1,13 +1,14 @@
 """A small local API with deliberate bugs, used as a controlled test target.
 
 Known defects (each should be found by API testing):
-- GET /items/{item_id}: ids <= 0 crash the server (500).
+- GET /items/{item_id}: id 0 (allowed by the spec) crashes the server (500).
 - GET /users/{user_id}: response doesn't match its schema (id returned as string).
 - POST /orders: accepts invalid bodies (missing validation) — state-changing.
 Everything else is correct.
 """
 
 from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import Path as FPath
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -38,7 +39,9 @@ def list_items(limit: int = Query(10, ge=1, le=50)) -> list[Item]:
 
 
 @app.get("/items/{item_id}", response_model=Item, responses={404: {"description": "Not found"}})
-def get_item(item_id: int) -> Item:
+def get_item(item_id: int = FPath(ge=0)) -> Item:
+    # 0 is valid per the spec, and the boundary is always tested, so the crash is found
+    # deterministically, not only when random inputs happen to hit it.
     if item_id <= 0:
         raise RuntimeError("bad id")  # BUG: unhandled → 500
     if item_id not in ITEMS:

@@ -87,7 +87,37 @@ async def verify_anthropic_key(api_key: str) -> tuple[bool | None, str]:
 
 async def verify_key(provider: str, api_key: str) -> tuple[bool | None, str]:
     if provider == "openrouter":
-        return await verify_openrouter_key(api_key)
-    if provider == "anthropic":
-        return await verify_anthropic_key(api_key)
-    return False, f"Unsupported provider: {provider}"
+        ok, message = await verify_openrouter_key(api_key)
+    elif provider == "anthropic":
+        ok, message = await verify_anthropic_key(api_key)
+    else:
+        return False, f"Unsupported provider: {provider}"
+    if ok:
+        # A valid key isn't enough: the configured model must exist too.
+        found = await model_exists(provider, api_key, get_model())
+        if found is False:
+            return False, f"Key works, but model '{get_model()}' isn't available. Change AGNOGUARD_AI_MODEL in backend/.env"
+        if found:
+            message += f" · model {get_model()} available"
+    return ok, message
+
+
+async def model_exists(provider: str, api_key: str, model: str) -> bool | None:
+    """True/False, or None if it couldn't be checked."""
+    try:
+        if provider == "openrouter":
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get("https://openrouter.ai/api/v1/models")
+                if r.status_code != 200:
+                    return None
+                return any(m.get("id") == model for m in r.json().get("data", []))
+        client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0, timeout=15.0)
+        try:
+            await client.models.retrieve(model)
+            return True
+        except anthropic.NotFoundError:
+            return False
+        finally:
+            await client.close()
+    except (httpx.HTTPError, anthropic.APIError, ValueError):
+        return None

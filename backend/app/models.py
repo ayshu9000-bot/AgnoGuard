@@ -63,6 +63,24 @@ class Sandbox(Base):
     product: Mapped["Product"] = relationship(back_populates="sandbox")
 
 
+class Explanation(Base):
+    """An AI-written explanation of a failure, for the product owner. Advisory only: never used
+    to decide whether anything passed."""
+
+    __tablename__ = "explanations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("exp"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    subject: Mapped[str] = mapped_column(String(20))  # sandbox
+    fingerprint: Mapped[str] = mapped_column(String(64))  # hash of the input: same failure -> same explanation
+    # pending | done | failed
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    content: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Assessment(Base):
     """One request to check a product: which checks to run and who gets the report."""
 

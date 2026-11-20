@@ -128,6 +128,15 @@ def test_static_site(tmp: Path):
     assert r.kind == "static" and r.subdir == "site" and "http.server" in r.dockerfile
 
 
+def test_requirements_from_git_get_git_installed(tmp: Path):
+    """A real repo failed with "Cannot find command 'git'" for a git+https requirement."""
+    write(tmp, {"manage.py": "", "requirements.txt": "django\n-e git+https://github.com/a/b.git@657b7d#egg=b\nmysqlclient==2.2\n"})
+    r = plan(tmp, {})
+    assert "apt-get install -y --no-install-recommends build-essential default-libmysqlclient-dev git pkg-config" in r.dockerfile
+    write(tmp, {"requirements.txt": "django\npsycopg2-binary\n"})
+    assert "apt-get" not in plan(tmp, {}).dockerfile
+
+
 def test_plain_php_site(tmp: Path):
     write(tmp, {"shop-main/index.php": "<?php echo 'shop'; ?>", "shop-main/db.php": "<?php mysqli_connect(); ?>"})
     r = plan(tmp, {})

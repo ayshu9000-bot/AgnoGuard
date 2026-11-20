@@ -12,6 +12,9 @@ os.environ["AGNOGUARD_DATA_DIR"] = tempfile.mkdtemp(prefix="agnoguard-test-")
 # Tests never build real images by accident; sandbox tests turn this on themselves.
 os.environ["AGNOGUARD_SANDBOX_AUTOSTART"] = "false"
 os.environ["AGNOGUARD_AUTO_RUN_CHECKS"] = "false"  # tests start runs themselves; test_autorun turns it on
+# Never use the real keys from backend/.env in tests (no AI calls, no GitHub token).
+os.environ["AGNOGUARD_AI_API_KEY"] = ""
+os.environ["AGNOGUARD_GITHUB_TOKEN"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 

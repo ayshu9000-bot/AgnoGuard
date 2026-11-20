@@ -154,6 +154,20 @@ def logs(product: Product) -> str:
 def _set(db: Session, sb: Sandbox, status: str, detail: str | None) -> None:
     sb.status, sb.detail = status, detail
     db.commit()
+    if status == "failed":
+        _explain(db, sb)
+
+
+def _explain(db: Session, sb: Sandbox) -> None:
+    """Ask the AI model to explain the failure to the owner (advisory; needs a key in .env)."""
+    from .. import explain  # late import: explain depends on the testing package
+
+    try:
+        product = db.get(Product, sb.product_id)
+        if product is not None:
+            explain.request(db, product, product.owner_id)
+    except Exception:
+        log.exception("Couldn't queue a failure explanation for %s", sb.product_id)
 
 
 def _cancelled(job_id: str) -> bool:

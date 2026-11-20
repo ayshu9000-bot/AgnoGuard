@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { Box, FileText, Loader2, Lock, Play, RotateCw, Square } from 'lucide-react';
-import { useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
+import { Box, FileText, Loader2, Lock, Play, RotateCw, Sparkles, Square } from 'lucide-react';
+import { useExplainSandbox, useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
-import type { Product, ProductSandbox } from '@/types/domain';
+import type { FailureExplanation, Product, ProductSandbox } from '@/types/domain';
 import { formatRelative } from '@/lib/utils';
 
 const STATUS: Record<ProductSandbox['status'], { label: string; tone: BadgeTone }> = {
@@ -74,6 +74,8 @@ export function SandboxCard({ product }: { product: Product }) {
           <p className="text-muted-foreground">Builds and runs the app in an isolated container.</p>
         )}
 
+        {sb.status === 'failed' && <ExplanationBox productId={product.id} explanation={sb.explanation ?? null} />}
+
         {(start.isError || stop.isError) && <Notice tone="danger" title={describeError(start.error ?? stop.error).message} />}
 
         <div className="flex flex-wrap gap-2">
@@ -98,6 +100,61 @@ export function SandboxCard({ product }: { product: Product }) {
       </div>
       <LogsDialog productId={product.id} open={showLogs} onOpenChange={setShowLogs} />
     </Card>
+  );
+}
+
+const OWNER_LABEL = { repo: 'Fix in your repository', agnoguard: 'AgnoGuard limitation', both: 'Fix in repo or AgnoGuard' } as const;
+
+/** AI-written explanation of the failure. Advisory: it never changes any status. */
+function ExplanationBox({ productId, explanation: e }: { productId: string; explanation: FailureExplanation | null }) {
+  const again = useExplainSandbox(productId);
+  const retry = (
+    <Button variant="ghost" size="sm" onClick={() => again.mutate(undefined)} disabled={again.isPending || e?.status === 'pending'}>
+      <Sparkles /> {e ? 'Explain again' : 'Explain'}
+    </Button>
+  );
+
+  if (again.isError) return <Notice tone="danger" title={describeError(again.error).message} />;
+  if (!e) return <div>{retry}</div>;
+  if (e.status === 'pending')
+    return (
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> AI is reading the logs…
+      </p>
+    );
+  if (e.status === 'failed' || !e.content)
+    return (
+      <div className="space-y-1 text-xs text-muted-foreground">
+        <p>Couldn't get an AI explanation{e.error ? `: ${e.error}` : ''}.</p>
+        {retry}
+      </div>
+    );
+
+  const c = e.content;
+  return (
+    <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+          <Sparkles className="h-3 w-3" aria-hidden /> AI explanation
+        </span>
+        <Badge tone={c.owner === 'agnoguard' ? 'info' : 'warning'}>{OWNER_LABEL[c.owner]}</Badge>
+      </div>
+      {/* AI output is shown as plain text only. */}
+      <p className="font-medium">{c.title}</p>
+      <p className="text-muted-foreground">{c.cause}</p>
+      {c.evidence && <pre className="whitespace-pre-wrap break-words rounded bg-card p-2 font-mono text-[11px]">{c.evidence}</pre>}
+      {c.fix.length > 0 && (
+        <ol className="list-decimal space-y-0.5 pl-5 text-muted-foreground">
+          {c.fix.map((step, i) => (
+            <li key={i}>{step}</li>
+          ))}
+        </ol>
+      )}
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] text-muted-foreground">{e.model} · may be wrong, check the logs</span>
+        {retry}
+      </div>
+    </div>
   );
 }
 

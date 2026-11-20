@@ -20,6 +20,7 @@ These docs describe what is built today. They are updated together with every ch
 |---|---|
 | [product-intake.md](product-intake.md) | Adding a product from GitHub or ZIP; static discovery |
 | [assessments.md](assessments.md) | Assessment types, checks, check states, progress steps |
+| [ai-explanations.md](ai-explanations.md) | AI explains build/start failures to the owner |
 | [sandbox.md](sandbox.md) | Building and running the app in Docker, limits, lifecycle |
 | [api-testing.md](api-testing.md) | API checks with Schemathesis |
 | [performance-testing.md](performance-testing.md) | Load tests with Locust |

@@ -283,10 +283,12 @@ def _python(app: Path, py: list[Path], imports: set[str]) -> Recipe:
         extra = sorted(set(extra) | set(guessed))
         install = "COPY . .\n"
         note = "No requirements.txt · packages taken from imports"
+    packages = _system_packages(app)
     text = (
         f"FROM {PYTHON_IMAGE}\n"
         "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000\n"
-        "WORKDIR /app\n"
+        + (f"RUN apt-get update && apt-get install -y --no-install-recommends {' '.join(packages)} && rm -rf /var/lib/apt/lists/*\n" if packages else "")
+        + "WORKDIR /app\n"
         f"{install}"
         + (f"RUN pip install --no-cache-dir {' '.join(extra)}\n" if extra else "")
         + "RUN useradd --create-home --uid 10001 app && chown -R app /app\n"
@@ -308,6 +310,20 @@ def _php() -> Recipe:
         "EXPOSE 80\n"
     )
     return Recipe(kind="php", ports=[80, 8080], dockerfile=text, note="PHP on Apache · no database started")
+
+
+def _system_packages(app: Path) -> list[str]:
+    """OS packages pip needs for what the requirements ask for (the slim image has none of these)."""
+    reqs = (_read(app / "requirements.txt") + "\n" + _read(app / "pyproject.toml")).lower()
+    names = {re.split(r"[<>=!~\[; @]", line.strip(), maxsplit=1)[0] for line in reqs.splitlines() if line.strip() and not line.strip().startswith("#")}
+    packages: set[str] = set()
+    if "git+" in reqs:  # packages installed straight from a Git repository
+        packages.add("git")
+    if "mysqlclient" in names:
+        packages |= {"build-essential", "pkg-config", "default-libmysqlclient-dev"}
+    if "psycopg2" in names:  # the source build (psycopg2-binary needs nothing)
+        packages |= {"build-essential", "libpq-dev"}
+    return sorted(packages)
 
 
 def _static() -> Recipe:

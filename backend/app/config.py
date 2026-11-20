@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     ai_provider: Literal["openrouter", "anthropic"] = "openrouter"
     ai_model: str = ""  # empty = the provider's default (see ai_settings.DEFAULT_MODELS)
     ai_api_key: SecretStr | None = None
+    # When the app can't be built or started, ask the AI model to explain why (sends the redacted log).
+    ai_explain_failures: bool = True
 
     # GitHub: a token allows private repos and raises the download limit (60 -> 5000 per hour).
     github_token: SecretStr | None = None

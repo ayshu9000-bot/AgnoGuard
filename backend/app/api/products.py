@@ -8,7 +8,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, workspace
+from .. import assessments, audit, explain, workspace
 from ..config import settings
 from ..db import get_db
 from ..jobs import enqueue
@@ -66,7 +66,7 @@ def to_out(db: Session, p: Product) -> ProductOut:
         target=target,
         capabilities=capabilities(p),
         assessment=_assessment_out(db, p),
-        sandbox=sandbox_out(p),
+        sandbox=sandbox_out(db, p),
     )
 
 
@@ -74,7 +74,7 @@ def _utc(dt):
     return dt.replace(tzinfo=UTC) if dt is not None and dt.tzinfo is None else dt
 
 
-def sandbox_out(p: Product) -> SandboxOut:
+def sandbox_out(db: Session, p: Product) -> SandboxOut:
     available, why = docker.status()
     sb = p.sandbox
     app_type = (p.discovery or {}).get("applicationType")
@@ -93,6 +93,8 @@ def sandbox_out(p: Product) -> SandboxOut:
         url=sb.url if sb.status == "running" else None,
         started_at=_utc(sb.started_at),
         expires_at=_utc(sb.expires_at),
+        # Only for the current failure: a stale explanation from an earlier build isn't shown.
+        explanation=explain.out(explain.latest(db, p.id)) if sb.status == "failed" else None,
     )
 
 
@@ -242,6 +244,18 @@ def stop_sandbox(product_id: str, request: Request, db: Session = Depends(get_db
     product = get_owned(db, product_id, user)
     sandbox.stop(db, product)
     audit.record(db, user.id, "sandbox.stop", "product", product.id, request=request)
+    return to_out(db, product)
+
+
+@router.post("/{product_id}/sandbox/explain", response_model=ProductOut)
+def explain_sandbox(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    """Ask the AI model (again) why the sandbox failed."""
+    product = get_owned(db, product_id, user)
+    if not product.sandbox or product.sandbox.status != "failed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to explain: the sandbox hasn't failed.")
+    if explain.request(db, product, user.id, force=True) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Set AGNOGUARD_AI_API_KEY in backend/.env to get explanations.")
+    audit.record(db, user.id, "sandbox.explain", "product", product.id, request=request)
     return to_out(db, product)
 
 

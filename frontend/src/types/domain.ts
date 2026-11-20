@@ -85,6 +85,22 @@ export interface ProductSandbox {
   url: string | null;
   startedAt: string | null;
   expiresAt: string | null;
+  /** AI-written explanation of the current failure. Advisory only. */
+  explanation?: FailureExplanation | null;
+}
+
+export interface FailureExplanation {
+  status: 'pending' | 'done' | 'failed';
+  content: {
+    title: string;
+    cause: string;
+    evidence: string | null;
+    fix: string[];
+    /** Who can fix it: the owner's repository, AgnoGuard, or either. */
+    owner: 'repo' | 'agnoguard' | 'both';
+  } | null;
+  error: string | null;
+  model: string | null;
 }
 
 export type CheckKey = 'ui' | 'api' | 'performance' | 'security' | 'deployment';

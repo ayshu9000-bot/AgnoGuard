@@ -20,6 +20,7 @@ export const endpoints = {
   productAssessments: (id: string) => `/products/${seg(id)}/assessments`,
   productSandbox: (id: string) => `/products/${seg(id)}/sandbox`,
   productSandboxLogs: (id: string) => `/products/${seg(id)}/sandbox/logs`,
+  productSandboxExplain: (id: string) => `/products/${seg(id)}/sandbox/explain`,
   testRun: (id: string) => `/test-runs/${seg(id)}`,
   testRunCancel: (id: string) => `/test-runs/${seg(id)}/cancel`,
   testRunArtifact: (id: string, name: string) => `/test-runs/${seg(id)}/artifacts/${seg(name)}`,

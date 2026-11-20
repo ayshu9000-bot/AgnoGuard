@@ -135,11 +135,21 @@ def describe(db: Session, product: Product, assessment: Assessment) -> dict[str,
         "created_at": _utc(assessment.created_at),
         "checks": checks,
         "steps": steps,
-        "next": _next(product, checks, steps),
+        "next": _next(product, checks, steps, _ai_title(db, product)),
     }
 
 
-def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, Any]]) -> dict[str, str]:
+def _ai_title(db: Session, product: Product) -> str | None:
+    """The AI explanation's one-line summary of the current sandbox failure, if there is one."""
+    if not product.sandbox or product.sandbox.status != "failed":
+        return None
+    from .explain import latest  # late import: explain imports the job runner
+
+    exp = latest(db, product.id)
+    return exp.content.get("title") if exp and exp.status == "done" and exp.content else None
+
+
+def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, Any]], ai_title: str | None = None) -> dict[str, str]:
     """One plain sentence: what is happening now, or what the user should do. Never silent."""
 
     def say(message: str, tone: str = "info") -> dict[str, str]:
@@ -162,6 +172,8 @@ def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, 
     if ready:
         return say(f"Ready: click Run on {' and '.join(ready)}.")
     if build["status"] == "failed":
+        if ai_title:
+            return say(f"The app couldn't be built: {ai_title}. See the AI explanation on the Sandbox card.", "danger")
         return say(f"The app couldn't be started: {build['detail']}. Open Logs on the Sandbox card, or add a Live URL.", "danger")
     if build["status"] == "blocked":
         return say(f"{build['detail']}. Start Docker Desktop, then click Start on the Sandbox card. Or add a Live URL.", "warning")

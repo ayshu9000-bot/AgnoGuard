@@ -31,7 +31,8 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Rule | How |
 |---|---|
 | Nothing passes by default | Blocked, skipped, unsupported, errored and "no requests" all stay non-passing |
-| AI never decides the verdict | The verdict field is reserved for fixed policy rules (Phase 11) |
+| AI never decides the verdict | The verdict field is reserved for fixed policy rules (Phase 11). AI failure explanations are advisory and never change a status. |
+| What goes to the AI provider is limited | Failure explanations send only discovery facts, the generated Dockerfile and the redacted end of the logs; can be turned off (`AGNOGUARD_AI_EXPLAIN_FAILURES=false`) |
 | Evidence is tamper-evident | Every artifact stored with size and SHA-256 |
 
 ## Secrets

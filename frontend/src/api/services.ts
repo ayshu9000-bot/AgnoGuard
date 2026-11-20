@@ -85,6 +85,7 @@ export const productService = {
   newAssessment: (id: string, input: AssessmentInput) =>
     live(() => apiRequest<Product>(endpoints.productAssessments(id), { method: 'POST', body: input })),
   startSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'POST' })),
+  explainSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandboxExplain(id), { method: 'POST' })),
   stopSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'DELETE' })),
   sandboxLogs: (id: string, signal?: AbortSignal) =>
     live(() => apiRequest<string>(endpoints.productSandboxLogs(id), { signal, responseType: 'text' })),

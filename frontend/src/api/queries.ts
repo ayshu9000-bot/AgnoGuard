@@ -38,7 +38,11 @@ export const queryKeys = {
 const isPending = (p: Product) => p.status === 'queued' || p.status === 'processing';
 /** A product page refreshes while its source is prepared or one of its checks is running. */
 const isBusy = (p: Product) =>
-  isPending(p) || p.assessment?.status === 'running' || p.sandbox.status === 'building' || p.sandbox.status === 'starting';
+  isPending(p) ||
+  p.assessment?.status === 'running' ||
+  p.sandbox.status === 'building' ||
+  p.sandbox.status === 'starting' ||
+  p.sandbox.explanation?.status === 'pending';
 
 export const useCurrentUser = () =>
   useQuery({ queryKey: queryKeys.currentUser, queryFn: ({ signal }) => userService.current(signal), staleTime: 5 * 60_000 });
@@ -137,6 +141,7 @@ export const useNewAssessment = (id: string) =>
   useProductMutation((input: AssessmentInput) => productService.newAssessment(id, input));
 export const useRegisterGithub = () => useProductMutation((input: RegisterGithubRequest) => productService.registerGithub(input));
 export const useStartSandbox = (id: string) => useProductMutation(() => productService.startSandbox(id));
+export const useExplainSandbox = (id: string) => useProductMutation(() => productService.explainSandbox(id));
 export const useStopSandbox = (id: string) => useProductMutation(() => productService.stopSandbox(id));
 export const useSandboxLogs = (id: string, enabled: boolean) =>
   useQuery({

@@ -12,7 +12,8 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 |---|---|---|
 | `AGNOGUARD_AI_PROVIDER` | `openrouter` | `openrouter` or `anthropic` |
 | `AGNOGUARD_AI_MODEL` | provider default | e.g. `anthropic/claude-sonnet-4.5` (OpenRouter), `claude-opus-5-5` (Anthropic) |
-| `AGNOGUARD_AI_API_KEY` | empty | The AI key. Used by UI testing and the Testing Agent. |
+| `AGNOGUARD_AI_API_KEY` | empty | The AI key. Used for failure explanations, UI testing and the Testing Agent. |
+| `AGNOGUARD_AI_EXPLAIN_FAILURES` | true | When the app can't be built or started, ask the AI to explain why (sends the redacted log end to the provider). See [ai-explanations.md](ai-explanations.md). |
 | `AGNOGUARD_GITHUB_TOKEN` | empty | Lets AgnoGuard read **private repos** and raises GitHub's limit from 60 to 5000 downloads an hour. Use a fine-grained token with read-only "Contents". |
 | `AGNOGUARD_MAX_UPLOAD_MB` | 200 | Largest ZIP upload or GitHub download. The Add product dialog shows the same limit. |
 | `AGNOGUARD_MAX_EXTRACTED_MB` | 1024 | Largest size after unzipping |

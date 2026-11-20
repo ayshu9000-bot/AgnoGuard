@@ -99,6 +99,23 @@ class AssessmentIn(Camel):
         return normalize_email(v)
 
 
+class ExplanationContentOut(Camel):
+    title: str
+    cause: str
+    evidence: str | None
+    fix: list[str]
+    owner: Literal["repo", "agnoguard", "both"]
+
+
+class ExplanationOut(Camel):
+    """AI-written, advisory. Never used to decide a status or verdict."""
+
+    status: Literal["pending", "done", "failed"]
+    content: ExplanationContentOut | None
+    error: str | None
+    model: str | None
+
+
 class SandboxOut(Camel):
     available: bool
     """Docker can be used on this machine."""
@@ -110,6 +127,7 @@ class SandboxOut(Camel):
     url: str | None
     started_at: datetime | None
     expires_at: datetime | None
+    explanation: ExplanationOut | None = None
 
 
 class ProductOut(Camel):
