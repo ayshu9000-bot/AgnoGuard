@@ -41,7 +41,7 @@ def test_node_start_script(tmp: Path):
     write(tmp, {"package.json": json.dumps({"scripts": {"start": "node server.js", "build": "tsc"}}), "package-lock.json": "{}"})
     r = plan(tmp, {})
     assert r.kind == "node" and r.ports[0] == 3000
-    assert "FROM node:22.12-alpine" in r.dockerfile
+    assert "FROM node:22.12.0-alpine" in r.dockerfile
     assert "npm ci" in r.dockerfile and "npm run build" in r.dockerfile
     assert "USER node" in r.dockerfile and 'CMD ["npm", "start"]' in r.dockerfile
 
@@ -137,12 +137,96 @@ def test_requirements_from_git_get_git_installed(tmp: Path):
     assert "apt-get" not in plan(tmp, {}).dockerfile
 
 
+@pytest.mark.parametrize(
+    ("files", "image", "note"),
+    [
+        ({"runtime.txt": "python-3.9.18"}, "python:3.9.21-slim", "Python 3.9 (runtime.txt)"),
+        ({".python-version": "3.10.4\n"}, "python:3.10.16-slim", "Python 3.10 (.python-version)"),
+        ({"pyproject.toml": '[project]\nname="x"\nrequires-python = ">=3.8,<3.11"\n'}, "python:3.10.16-slim", "Python 3.10 (pyproject.toml)"),
+        ({"Pipfile": '[requires]\npython_version = "3.11"\n'}, "python:3.11.11-slim", "Python 3.11 (Pipfile)"),
+        ({}, "python:3.12.8-slim", None),
+    ],
+)
+def test_python_version_from_the_project(tmp: Path, files, image, note):
+    write(tmp, {"requirements.txt": "flask\n", "app.py": "from flask import Flask\napp = Flask(__name__)\n", **files})
+    r = plan(tmp, {})
+    assert r.dockerfile.startswith(f"FROM {image}\n")
+    assert (r.note or None) == note
+
+
+def test_python_2_is_refused_clearly(tmp: Path):
+    write(tmp, {"runtime.txt": "python-2.7.18", "manage.py": "", "requirements.txt": "django==1.8\n"})
+    with pytest.raises(Unsupported, match="Python 2"):
+        plan(tmp, {})
+
+
+def test_compatibility_mode(tmp: Path):
+    write(tmp, {"manage.py": "", "requirements.txt": "anyjson==0.3.3\n"})
+    r = plan(tmp, {}, legacy=True)
+    assert r.dockerfile.startswith("FROM python:3.8.20-slim\n")
+    assert '"setuptools<58"' in r.dockerfile and "PIP_NO_BUILD_ISOLATION=1" in r.dockerfile
+    assert r.note == "Python 3.8 (compatibility mode)"
+
+
+@pytest.mark.parametrize(
+    ("files", "image"),
+    [
+        ({".nvmrc": "18\n"}, "node:18.20.5-alpine"),
+        ({".nvmrc": "lts/gallium"}, "node:16.20.2-alpine"),
+        ({".node-version": "v20.11.0"}, "node:20.18.1-alpine"),
+        ({"engines": {"node": "^14.17.0"}}, "node:14.21.3-alpine"),
+        ({"engines": {"node": ">=16"}}, "node:22.12.0-alpine"),
+        ({"engines": {"node": "15.x"}}, "node:16.20.2-alpine"),  # nearest supported, not lower
+        ({}, "node:22.12.0-alpine"),
+    ],
+)
+def test_node_version_from_the_project(tmp: Path, files, image):
+    pkg = {"scripts": {"start": "node s.js"}}
+    if "engines" in files:
+        pkg["engines"] = files.pop("engines")
+    write(tmp, {"package.json": json.dumps(pkg), **files})
+    assert plan(tmp, {}).dockerfile.startswith(f"FROM {image}\n")
+
+
 def test_plain_php_site(tmp: Path):
-    write(tmp, {"shop-main/index.php": "<?php echo 'shop'; ?>", "shop-main/db.php": "<?php mysqli_connect(); ?>"})
+    write(tmp, {"shop-main/index.php": "<?php echo 'shop'; ?>", "shop-main/css/a.css": "x"})
     r = plan(tmp, {})
     assert r.kind == "php" and r.subdir == "shop-main" and r.ports[0] == 80
     assert r.dockerfile.startswith("FROM php:8.3.14-apache") and "mysqli" in r.dockerfile
-    assert "no database" in r.note
+    assert "no database" in r.note and r.services == []
+
+
+def test_php_shop_gets_mysql_with_its_own_credentials_and_dump(tmp: Path):
+    """The real online-shopping-system: mysqli to localhost as root with no password, database/onlineshop.sql."""
+    write(tmp, {
+        "shop/index.php": "<?php include 'db.php'; ?>",
+        "shop/db.php": '<?php\n$servername = "localhost";\n$username = "root";\n$password = "";\n$db = "onlineshop";\n$con = mysqli_connect($servername, $username, $password,$db);\n',
+        "shop/database/onlineshop.sql": "CREATE TABLE products (id int);\n",
+    })  # fmt: skip
+    r = plan(tmp, {})
+    assert [s.kind for s in r.services] == ["mysql"]
+    mysql = r.services[0]
+    assert mysql.image == "mysql:8.4.3" and mysql.socket_dir == "/var/run/mysqld"
+    assert mysql.env == {"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MYSQL_DATABASE": "onlineshop", "MYSQL_ROOT_HOST": "%"}
+    assert [d.name for d in mysql.dumps] == ["onlineshop.sql"]
+    assert "mysqli.default_socket=/var/run/mysqld/mysqld.sock" in r.dockerfile  # "localhost" reaches the shared socket
+    assert r.note == "App found in 'shop' · MySQL started · PHP on Apache"
+
+
+def test_django_postgres_from_settings(tmp: Path):
+    write(tmp, {
+        "manage.py": "", "requirements.txt": "Django==2.2.28\npsycopg2==2.8\nredis\n",
+        "shop/settings.py": "DATABASES = {\n    'default': {\n        'ENGINE': 'django.db.backends.postgresql_psycopg2',\n"
+                            "        'NAME': 'eshop',\n        'USER': 'william',\n        'PASSWORD': 'pw',\n        'HOST': 'localhost',\n    }\n}\n",
+    })  # fmt: skip
+    r = plan(tmp, {})
+    kinds = {s.kind: s for s in r.services}
+    assert set(kinds) == {"postgres", "redis"}
+    assert kinds["postgres"].env == {"POSTGRES_USER": "william", "POSTGRES_DB": "eshop", "POSTGRES_HOST_AUTH_METHOD": "trust"}
+    assert r.service_env["DATABASE_URL"] == "postgres://william@localhost:5432/eshop"
+    assert r.service_env["REDIS_URL"] == "redis://localhost:6379/0"
+    assert "manage.py migrate --noinput" in r.dockerfile
+    assert "build-essential libpq-dev" in r.dockerfile  # psycopg2 source build
 
 
 def test_laravel_is_reported_not_guessed(tmp: Path):
@@ -321,6 +405,29 @@ def test_desktop_app_needs_no_sandbox(client, fake_docker):
     assert steps["build"] == ("skipped", "Not needed") and steps["test"] == ("skipped", "Nothing applies")
     assert {c["status"] for c in product["assessment"]["checks"]} == {"skipped"}
     assert not any(c[0] == "build" for c in fake_docker)  # not auto-started
+    client.delete(f"/api/v1/products/{pid}")
+
+
+def test_old_python_project_is_retried_in_compatibility_mode(client, fake_docker, monkeypatch):
+    builds: list[str] = []
+
+    def build(cmd, cwd, log_path, timeout_s, should_cancel, env=None):
+        dockerfile = Path(cmd[cmd.index("--file") + 1]).read_text()
+        builds.append(dockerfile.splitlines()[0])
+        if "setuptools<58" not in dockerfile:
+            log_path.write_text("error in anyjson setup command: use_2to3 is invalid.\n", encoding="utf-8")
+            return ProcessResult(1, False, False, 0.1)
+        log_path.write_text("Successfully installed anyjson-0.3.3\n", encoding="utf-8")
+        return ProcessResult(0, False, False, 0.1)
+
+    monkeypatch.setattr(sandbox, "run_process", build)
+    pid = _register(client)
+    wait_ready(client, pid)
+    product = _wait_sandbox(client, pid)
+    assert builds == ["FROM python:3.12.8-slim", "FROM python:3.8.20-slim"]
+    assert product["sandbox"]["status"] == "running"
+    assert "compatibility mode" in product["sandbox"]["detail"]
+    assert "use_2to3" in (settings.sandbox_dir / pid / "build-first-try.log").read_text()  # first log kept
     client.delete(f"/api/v1/products/{pid}")
 
 

@@ -71,10 +71,10 @@ def test_app_settings_reach_the_container_and_are_hidden_from_logs(client, fake_
     seen: dict = {}
     real_run_args = docker.run_args
 
-    def spy(image, name, product_id, ports, env, env_file=None):
+    def spy(image, name, product_id, ports, env, env_file=None, **kwargs):
         seen["env_file"] = env_file
         seen["content"] = env_file.read_text() if env_file else None
-        args = real_run_args(image, name, product_id, ports, env, env_file)
+        args = real_run_args(image, name, product_id, ports, env, env_file, **kwargs)
         seen["args"] = args
         return args
 

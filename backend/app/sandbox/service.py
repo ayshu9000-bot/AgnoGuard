@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -23,7 +24,8 @@ from ..models import Job, Product, Sandbox, utcnow
 from ..testing.adapters.base import run_process
 from ..testing.redact import redact
 from . import docker
-from .recipe import DOCKERIGNORE, Unsupported, plan
+from .recipe import DOCKERIGNORE, LEGACY_SIGNATURES, Unsupported, plan
+from .services import LABELS as SERVICE_LABELS
 
 log = logging.getLogger("agnoguard.sandbox")
 
@@ -99,17 +101,63 @@ def destroy(product_id: str) -> None:
     """Remove container, image and build files (product deletion)."""
     try:
         docker.remove(container_name(product_id), image_name(product_id))
+        docker.remove_all(product_id)
     except (docker.DockerError, OSError, subprocess.TimeoutExpired):
         pass
     shutil.rmtree(settings.sandbox_dir / product_id, ignore_errors=True)
 
 
 def _teardown(sb: Sandbox) -> None:
-    """Remove the container. The image is kept so a restart is fast; it goes with the product."""
+    """Remove the app and its databases (and their data). The image is kept so a restart is fast."""
     try:
         docker.remove(container_name(sb.product_id))
+        docker.remove_all(sb.product_id)
     except (docker.DockerError, OSError, subprocess.TimeoutExpired):
-        log.warning("Could not remove sandbox container for %s", sb.product_id)
+        log.warning("Could not remove sandbox containers for %s", sb.product_id)
+
+
+def service_name(product_id: str, kind: str) -> str:
+    return f"agnoguard-{product_id.lower()}-{kind}"
+
+
+def _start_services(product_id: str, recipe, work: Path, job_id: str) -> tuple[str | None, str | None]:
+    """Start the databases. Returns (container whose network the app joins, error message)."""
+    if not recipe.services:
+        return None, None
+    volume = f"agnoguard-{product_id.lower()}-sock"
+    docker.create_volume(volume, product_id)
+    holder = None
+    for svc in recipe.services:
+        name = service_name(product_id, svc.kind)
+        volumes = {volume: svc.socket_dir} if svc.socket_dir else {}
+        # The first database holds the shared network and publishes the app's ports.
+        out = docker.run(docker.service_args(svc.image, name, product_id, recipe.ports, svc.env, volumes, holder))
+        if out.returncode != 0:
+            return holder, f"{SERVICE_LABELS[svc.kind]} couldn't be created"
+        for i, dump in enumerate(svc.dumps):  # loaded by the database on its first start
+            docker.run(["cp", str(dump), f"{name}:/docker-entrypoint-initdb.d/{i:02d}-{dump.name}"], timeout=120)
+        if docker.run(["start", name], timeout=120).returncode != 0:
+            return holder, f"{SERVICE_LABELS[svc.kind]} didn't start"
+        holder = holder or name
+    for svc in recipe.services:
+        if not _wait_service(service_name(product_id, svc.kind), svc.health, job_id):
+            try:
+                (work / "app.log").write_text(f"── {svc.kind} ──\n" + docker.logs(service_name(product_id, svc.kind)), encoding="utf-8")
+            except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+                pass
+            return holder, f"{SERVICE_LABELS[svc.kind]} didn't become ready · see logs"
+    return holder, None
+
+
+def _wait_service(name: str, health: list[str], job_id: str, timeout_s: float = 120) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if _cancelled(job_id):
+            return False
+        if docker.run(["exec", name, *health], timeout=30).returncode == 0:
+            return True
+        time.sleep(2)
+    return False
 
 
 def maybe_autostart(db: Session, product: Product, user_id: str) -> None:
@@ -183,6 +231,11 @@ def _cancelled(job_id: str) -> bool:
         return job is None or job.cancel_requested
 
 
+def _needs_legacy(build_log: Path) -> bool:
+    text = build_log.read_text(encoding="utf-8", errors="replace")[-200_000:] if build_log.exists() else ""
+    return any(sig in text for sig in LEGACY_SIGNATURES)
+
+
 def _still_wanted(product_id: str) -> bool:
     with SessionLocal() as s:
         sb = s.get(Sandbox, product_id)
@@ -207,63 +260,84 @@ def bring_up(db: Session, job: Job) -> None:
     work = _dir(product.id)
     root = workspace.product_dir(product.id) / (product.source_root or "")
 
-    try:
-        recipe = plan(root, product.discovery or {})
-    except Unsupported as exc:
-        _set(db, sb, "failed", str(exc))
-        return
-
-    sb.recipe = recipe.kind
-    context = root / recipe.subdir if recipe.subdir else root  # the app's own folder
-    if recipe.dockerfile is not None:
-        dockerfile = work / "Dockerfile"
-        dockerfile.write_text(recipe.dockerfile, encoding="utf-8")
-        (work / "Dockerfile.dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")
-    else:
-        dockerfile = context / "Dockerfile"
-
     image, name = image_name(product.id), container_name(product.id)
-    _set(db, sb, "building", "Building")
-    try:
-        docker.remove(name)  # a stale container from an earlier run
-        result = run_process(
-            [docker.cli() or "docker", *docker.build_args(context, dockerfile, image, product.id)],
-            cwd=work,
-            log_path=work / "build.log",
-            timeout_s=settings.sandbox_build_timeout_s,
-            should_cancel=lambda: _cancelled(job.id),
-            env=docker.env({"DOCKER_BUILDKIT": "1"}),
-        )
-    except (docker.DockerError, OSError) as exc:
-        _set(db, sb, "failed", f"Docker error: {exc}"[:500])
-        return
-    if result.cancelled or not _still_wanted(product.id):
+    recipe = None
+    # A failed Python build that shows an old-package error gets one more try in compatibility mode.
+    for legacy in (False, True):
+        try:
+            recipe = plan(root, product.discovery or {}, legacy=legacy)
+        except Unsupported as exc:
+            _set(db, sb, "failed", str(exc))
+            return
+        sb.recipe = recipe.kind
+        context = root / recipe.subdir if recipe.subdir else root  # the app's own folder
+        if recipe.dockerfile is not None:
+            dockerfile = work / "Dockerfile"
+            dockerfile.write_text(recipe.dockerfile, encoding="utf-8")
+            (work / "Dockerfile.dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")
+        else:
+            dockerfile = context / "Dockerfile"
+
+        _set(db, sb, "building", "Building in compatibility mode" if legacy else "Building")
+        try:
+            docker.remove(name)  # a stale container from an earlier run
+            result = run_process(
+                [docker.cli() or "docker", *docker.build_args(context, dockerfile, image, product.id)],
+                cwd=work,
+                log_path=work / "build.log",
+                timeout_s=settings.sandbox_build_timeout_s,
+                should_cancel=lambda: _cancelled(job.id),
+                env=docker.env({"DOCKER_BUILDKIT": "1"}),
+            )
+        except (docker.DockerError, OSError) as exc:
+            _set(db, sb, "failed", f"Docker error: {exc}"[:500])
+            return
+        if result.cancelled or not _still_wanted(product.id):
+            _abandon(product.id)
+        if result.timed_out:
+            _set(db, sb, "failed", "Build took too long")
+            return
+        if result.exit_code == 0:
+            break
+        if legacy or recipe.kind != "python" or not _needs_legacy(work / "build.log"):
+            _set(db, sb, "failed", "Build failed · see logs" + (" (also in compatibility mode)" if legacy else ""))
+            return
+        # Keep the first attempt's log for the owner; the retry writes a fresh one.
+        (work / "build.log").replace(work / "build-first-try.log")
+    assert recipe is not None
+
+    if not _still_wanted(product.id):
         _abandon(product.id)
-    if result.timed_out:
-        _set(db, sb, "failed", "Build took too long")
-        return
-    if result.exit_code != 0:
-        _set(db, sb, "failed", "Build failed · see logs")
+    docker.remove_all(product.id)  # databases left from an earlier run start fresh
+    if recipe.services:
+        _set(db, sb, "starting", "Starting " + ", ".join(SERVICE_LABELS[s.kind] for s in recipe.services))
+    holder, error = _start_services(product.id, recipe, work, job.id)
+    if not _still_wanted(product.id):
+        _abandon(product.id)
+    if error:
+        docker.remove_all(product.id)
+        _set(db, sb, "failed", error)
         return
 
     _set(db, sb, "starting", "Starting")
-    if not _still_wanted(product.id):
-        _abandon(product.id)
-    user_env = product_settings.values(db, product.id, "app")
+    # Database connection details first, the owner's own settings override them.
+    user_env = {**recipe.service_env, **product_settings.values(db, product.id, "app")}
     env_file = docker.write_env_file(work / "app.env", user_env) if user_env else None
+    volumes = {f"agnoguard-{product.id.lower()}-sock": s.socket_dir for s in recipe.services if s.socket_dir}
     try:
-        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file))
+        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file, network_of=holder, volumes=volumes))
     finally:
         if env_file:
             env_file.unlink(missing_ok=True)  # the container has its copy; don't keep secrets on disk
     if out.returncode != 0:
         (work / "app.log").write_text(out.stderr, encoding="utf-8")
+        docker.remove_all(product.id)
         _set(db, sb, "failed", "Container didn't start · see logs")
         return
     sb.container = name
     db.commit()
 
-    url = _wait_healthy(name, recipe.ports, job.id)
+    url = _wait_healthy(name, recipe.ports, job.id, ports_of=holder)
     if not _still_wanted(product.id):
         _abandon(product.id)
     if url is None:
@@ -272,6 +346,7 @@ def bring_up(db: Session, job: Job) -> None:
         except (docker.DockerError, OSError, subprocess.TimeoutExpired):
             pass
         docker.remove(name)
+        docker.remove_all(product.id)
         sb.container = None
         _set(db, sb, "failed", "App didn't respond · see logs")
         return
@@ -285,15 +360,16 @@ def bring_up(db: Session, job: Job) -> None:
     autorun_safely(db, product.id, job.owner_id)
 
 
-def _wait_healthy(container: str, ports: list[int], job_id: str) -> str | None:
-    """Any HTTP response on a published port counts as up (an app may answer 404 at /)."""
+def _wait_healthy(container: str, ports: list[int], job_id: str, ports_of: str | None = None) -> str | None:
+    """Any HTTP response on a published port counts as up (an app may answer 404 at /).
+    With databases, the ports are published by the container holding the shared network."""
     deadline = time.monotonic() + settings.sandbox_health_timeout_s
     mapping: dict[int, int] = {}
     while time.monotonic() < deadline:
         if _cancelled(job_id) or not docker.is_running(container):
             return None
         if not mapping:
-            mapping = docker.published_ports(container)
+            mapping = docker.published_ports(ports_of or container)
         for port in ports:  # preferred order
             host_port = mapping.get(port)
             if host_port is None:
@@ -331,7 +407,9 @@ def cleanup_on_start() -> None:
     if docker.status()[0]:
         try:
             for c in docker.leftover_containers():
-                docker.run(["rm", "--force", c])
+                docker.run(["rm", "--force", "--volumes", c])
+            for v in docker.leftover_volumes():
+                docker.run(["volume", "rm", "--force", v])
         except (docker.DockerError, OSError, subprocess.TimeoutExpired):
             log.warning("Could not clean up leftover sandbox containers")
 

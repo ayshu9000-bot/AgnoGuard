@@ -14,9 +14,26 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Pinned base images for generated Dockerfiles.
-NODE_IMAGE = "node:22.12-alpine"
+from .services import LABELS as SERVICE_LABELS
+from .services import Service
+from .services import detect as detect_services
+
+# Pinned base images for generated Dockerfiles. The project's own version is used when it says one.
+NODE_IMAGE = "node:22.12.0-alpine"
 PYTHON_IMAGE = "python:3.12.8-slim"
+PYTHON_IMAGES = {
+    "3.8": "python:3.8.20-slim", "3.9": "python:3.9.21-slim", "3.10": "python:3.10.16-slim",
+    "3.11": "python:3.11.11-slim", "3.12": PYTHON_IMAGE, "3.13": "python:3.13.1-slim",
+}  # fmt: skip
+NODE_IMAGES = {
+    12: "node:12.22.12-alpine", 14: "node:14.21.3-alpine", 16: "node:16.20.2-alpine",
+    18: "node:18.20.5-alpine", 20: "node:20.18.1-alpine", 22: NODE_IMAGE,
+}  # fmt: skip
+NODE_LTS = {"argon": 4, "boron": 6, "carbon": 8, "dubnium": 10, "erbium": 12, "fermium": 14, "gallium": 16, "hydrogen": 18, "iron": 20, "jod": 22}
+# Old Python projects: retried once with an older Python and build tools when the log shows one of these.
+LEGACY_PYTHON = "3.8"
+LEGACY_SIGNATURES = ("use_2to3 is invalid", "error in setup command: use_2to3", "invalid command 'bdist_wheel'", "has no attribute 'ensure_str'",
+                     "ImportError: cannot import name 'Feature' from 'setuptools'", "No module named 'distutils'")  # fmt: skip
 
 # Ports probed when the app's port isn't declared. The first one that answers wins.
 COMMON_PORTS = [3000, 8000, 8080, 5000, 80, 4200, 5173]
@@ -55,6 +72,8 @@ class Recipe:
     env: dict[str, str] = field(default_factory=dict)
     subdir: str = ""  # app folder relative to the source root ("" = root); the build context
     note: str | None = None
+    services: list[Service] = field(default_factory=list)  # databases started next to the app
+    service_env: dict[str, str] = field(default_factory=dict)  # how the app reaches them (DATABASE_URL, …)
 
 
 def _read(path: Path, limit: int = 512 * 1024) -> str:
@@ -142,17 +161,110 @@ def _has_web_entry_top(folder: Path) -> bool:
     return False
 
 
-def plan(root: Path, discovery: dict) -> Recipe:
+def python_version(app: Path) -> tuple[str, str | None]:
+    """(major.minor, where it came from). Defaults to 3.12. Python 2 is refused."""
+    checks: list[tuple[str, str]] = []
+    if (v := _read(app / ".python-version").strip().splitlines()):
+        checks.append((v[0], ".python-version"))
+    if m := re.search(r"python-(\d+\.\d+)", _read(app / "runtime.txt")):
+        checks.append((m.group(1), "runtime.txt"))
+    if m := re.search(r"python_version\s*=\s*['\"](\d+\.\d+)", _read(app / "Pipfile")):
+        checks.append((m.group(1), "Pipfile"))
+    if m := re.search(r"requires-python\s*=\s*['\"]([^'\"]+)['\"]", _read(app / "pyproject.toml")):
+        checks.append((m.group(1), "pyproject.toml"))
+    if m := re.search(r"python_requires\s*=\s*['\"]([^'\"]+)['\"]", _read(app / "setup.py")):
+        checks.append((m.group(1), "setup.py"))
+    for spec, source in checks:
+        version = _pick_python(spec)
+        if version == "2":
+            raise Unsupported("Python 2 apps aren't supported")
+        if version:
+            return version, source
+    return "3.12", None
+
+
+def _pick_python(spec: str) -> str | None:
+    """'3.9.18' -> 3.9; '>=3.8,<3.11' -> 3.10 (newest allowed); '~=3.10' -> 3.10; '2.7' -> '2'."""
+    spec = spec.strip()
+    if re.match(r"^(python-?)?2(\.\d+)*$", spec):
+        return "2"
+    if m := re.match(r"^(?:python-?)?(3\.\d+)(?:\.\d+)?$", spec):
+        return m.group(1) if m.group(1) in PYTHON_IMAGES else None
+    allowed = [v for v in PYTHON_IMAGES if _satisfies(v, spec)]
+    return max(allowed, key=lambda v: int(v.split(".")[1])) if allowed else None
+
+
+def _satisfies(version: str, spec: str) -> bool:
+    minor = int(version.split(".")[1])
+    for part in spec.split(","):
+        m = re.match(r"^\s*(>=|<=|==|!=|~=|>|<|\^)?\s*3\.(\d+)", part)
+        if not m:
+            continue
+        op, n = m.group(1) or "==", int(m.group(2))
+        ok = {">=": minor >= n, ">": minor > n, "<=": minor <= n, "<": minor < n, "==": minor == n, "!=": minor != n,
+              "~=": minor >= n, "^": minor >= n}[op]  # fmt: skip
+        if not ok:
+            return False
+    return True
+
+
+def node_version(app: Path) -> tuple[int, str | None]:
+    """(major, where it came from). Defaults to 22."""
+    sources: list[tuple[str, str]] = []
+    for name in (".nvmrc", ".node-version"):
+        if (v := _read(app / name).strip()):
+            sources.append((v.splitlines()[0], name))
+    try:
+        data = json.loads(_read(app / "package.json") or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    if isinstance(data.get("volta"), dict) and data["volta"].get("node"):
+        sources.append((str(data["volta"]["node"]), "package.json volta"))
+    if isinstance(data.get("engines"), dict) and data["engines"].get("node"):
+        sources.append((str(data["engines"]["node"]), "package.json engines"))
+    for spec, source in sources:
+        if (major := _pick_node(spec)) is not None:
+            return major, source
+    return 22, None
+
+
+def _pick_node(spec: str) -> int | None:
+    s = spec.strip().lower().lstrip("v")
+    if s in ("lts/*", "node", "latest", "stable", "*"):
+        return 22
+    if s.startswith("lts/"):
+        major = NODE_LTS.get(s[4:])
+        return _nearest_node(major) if major else None
+    if re.match(r"^\s*>=?\s*\d", s):  # a minimum only: the newest supported version satisfies it
+        return 22
+    if m := re.search(r"(\d+)", s):
+        return _nearest_node(int(m.group(1)))
+    return None
+
+
+def _nearest_node(major: int) -> int:
+    """The supported version closest to what was asked, never lower than asked if possible."""
+    higher = [v for v in NODE_IMAGES if v >= major]
+    return min(higher) if higher else max(NODE_IMAGES)
+
+
+def plan(root: Path, discovery: dict, legacy: bool = False) -> Recipe:
     app = find_app_root(root)
     subdir = app.relative_to(root).as_posix() if app != root else ""
-    recipe = _plan_folder(app, discovery)
+    recipe = _plan_folder(app, discovery, legacy)
+    if recipe.kind != "static":
+        recipe.services, recipe.service_env = detect_services(app)
+        if recipe.services:
+            started = ", ".join(SERVICE_LABELS[s.kind] for s in recipe.services)
+            recipe.note = f"{started} started" + (f" · {recipe.note}" if recipe.note else "")
+            recipe.note = recipe.note.replace("PHP on Apache · no database started", "PHP on Apache")
     recipe.subdir = subdir
     if subdir:
         recipe.note = f"App found in '{subdir}'" + (f" · {recipe.note}" if recipe.note else "")
     return recipe
 
 
-def _plan_folder(app: Path, discovery: dict) -> Recipe:
+def _plan_folder(app: Path, discovery: dict, legacy: bool = False) -> Recipe:
     dockerfile = app / "Dockerfile"
     if dockerfile.is_file():
         return Recipe(kind="dockerfile", ports=_ports(_exposed(_read(dockerfile))))
@@ -174,7 +286,7 @@ def _plan_folder(app: Path, discovery: dict) -> Recipe:
             if (app / "index.html").is_file():
                 return _static()
             raise Unsupported("No web server found in the Python code")
-        return _python(app, py, imports)
+        return _python(app, py, imports, legacy)
 
     if (app / "index.html").is_file():
         return _static()
@@ -219,8 +331,9 @@ def _node(root: Path, package: Path) -> Recipe:
 
     install = "npm ci" if (root / "package-lock.json").is_file() else "npm install"
     build = "RUN npm run build --if-present\n" if "build" in scripts and "start" in scripts else ""
+    major, source = node_version(root)
     text = (
-        f"FROM {NODE_IMAGE}\n"
+        f"FROM {NODE_IMAGES[major]}\n"
         "WORKDIR /app\n"
         "COPY package*.json ./\n"
         f"RUN {install} --no-audit --no-fund\n"
@@ -232,7 +345,8 @@ def _node(root: Path, package: Path) -> Recipe:
         "EXPOSE 3000\n"
         f"CMD {cmd}\n"
     )
-    return Recipe(kind="node", ports=_ports([3000]), dockerfile=text, env={"PORT": "3000", "HOST": "0.0.0.0"})
+    note = f"Node {major} ({source})" if source else None
+    return Recipe(kind="node", ports=_ports([3000]), dockerfile=text, env={"PORT": "3000", "HOST": "0.0.0.0"}, note=note)
 
 
 def _module(app: Path, path: Path) -> str:
@@ -242,7 +356,7 @@ def _module(app: Path, path: Path) -> str:
     return rel.replace("/", ".")
 
 
-def _python(app: Path, py: list[Path], imports: set[str]) -> Recipe:
+def _python(app: Path, py: list[Path], imports: set[str], legacy: bool = False) -> Recipe:
     extra: list[str] = []
     note = None
     cmd = None
@@ -264,7 +378,9 @@ def _python(app: Path, py: list[Path], imports: set[str]) -> Recipe:
             extra = ["streamlit"]
             break
     if cmd is None and (app / "manage.py").is_file():
-        cmd = '["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]'
+        # Create the tables first; if that fails the app still starts and the log shows why.
+        cmd = json.dumps(["sh", "-c", "python manage.py migrate --noinput || echo 'AgnoGuard: migrate failed'; "
+                                      "exec python manage.py runserver 0.0.0.0:8000 --noreload"])  # fmt: skip
     if cmd is None and (procfile := _procfile(app)):
         # The Procfile command is the app's own instruction; it runs only inside the container.
         cmd = json.dumps(["sh", "-c", procfile])
@@ -284,10 +400,15 @@ def _python(app: Path, py: list[Path], imports: set[str]) -> Recipe:
         install = "COPY . .\n"
         note = "No requirements.txt · packages taken from imports"
     packages = _system_packages(app)
+    version, source = (LEGACY_PYTHON, "compatibility mode") if legacy else python_version(app)
+    notes = [n for n in (note, f"Python {version}" + (f" ({source})" if source else "") if source else None) if n]
+    # Compatibility mode: old setuptools that still supports Python 2-era packages, used for every build.
+    legacy_tools = 'RUN pip install --no-cache-dir "setuptools<58" "wheel<0.38" "pip<24.1"\nENV PIP_NO_BUILD_ISOLATION=1\n' if legacy else ""
     text = (
-        f"FROM {PYTHON_IMAGE}\n"
+        f"FROM {PYTHON_IMAGES[version]}\n"
         "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000\n"
         + (f"RUN apt-get update && apt-get install -y --no-install-recommends {' '.join(packages)} && rm -rf /var/lib/apt/lists/*\n" if packages else "")
+        + legacy_tools
         + "WORKDIR /app\n"
         f"{install}"
         + (f"RUN pip install --no-cache-dir {' '.join(extra)}\n" if extra else "")
@@ -296,15 +417,17 @@ def _python(app: Path, py: list[Path], imports: set[str]) -> Recipe:
         "EXPOSE 8000\n"
         f"CMD {cmd}\n"
     )
-    return Recipe(kind="python", ports=_ports([8000]), dockerfile=text, env={"PORT": "8000"}, note=note)
+    return Recipe(kind="python", ports=_ports([8000]), dockerfile=text, env={"PORT": "8000"}, note=" · ".join(notes) or None)
 
 
 def _php() -> Recipe:
-    """Plain PHP site on Apache. MySQL drivers are installed, but no database is started:
-    pages that need one will show errors, and tests will report them."""
+    """Plain PHP site on Apache with MySQL drivers. When the code uses MySQL, a MySQL container is
+    started next to it (services.py); "localhost" reaches it through the shared socket."""
     text = (
         f"FROM {PHP_IMAGE}\n"
         "RUN docker-php-ext-install mysqli pdo_mysql\n"
+        'RUN printf "mysqli.default_socket=/var/run/mysqld/mysqld.sock\\npdo_mysql.default_socket=/var/run/mysqld/mysqld.sock\\n"'
+        " > /usr/local/etc/php/conf.d/agnoguard-mysql.ini\n"
         "COPY . /var/www/html/\n"
         "RUN chown -R www-data:www-data /var/www/html\n"
         "EXPOSE 80\n"

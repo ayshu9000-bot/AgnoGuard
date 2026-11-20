@@ -99,7 +99,16 @@ def build_args(context: Path, dockerfile: Path, image: str, product_id: str) -> 
     ]  # fmt: skip
 
 
-def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict[str, str], env_file: Path | None = None) -> list[str]:
+def run_args(
+    image: str,
+    name: str,
+    product_id: str,
+    ports: list[int],
+    env: dict[str, str],
+    env_file: Path | None = None,
+    network_of: str | None = None,
+    volumes: dict[str, str] | None = None,
+) -> list[str]:
     """`docker run` with the sandbox limits. The app gets no host mounts and no host secrets;
     ports are published on 127.0.0.1 only, so nothing outside this machine can reach it."""
     args = [
@@ -116,13 +125,62 @@ def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict
         "--security-opt", "no-new-privileges",
         "--restart", "no",
     ]  # fmt: skip
-    for port in ports:
-        args += ["--publish", f"127.0.0.1::{port}"]
+    if network_of:  # share the network of the first database container, which publishes the app's ports
+        args += ["--network", f"container:{network_of}"]
+    else:
+        for port in ports:
+            args += ["--publish", f"127.0.0.1::{port}"]
+    for volume, target in (volumes or {}).items():  # Docker volumes (database sockets), never host folders
+        args += ["--mount", f"type=volume,source={volume},target={target}"]
     if env_file is not None:  # the owner's settings: from a file, so values never appear in process lists
         args += ["--env-file", str(env_file)]
     for key, value in env.items():  # AgnoGuard's own (PORT, HOST): last, so they win
         args += ["--env", f"{key}={value}"]
     return [*args, image]
+
+
+def service_args(image: str, name: str, product_id: str, publish: list[int], env: dict[str, str], volumes: dict[str, str], network_of: str | None) -> list[str]:
+    """`docker create` for a database next to the app. Same limits as the app, except the few extra
+    capabilities database entrypoints need to set up their data folder and drop to their own user."""
+    args = [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--memory", "512m", "--memory-swap", "512m",
+        "--cpus", "0.5",
+        "--pids-limit", "256",
+        "--cap-drop", "ALL",
+        "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
+        "--security-opt", "no-new-privileges",
+        "--restart", "no",
+    ]  # fmt: skip
+    if network_of:
+        args += ["--network", f"container:{network_of}"]
+    else:
+        for port in publish:
+            args += ["--publish", f"127.0.0.1::{port}"]
+    for volume, target in volumes.items():
+        args += ["--mount", f"type=volume,source={volume},target={target}"]
+    for key, value in env.items():
+        args += ["--env", f"{key}={value}"]
+    return [*args, image]
+
+
+def remove_all(product_id: str) -> None:
+    """Every container and volume of one product's sandbox (app + databases)."""
+    out = run(["ps", "--all", "--quiet", "--filter", f"label={LABEL}={product_id}", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
+    ids = [c for c in out.stdout.split() if c]
+    if ids:
+        run(["rm", "--force", "--volumes", *ids], timeout=120)
+    vols = run(["volume", "ls", "--quiet", "--filter", f"label={LABEL}={product_id}"])
+    names = [v for v in vols.stdout.split() if v]
+    if names:
+        run(["volume", "rm", "--force", *names], timeout=60)
+
+
+def create_volume(name: str, product_id: str) -> None:
+    run(["volume", "create", "--label", f"{LABEL}={product_id}", "--label", f"{INSTANCE_LABEL}={INSTANCE}", name])
 
 
 def write_env_file(path: Path, values: dict[str, str]) -> Path:
@@ -163,3 +221,8 @@ def remove(container: str | None = None, image: str | None = None) -> None:
 def leftover_containers() -> list[str]:
     out = run(["ps", "--all", "--quiet", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
     return [c for c in out.stdout.split() if c]
+
+
+def leftover_volumes() -> list[str]:
+    out = run(["volume", "ls", "--quiet", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
+    return [v for v in out.stdout.split() if v]
