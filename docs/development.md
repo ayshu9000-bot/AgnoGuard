@@ -7,7 +7,9 @@
 | Python | 3.12 (via `uv`) | `backend/.venv` |
 | uv | portable, `%LOCALAPPDATA%\uv-portable\uv.exe` | installs and runs the backend |
 | Node.js | 26 (portable, `%LOCALAPPDATA%\nodejs-portable\…`) | frontend; 20 LTS or newer works |
-| Docker Desktop | 29.9 with WSL 2 | sandbox; without it the Build step shows "Docker not installed" |
+| Docker Desktop | 29.9 with WSL 2 | sandbox and UI tests; without it the Build step shows "Docker not installed" |
+
+**Docker's disk lives on D:** (`D:\DockerData\wsl`; `%LOCALAPPDATA%\Docker\wsl` is a junction to it). Images and the 2 GB browser need room: if C: or D: fills up, Docker's storage turns read-only and every container fails with "read-only file system". To reclaim space: `docker builder prune` and `docker image prune`. AgnoGuard rebuilds what it needs.
 
 ## Run
 

@@ -2,7 +2,7 @@
 
 The UI check opens the app in a real browser, visits its pages by following links, and reports pages that break.
 
-Tool: **Playwright 1.49.1** (Chromium), in the pinned image `mcr.microsoft.com/playwright/python:v1.49.1-noble`. Code: `backend/app/testing/adapters/ui_adapter.py` (runs the container, turns output into results) and `ui_crawler.py` (runs **inside** the container). UI: `RunUiTestDialog.tsx`, `TestRunPage.tsx`.
+Tool: **Playwright 1.49.1** (Chromium), in the local image `agnoguard/ui-browser:1.49.1`. It is built once from Microsoft's `mcr.microsoft.com/playwright/python:v1.49.1-jammy` (pinned by digest), adding the matching `playwright==1.49.1` Python package, which that image doesn't include. Code: `backend/app/testing/adapters/ui_adapter.py` (runs the container, turns output into results) and `ui_crawler.py` (runs **inside** the container). UI: `RunUiTestDialog.tsx`, `TestRunPage.tsx`.
 
 This is step 7a: a fixed crawl, with no AI and no form filling. Step 7b adds AI-driven user journeys (log in, add to cart, …) with approval before any form is submitted.
 
@@ -17,7 +17,7 @@ Never on the host. Pages run the product's own JavaScript, so the browser runs i
 **Sandbox target:** the browser joins the sandbox's network (`--network container:<sandbox>`) and opens `http://localhost:<port>`, just as the app sees itself. Addresses in the saved results are changed back to the app's public URL.
 **Live URL:** `localhost` / `127.0.0.1` become `host.docker.internal` (Docker Desktop). Production targets are refused before a run is created.
 
-The image (about 2 GB) is downloaded the first time a UI test runs. The run shows "Downloading the browser (first run only)" while that happens.
+The image (about 2 GB) is downloaded and built the first time a UI test runs. The run shows "Downloading the browser (first run only)" while that happens.
 
 ## What it does
 
@@ -71,4 +71,4 @@ Summary: pages, broken pages, JS errors, failed requests and forms. Evidence: on
 ## Verified
 
 - Unit tests (`tests/test_ui_adapter.py`): limits, result rules (other sites not counted, untested things never pass), only real PNGs stored, the browser container's lockdown, live `localhost` rewriting.
-- **Not yet run against a real app:** Docker's disk was full when this was built. See [changelog.md](changelog.md).
+- Real end to end (`test_real_browser_against_a_real_sandbox`): a small Flask shop is built and started in the sandbox, then crawled by the real browser container. The 500 page is flagged high, the page with a JavaScript error is flagged `UI-JS` with the error text, the logout link is not opened, the form is not submitted, external links are not followed, screenshots are real PNGs, and the saved report shows the app's public URL.

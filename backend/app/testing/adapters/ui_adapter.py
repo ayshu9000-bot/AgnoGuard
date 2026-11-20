@@ -27,7 +27,7 @@ from ..redact import redact
 from .base import AdapterOutcome, ResultData, RunContext, run_process
 
 TOOL = "playwright"
-TOOL_VERSION = docker.BROWSER_IMAGE.rsplit(":v", 1)[-1].split("-")[0]  # 1.49.1
+TOOL_VERSION = docker.PLAYWRIGHT_VERSION
 CRAWLER = Path(__file__).with_name("ui_crawler.py")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_SHOT_BYTES = 5 * 1024 * 1024
@@ -77,13 +77,16 @@ class UiAdapter:
         if not _reachable(ctx.target_url, ctx.headers):
             return outcome("blocked", "Target unreachable", results=[ResultData("Target reachability", "blocked", description=f"No response from {ctx.target_url}")])
 
-        # Download the pinned browser image once (about 2 GB), with the build time limit.
+        # Prepare the pinned browser image once (downloads about 2 GB), with the build time limit.
         try:
             if docker.run(["image", "inspect", docker.BROWSER_IMAGE], timeout=30).returncode != 0:
                 ctx.progress("Downloading the browser (first run only)")
-                pulled = docker.run(["pull", docker.BROWSER_IMAGE], timeout=settings.sandbox_build_timeout_s)
-                if pulled.returncode != 0:
-                    return outcome("error", "Browser couldn't be downloaded", results=[ResultData("Browser", "error", error=redact(pulled.stderr[-1500:]))])
+                context = ctx.work_dir / "browser-image"
+                context.mkdir()
+                (context / "Dockerfile").write_text(docker.BROWSER_DOCKERFILE, encoding="utf-8")
+                built = docker.run(docker.browser_build_args(context), timeout=settings.sandbox_build_timeout_s)
+                if built.returncode != 0:
+                    return outcome("error", "Browser couldn't be downloaded", results=[ResultData("Browser", "error", error=redact((built.stderr or built.stdout)[-1500:]))])
         except subprocess.TimeoutExpired:
             return outcome("error", "Downloading the browser took too long")
 

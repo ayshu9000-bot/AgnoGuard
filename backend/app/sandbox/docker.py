@@ -220,8 +220,25 @@ def publisher_of(product_id: str, host_port: int) -> tuple[str, int] | None:
     return None
 
 
-# Pinned image with Python, Playwright and Chromium. Changing it is a deliberate upgrade.
-BROWSER_IMAGE = "mcr.microsoft.com/playwright/python:v1.49.1-noble"
+# The browser image: Microsoft's Playwright image (Python + Chromium, pinned by digest) plus the
+# matching Python package, which that image doesn't include. Built once, locally. Changing either
+# pin is a deliberate upgrade; the two versions must match.
+PLAYWRIGHT_VERSION = "1.49.1"
+BROWSER_BASE = (
+    f"mcr.microsoft.com/playwright/python:v{PLAYWRIGHT_VERSION}-jammy"
+    "@sha256:a34c7c0c74cc5c94f39bedbee2cb220b1e0c0408c78610eade5ab1db32c3294f"
+)
+BROWSER_IMAGE = f"agnoguard/ui-browser:{PLAYWRIGHT_VERSION}"
+BROWSER_DOCKERFILE = (
+    f"FROM {BROWSER_BASE}\n"
+    f"RUN pip install --no-cache-dir --break-system-packages playwright=={PLAYWRIGHT_VERSION} "
+    "&& python -c \"import playwright.sync_api\"\n"
+)
+
+
+def browser_build_args(context: Path) -> list[str]:
+    """`docker build` for the browser image. `context` holds only the generated Dockerfile."""
+    return ["build", "--tag", BROWSER_IMAGE, "--progress", "plain", str(context)]
 
 
 def browser_args(name: str, product_id: str, network_of: str | None) -> list[str]:

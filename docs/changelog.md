@@ -10,7 +10,12 @@ Newest first. Every change adds a line here and updates the matching doc.
 - Runs by itself in an assessment (after API, before performance), or with **Run** (pages limit, start path). New `.env` setting: `AGNOGUARD_AUTO_UI_PAGES` (15).
 - Run page: pages, broken pages, JS errors, failed requests, forms, and the screenshot inside each result.
 - UI is also reported as not applicable for desktop apps.
-- Not yet run against a real app: Docker's disk on C: was full (read-only storage) when this was built. The two real-Docker sandbox tests fail for the same reason; the other 164 tests pass.
+- Fix, found in the first real run: Microsoft's Playwright image has the browsers but not the Python package. AgnoGuard now builds `agnoguard/ui-browser:1.49.1` once (base pinned by digest, plus `playwright==1.49.1`).
+- The base image is the Ubuntu 22.04 (`jammy`) variant. The 24.04 copy had been damaged when C: filled up (an empty system library), and Docker kept reusing the broken layer.
+- Verified with a real end-to-end run: real site in the sandbox, real browser, real screenshots. → [ui-testing.md](ui-testing.md#verified)
+
+### Docker moved to D:
+- Docker Desktop's data (`docker_data.vhdx`, 10.7 GB) moved from C: to `D:\DockerData\wsl`. `%LOCALAPPDATA%\Docker\wsl` is now a link (junction) to it, so Docker Desktop needs no setting change. C: had 0 bytes free, which had made Docker's storage read-only. All images were kept.
 
 ### Sign-in and roles
 - Everyone signs in with email and password. First run shows **Create the admin account**. → [users-and-roles.md](users-and-roles.md)
