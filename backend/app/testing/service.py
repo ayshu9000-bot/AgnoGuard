@@ -26,7 +26,11 @@ log = logging.getLogger("agnoguard.testing")
 
 ADAPTERS: dict[str, Adapter] = {"ui": UiAdapter(), "api": SchemathesisAdapter(), "performance": LocustAdapter()}
 OPTIONS: dict[str, type[BaseModel]] = {"ui": UiTestOptions, "api": ApiTestOptions, "performance": PerformanceOptions}
-APPROVAL_MESSAGE = {"api": "Approval required for state-changing requests.", "performance": "Approval required for high load."}
+APPROVAL_MESSAGE = {
+    "api": "Approval required for state-changing requests.",
+    "performance": "Approval required for high load.",
+    "ui": "Approval required to submit forms.",
+}
 # Capability states from which a run may start. API testing may still discover a spec at runtime.
 STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}}
 ACTIVE = ("queued", "running")
@@ -89,7 +93,7 @@ def _auto_options() -> dict[str, dict[str, Any]]:
     """Options for automatic runs, from backend/.env. Validated like any run, so values above the
     no-approval limits are refused rather than run (auto-runs never carry an approval)."""
     return {
-        "ui": {"maxPages": settings.auto_ui_pages},
+        "ui": {"maxPages": settings.auto_ui_pages, "journeys": settings.auto_ui_journeys, "maxJourneys": settings.auto_ui_journey_count},
         "api": {"maxSeconds": settings.auto_api_seconds},
         "performance": {"users": settings.auto_perf_users, "durationSeconds": settings.auto_perf_seconds},
     }

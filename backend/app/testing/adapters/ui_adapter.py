@@ -12,19 +12,38 @@ requests to the app itself.
 """
 
 import json
+import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from ... import ai_client, ai_settings
 from ...config import settings
 from ...sandbox import docker
 from .. import evidence
 from ..redact import redact
-from .base import AdapterOutcome, ResultData, RunContext, run_process
+from .base import AdapterOutcome, ResultData, RunContext
+from .ui_journeys import Ask, BrowserSession, Cancelled, Journey, journey_results, plan, run_journey
+
+# Tests set this to a scripted model; real runs use the AI key in backend/.env.
+ASK: Ask | None = None
+JOURNEY_SHOT = re.compile(r"^j\d{2}-\d{2}\.png$")
+MAX_JOURNEY_SHOTS = 80
+
+
+def _default_ask(system: str, prompt: str) -> str:
+    return ai_client.chat(system, prompt, max_tokens=400, timeout_s=60)[0]
+
+
+def _redact_known(text: str, hidden: list[str]) -> str:
+    for s in sorted(hidden, key=len, reverse=True):
+        text = text.replace(s, "[REDACTED]")
+    return text
 
 TOOL = "playwright"
 TOOL_VERSION = docker.PLAYWRIGHT_VERSION
@@ -39,6 +58,13 @@ class UiTestOptions(BaseModel):
     max_seconds: int = Field(180, ge=30, le=600, alias="maxSeconds")
     page_timeout_seconds: int = Field(20, ge=5, le=60, alias="pageTimeoutSeconds")
     start_path: str = Field("/", alias="startPath", max_length=300)
+    # AI journeys (uses the AI key in backend/.env). Forms are only submitted with approval.
+    journeys: bool = True
+    max_journeys: int = Field(3, ge=1, le=5, alias="maxJourneys")
+    max_steps: int = Field(10, ge=3, le=20, alias="maxSteps")
+    journey_seconds: int = Field(300, ge=60, le=900, alias="journeySeconds")
+    goals: list[str] = Field(default_factory=list, max_length=5)
+    allow_form_submit: bool = Field(False, alias="allowFormSubmit")
 
     model_config = {"populate_by_name": True}
 
@@ -49,6 +75,17 @@ class UiTestOptions(BaseModel):
         if not v.startswith("/") or v.startswith("//") or any(c.isspace() for c in v):
             raise ValueError("Start page must be a path like /, /shop or /login.")
         return v
+
+    @field_validator("goals")
+    @classmethod
+    def valid_goals(cls, v: list[str]) -> list[str]:
+        goals = [" ".join(g.split()) for g in v if g and g.strip()]
+        if any(len(g) > 200 for g in goals):
+            raise ValueError("Keep each journey under 200 characters.")
+        return goals
+
+    def needs_approval(self) -> bool:
+        return self.journeys and self.allow_form_submit
 
 
 def browser_url(url: str) -> str:
@@ -92,6 +129,10 @@ class UiAdapter:
 
         base = ctx.sandbox_inner_url if ctx.sandbox_network and ctx.sandbox_inner_url else browser_url(ctx.target_url)
         work = ctx.work_dir
+        hidden = [s for s in ctx.secrets + list(ctx.headers.values()) if s]
+        # Journeys need the AI model; without a key they're reported as skipped, never as passed.
+        ask = ASK or (_default_ask if ai_settings.get_api_key() else None)
+        use_journeys = opts.journeys and ask is not None
         config = {
             "baseUrl": base,
             "startPath": opts.start_path,
@@ -100,6 +141,8 @@ class UiAdapter:
             "maxSeconds": opts.max_seconds,
             "pageTimeoutSeconds": opts.page_timeout_seconds,
             "outDir": "/tmp/agnoguard-out",
+            "journeys": use_journeys,
+            "allowFormSubmit": use_journeys and opts.allow_form_submit,
         }
         (work / "config-public.json").write_text(json.dumps({**config, "headers": sorted(ctx.headers)}, indent=2), encoding="utf-8")
         config_path = work / "config.json"  # with header values; deleted with the work folder and the container
@@ -107,6 +150,9 @@ class UiAdapter:
 
         name = f"agnoguard-ui-{ctx.run_id.replace('_', '-')}"
         ctx.progress("Opening pages")
+        records: list[dict[str, Any]] = []
+        journey_note: str | None = None
+        cancelled = timed_out = False
         try:
             created = docker.run(docker.browser_args(name, ctx.product_id, ctx.sandbox_network), timeout=60)
             if created.returncode != 0:
@@ -114,10 +160,19 @@ class UiAdapter:
             for src, dest in ((CRAWLER, "/tmp/ui_crawler.py"), (config_path, "/tmp/agnoguard-ui.json")):
                 if docker.run(["cp", str(src), f"{name}:{dest}"], timeout=60).returncode != 0:
                     return outcome("error", "Browser couldn't start")
-            proc = run_process(
-                [docker.cli() or "docker", "start", "--attach", name], cwd=work, log_path=work / "browser.log",
-                timeout_s=opts.max_seconds + 120, should_cancel=ctx.should_cancel, env=docker.env(),
-            )  # fmt: skip
+            session = BrowserSession([docker.cli() or "docker", "start", "--attach", "--interactive", name], work / "browser.log", docker.env())
+            try:
+                ready = session.receive(opts.max_seconds + 120, ctx.should_cancel)  # the crawl; None = finished without journeys
+                if use_journeys and ready and ready.get("type") == "ready":
+                    records, journey_note = self._journeys(ctx, opts, session, ready, ask, hidden)
+            except Cancelled:
+                cancelled = True
+                session.kill()
+            except TimeoutError:
+                timed_out = True
+                session.kill()
+            finally:
+                session.finish(timeout_s=30)
             got = docker.run(["cp", f"{name}:/tmp/agnoguard-out", str(work / "out")], timeout=120)
         except (docker.DockerError, OSError, subprocess.TimeoutExpired) as exc:
             return outcome("error", "Browser error", results=[ResultData("Browser", "error", error=redact(str(exc)))])
@@ -128,14 +183,13 @@ class UiAdapter:
             except (docker.DockerError, OSError, subprocess.TimeoutExpired):
                 pass
 
-        hidden = ctx.secrets + list(ctx.headers.values())
         artifacts = [a for a in (
             evidence.store_file(ctx.run_id, work / "config-public.json", "ui-config.json", "config", "Crawl settings", secrets=hidden),
             evidence.store_file(ctx.run_id, work / "browser.log", "browser.log", "log", "Browser output", secrets=hidden),
         ) if a]  # fmt: skip
-        if proc.cancelled:
+        if cancelled:
             return outcome("cancelled", "Cancelled", artifacts=artifacts)
-        if proc.timed_out:
+        if timed_out:
             return outcome("error", "Browser didn't stop in time", artifacts=artifacts)
         results_file = work / "out" / "results.json"
         if got.returncode != 0 or not results_file.is_file():
@@ -153,7 +207,57 @@ class UiAdapter:
         if not data.get("pages"):
             return outcome("error", "No pages opened", artifacts=artifacts, summary=summary, results=[ResultData("Crawl", "error", error="The browser opened no pages. Nothing was tested.")])
         summary["browser"] = data.get("browser")
+
+        # Journeys: results, step screenshots and the step log as evidence.
+        if opts.journeys and not use_journeys:
+            results.append(ResultData("AI journeys", "skipped", code="UI-AI", description="No AI key in backend/.env, so no journeys were run. Add AGNOGUARD_AI_API_KEY to use them."))
+        elif journey_note:
+            results.append(ResultData("AI journeys", "inconclusive", code="UI-AI", description=journey_note))
+        if records:
+            jshots = _store_journey_shots(ctx.run_id, work / "out", records)
+            artifacts += list(jshots.values())
+            results += journey_results(records, jshots)
+            public = _public_paths({"journeys": records}, base, ctx.target_url)
+            artifacts.append(evidence.store_text(ctx.run_id, "ui-journeys.json", json.dumps(public, indent=2), "report", "AI journeys (steps)", secrets=hidden))
+        jr = [r for r in results if r.name.startswith("Journey: ")]
+        summary.update({
+            "journeys": len(jr),
+            "journeysPassed": sum(r.status == "passed" for r in jr),
+            "journeysFailed": sum(r.status == "failed" for r in jr),
+            "passed": sum(r.status == "passed" for r in results),
+            "failed": sum(r.status == "failed" for r in results),
+            "aiModel": ai_settings.get_model() if records else None,
+            "formSubmitsAllowed": bool(config["allowFormSubmit"]),
+        })  # fmt: skip
         return outcome("completed", None, results=results, summary=summary, artifacts=artifacts)
+
+    def _journeys(self, ctx: RunContext, opts: UiTestOptions, session: BrowserSession, ready: dict[str, Any], ask: Ask, hidden: list[str]) -> tuple[list[dict[str, Any]], str | None]:
+        """Plan (or take the owner's goals), then run each journey within the time limit."""
+        clean = lambda text: redact(_redact_known(text, hidden), limit=50_000) or ""  # noqa: E731
+        deadline = time.monotonic() + opts.journey_seconds
+        ctx.progress("Planning AI journeys")
+        if opts.goals:
+            journeys = [Journey(name=g[:60], goal=g, startPath=opts.start_path) for g in opts.goals[: opts.max_journeys]]
+        else:
+            home = session.send({"cmd": "open", "path": opts.start_path}, 60, ctx.should_cancel)
+            if not home or home.get("type") != "state":
+                return [], "The browser couldn't open the start page for planning."
+            try:
+                journeys = plan(ask, ctx.discovery, ready.get("pages") or [], home, opts.max_journeys, clean)
+            except RuntimeError as exc:
+                return [], f"The AI model couldn't be used: {exc}"
+            except (ValueError, ValidationError):
+                return [], "The AI didn't return a usable plan, so no journeys were run."
+            if not journeys:
+                return [], "The AI suggested no journeys."
+        records = []
+        for i, journey in enumerate(journeys, start=1):
+            if time.monotonic() > deadline:
+                records.append({"name": journey.name, "goal": journey.goal, "startPath": journey.start_path, "steps": [], "problems": [], "blocked": [], "screenshots": [], "end": "time", "note": None})
+                continue
+            ctx.progress(f"AI journey {i} of {len(journeys)}: {journey.name}")
+            records.append(run_journey(ask, session, i, journey, opts.max_steps, deadline, opts.allow_form_submit, clean, ctx.should_cancel))
+        return records, None
 
 
 def _store_screenshots(run_id: str, out: Path, pages: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -172,6 +276,25 @@ def _store_screenshots(run_id: str, out: Path, pages: list[dict[str, Any]]) -> d
         art = evidence.store_file(run_id, src, f"ui-{name}", "screenshot", f"Screenshot · {p.get('path', '/')}"[:120], sanitize=False)
         if art:
             stored[name] = art
+    return stored
+
+
+def _store_journey_shots(run_id: str, out: Path, records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Journey step screenshots: real PNGs with our own names only."""
+    stored: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        for name in rec.get("screenshots") or []:
+            if len(stored) >= MAX_JOURNEY_SHOTS or not isinstance(name, str) or not JOURNEY_SHOT.match(name) or name in stored:
+                continue
+            src = out / name
+            if not src.is_file() or src.stat().st_size > MAX_SHOT_BYTES:
+                continue
+            with open(src, "rb") as fh:
+                if fh.read(8) != PNG_MAGIC:
+                    continue
+            art = evidence.store_file(run_id, src, f"ui-{name}", "screenshot", f"Journey · {rec.get('name', '')}"[:120], sanitize=False)
+            if art:
+                stored[name] = art
     return stored
 
 
@@ -255,7 +378,14 @@ def to_results(data: dict[str, Any], shots: dict[str, dict[str, Any]]) -> tuple[
     if counts["forms"]:
         results.append(ResultData(
             name="Forms", status="skipped", code="UI-FORMS",
-            description=f"{counts['forms']} form(s) found. Forms are never submitted by this check, so they weren't tested.",
+            description=f"{counts['forms']} form(s) found. The page crawl never submits forms. AI journeys can, with approval.",
+        ))  # fmt: skip
+    blocked = data.get("blocked") or []
+    if blocked:
+        results.append(ResultData(
+            name="Requests stopped", status="skipped", code="UI-GUARD",
+            description="Pages tried to send these data-changing requests. AgnoGuard stopped them (read-only run):\n"
+                        + "\n".join(f"{b.get('method')} {b.get('url')}" for b in blocked[:20]),
         ))  # fmt: skip
     if skipped.get("stateful"):
         results.append(ResultData(
@@ -276,6 +406,7 @@ def to_results(data: dict[str, Any], shots: dict[str, dict[str, Any]]) -> tuple[
         "errors": 0,
         "stoppedBy": data.get("stoppedBy"),
         "externalLinks": skipped.get("external", 0),
+        "blockedRequests": len(blocked),
     }
     return results, summary
 

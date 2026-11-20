@@ -10,7 +10,7 @@ Each phase ends with a real run; nothing is marked done from mocks. The shared p
 | 4 | New flow: type + owner email + assessments | Done | [assessments.md](assessments.md), [workflow.md](workflow.md) |
 | 5 | Sandbox (Docker) | Done | [sandbox.md](sandbox.md) |
 | 6 | Performance testing (Locust) | Done | [performance-testing.md](performance-testing.md) |
-| 7 | UI testing: 7a page crawl (Playwright), 7b AI journeys (Browser Use) | 7a built, live run pending · 7b next | [ui-testing.md](ui-testing.md) |
+| 7 | UI testing: page crawl + AI journeys (Playwright, OpenRouter) | Done | [ui-testing.md](ui-testing.md) |
 | 8 | Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP baseline) | Planned | – |
 | 9 | Deployment readiness (build, start, health, Hadolint) | Planned | – |
 | 10 | Testing Agent (Pydantic AI planner) | Planned | – |

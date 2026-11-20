@@ -21,7 +21,7 @@ The API itself takes the list of checks (`"checks": ["ui","api","performance"]`)
 
 | Check | Tool | Built? | Needs a running app |
 |---|---|---|---|
-| UI | Playwright 1.49.1 page crawl ([ui-testing.md](ui-testing.md)); AI journeys planned (7b) | Yes | Yes |
+| UI | Playwright 1.49.1 page crawl + AI journeys ([ui-testing.md](ui-testing.md)) | Yes | Yes |
 | API | Schemathesis 4.33.4 | Yes | Yes |
 | Performance | Locust 2.47.0 | Yes | Yes |
 | Security | Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP | Planned (Phase 8) | Partly |

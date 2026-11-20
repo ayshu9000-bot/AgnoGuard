@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     auto_perf_users: int = 10
     auto_perf_seconds: int = 60
     auto_ui_pages: int = 15
+    # AI journeys in automatic UI runs (uses the AI key; forms are never submitted automatically).
+    auto_ui_journeys: bool = True
+    auto_ui_journey_count: int = 3
 
     worker_threads: int = 2
 

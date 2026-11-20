@@ -4,6 +4,20 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-20
 
+### UI testing: AI journeys (Phase 7b)
+- The UI check now also runs **AI journeys**: the AI model from `backend/.env` (OpenRouter) uses the app like a visitor, one checked step at a time (click, fill, select, back). It plans up to 3 journeys from discovery and the crawl, or uses the ones you type in the Run dialog. → [ui-testing.md](ui-testing.md#part-2-ai-journeys)
+- **Forms are sent only with approval:** "Allow form submits" plus the approval tick; otherwise the run is refused with 422. Without approval, a submit click ends the journey as "needs approval" (inconclusive) and never reaches the browser.
+- New **network guard** in the browser, for the crawl too: data-changing requests (POST, PUT, DELETE, …) are stopped unless approved, and even then go only to the app. They're listed as "Requests stopped", not counted as failures.
+- **The AI doesn't decide failures:** a journey fails only on what the browser saw (HTTP errors, JavaScript errors, failed requests to the app). Stuck, limits and AI errors are inconclusive.
+- The AI key stays in the backend. The AI gets redacted page text and element lists, never screenshots. Page content is treated as untrusted.
+- Each journey has numbered steps and a screenshot after every step; the steps are saved to `ui-journeys.json`. The run page shows journeys passed.
+- We use our own step loop, not the Browser Use library, so the key stays out of the browser container and every AI step is checked first.
+- New `.env` settings: `AGNOGUARD_AUTO_UI_JOURNEYS` (true), `AGNOGUARD_AUTO_UI_JOURNEY_COUNT` (3). No key → "AI journeys · skipped".
+- AI calls now go through one shared client (`app/ai_client.py`), also used by the failure explanations.
+- Verified:
+  - real sandbox and real browser with a scripted AI: without approval the order form never reached the app; with approval the app's 500 failed the journey;
+  - one live run with the real OpenRouter model: 2 journeys. One passed. On the other, the AI tried to submit a form and AgnoGuard stopped it.
+
 ### UI testing (Phase 7a)
 - The **UI** check now runs: a browser opens the app's pages, follows its links and reports pages that don't load, return HTTP errors, throw JavaScript errors or have failed requests. One screenshot per page. → [ui-testing.md](ui-testing.md)
 - The browser runs in its own locked-down container, never on the host. It never submits forms and skips data-changing links (logout, delete, …). Test-login headers go only to the app.

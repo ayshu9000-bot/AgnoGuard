@@ -48,7 +48,7 @@ function RunView({ run }: { run: TestRunDetail }) {
           { label: 'Broken', value: s.brokenPages, tone: 'text-danger' },
           { label: 'JS errors', value: s.jsErrors, tone: 'text-danger' },
           { label: 'Failed requests', value: s.failedRequests, tone: 'text-warning' },
-          { label: 'Forms', value: s.forms },
+          { label: 'Journeys', value: s.journeys ? `${s.journeysPassed}/${s.journeys} passed` : undefined },
           duration,
         ]
       : [
@@ -96,7 +96,7 @@ function RunView({ run }: { run: TestRunDetail }) {
       {cancel.isError && <Notice tone="danger" title={describeError(cancel.error).message} />}
       {run.approvedBy && run.status !== 'blocked' && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <ShieldCheck className="h-3.5 w-3.5" /> State-changing requests approved by {run.approvedBy}
+          <ShieldCheck className="h-3.5 w-3.5" /> {APPROVED_LABEL[run.capability] ?? 'Approved'} by {run.approvedBy}
         </p>
       )}
 
@@ -244,6 +244,12 @@ function Detail({ label, value, mono }: { label: string; value: string; mono?: b
     </div>
   );
 }
+
+const APPROVED_LABEL: Record<string, string> = {
+  api: 'State-changing requests approved',
+  performance: 'High load approved',
+  ui: 'Form submits approved',
+};
 
 /** Plain explanations for blocked runs. Nothing was sent to the app in any of these cases. */
 const BLOCKED_HELP: Record<string, string> = {

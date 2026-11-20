@@ -258,6 +258,7 @@ def browser_args(name: str, product_id: str, network_of: str | None) -> list[str
         "--security-opt", "no-new-privileges",
         "--user", "pwuser",
         "--restart", "no",
+        "--interactive",  # AI journey steps arrive on stdin
     ]  # fmt: skip
     if network_of:
         args += ["--network", f"container:{network_of}"]

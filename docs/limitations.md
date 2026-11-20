@@ -48,7 +48,7 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Performance | GET requests only: forms, login and checkout aren't load-tested |
 | Performance | Path IDs are filled with `1`; if no record 1 exists, those requests get 404 |
 | Performance | Numbers come from a 1-CPU sandbox: useful for comparing runs, not as production figures |
-| UI, Security, Deployment | Not built yet (Phases 7–9) |
+| Security, Deployment | Not built yet (Phases 8–9) |
 | Other protocols | gRPC, WebSockets, background workers and scheduled jobs aren't tested |
 
 ## 5. What results mean
@@ -68,4 +68,5 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Logins for tests (a token or header sent with every request) | Done (headers) |
 | Cookie / form logins for tests | Later |
 | Compose apps | Later |
-| UI testing for sites without an API spec | Done (page crawl, [ui-testing.md](ui-testing.md)) · AI journeys in 7b |
+| UI testing for sites without an API spec | Done (page crawl + AI journeys, [ui-testing.md](ui-testing.md)) |
+| Logging in through a login form in AI journeys | Later (needs saved test credentials; today: test-login headers) |

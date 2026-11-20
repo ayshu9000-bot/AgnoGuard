@@ -22,7 +22,8 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Only authorised targets | A live URL needs an explicit "I'm allowed to test this app"; it's recorded with time and user. The sandbox is ours by definition. |
 | No production testing | Runs against a live URL marked Production are refused. |
 | No credentials in URLs, no cloud metadata, no link-local addresses | `validate_target_url` |
-| Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. UI: opens pages only, never submits forms, skips logout/delete-style links; test-login headers go to the app only. |
+| Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. UI: the browser's network guard stops POST/PUT/DELETE/… unless form submits are approved (then only to the app); skips logout/delete-style links; test-login headers go to the app only. |
+| AI can't act unchecked | AI journeys: the AI proposes one step as JSON; AgnoGuard checks it (element exists, text field, length, no submit without approval) and the browser checks again. The AI key stays in the backend; the AI gets redacted page text, never screenshots; page content is treated as untrusted. The AI never decides a failure. |
 | State changes need approval | `allowStateChanging` + approval tick, else 422 |
 | Load is capped | Users ≤ 50, duration ≤ 300 s, total ≤ 100 req/s; above 20 users / 120 s / 25 req/s needs approval |
 | Tests stop at safety limits | Time limits, process kill at limit + 60 s, Locust safety stop at > 50% errors |

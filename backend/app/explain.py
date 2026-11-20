@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import ai_settings
+from . import ai_client, ai_settings
 from .config import settings
 from .jobs import enqueue, handler
 from .models import Explanation, Job, Product
@@ -108,28 +108,7 @@ def _parse(text: str) -> ExplanationContent:
 
 def ask_model(prompt: str) -> tuple[str, str]:
     """Returns (reply text, model used). Raises on any failure."""
-    key, model = ai_settings.get_api_key(), ai_settings.get_model()
-    if not key:
-        raise RuntimeError("No AI key in backend/.env")
-    if ai_settings.get_provider() == "anthropic":
-        client = anthropic.Anthropic(api_key=key, max_retries=1, timeout=TIMEOUT_S)
-        msg = client.messages.create(model=model, max_tokens=1024, system=SYSTEM, messages=[{"role": "user", "content": prompt}])
-        return "".join(b.text for b in msg.content if b.type == "text"), model
-    r = httpx.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "X-Title": "AgnoGuard"},
-        json={"model": model, "max_tokens": 1024, "temperature": 0, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]},
-        timeout=TIMEOUT_S,
-    )
-    if r.status_code == 404 or (r.status_code == 400 and "model" in r.text.lower()):
-        raise RuntimeError(f"Model '{model}' isn't available. Change AGNOGUARD_AI_MODEL in backend/.env")
-    if r.status_code in (401, 403):
-        raise RuntimeError("The AI key was refused. Check AGNOGUARD_AI_API_KEY in backend/.env")
-    if r.status_code == 402:
-        raise RuntimeError("No credit left on the AI account")
-    if r.status_code != 200:
-        raise RuntimeError(f"AI provider returned {r.status_code}")
-    return r.json()["choices"][0]["message"]["content"] or "", model
+    return ai_client.chat(SYSTEM, prompt, max_tokens=1024, timeout_s=TIMEOUT_S)
 
 
 # ── Lifecycle ────────────────────────────────────────────────────────────────

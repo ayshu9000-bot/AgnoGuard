@@ -13,8 +13,15 @@ What it does, read-only:
   (logout, delete, remove, …).
 - Test-login headers are added only to requests for the app's own origin, so they never
   reach third-party sites.
+- Network guard: requests that can change data (POST, PUT, PATCH, DELETE, …) are stopped in
+  the browser unless the run was approved to submit forms; even then only to the app itself.
 
 Writes out/results.json and out/shot-NN.png.
+
+Journeys (config "journeys": true): after the crawl it prints a ready line and then executes
+one step at a time read from stdin (open, click, fill, select, back, quit), answering each with
+the page state. Lines it writes for AgnoGuard start with "@@AG ". It never decides anything:
+AgnoGuard's backend chooses (and checks) every step. Journey screenshots: out/jNN-SS.png.
 """
 
 import json
@@ -33,11 +40,46 @@ FILES = re.compile(r"\.(pdf|zip|rar|7z|gz|tar|exe|msi|dmg|apk|iso|mp3|mp4|avi|mo
 MAX_MESSAGES = 20
 MAX_TEXT = 500
 PER_PATH = 3  # at most this many URLs that differ only in their query string
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+SHOT_NAME = re.compile(r"^j\d{2}-\d{2}\.png$")
+MAX_ELEMENTS = 80
+MAX_FILL = 200
+PREFIX = "@@AG "
+
+# Marks the visible, usable elements of the page with data-ag-id and describes them.
+ELEMENTS_JS = """(max) => {
+  const sel = 'a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link], [onclick]';
+  const out = [];
+  let n = 0;
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    if (r.width === 0 || r.height === 0 || st.visibility === 'hidden' || st.display === 'none') continue;
+    n += 1;
+    el.setAttribute('data-ag-id', String(n));
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const form = el.closest('form');
+    const label = (el.labels && el.labels[0] && el.labels[0].innerText) || '';
+    const text = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || label || el.getAttribute('name') || '').trim();
+    const submits = !!form && ((tag === 'button' && (type === '' || type === 'submit')) || (tag === 'input' && (type === 'submit' || type === 'image')));
+    out.push({id: n, tag, type, text: text.slice(0, 80), label: label.trim().slice(0, 60),
+              href: tag === 'a' ? el.href : null, name: el.getAttribute('name'), inForm: !!form, submits,
+              disabled: !!el.disabled, value: (tag === 'input' || tag === 'textarea') && type !== 'password' ? String(el.value || '').slice(0, 60) : null});
+    if (out.length >= max) break;
+  }
+  return out;
+}"""
 
 
 def _short(text: str) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+def emit(message: dict) -> None:
+    sys.stdout.write(PREFIX + json.dumps(message) + "\n")
+    sys.stdout.flush()
 
 
 def main(config_path: str) -> None:
@@ -76,15 +118,28 @@ def main(config_path: str) -> None:
         )
         context.set_default_navigation_timeout(page_timeout_ms)
         context.set_default_timeout(page_timeout_ms)
-        if headers:
+        allow_submit = bool(cfg.get("allowFormSubmit"))
+        guard = {"blocked": [], "blockedUrls": set(), "stayOnSite": False}
 
-            def add_headers(route, request):
-                if same_origin(request.url):
-                    route.continue_(headers={**request.headers, **headers})
-                else:
-                    route.continue_()
+        def route_all(route, request):
+            """The network guard. Plain code, so no page and no AI reply can talk its way past it."""
+            own = same_origin(request.url)
+            unsafe = request.method.upper() not in SAFE_METHODS
+            try:
+                leaving = guard["stayOnSite"] and not own and request.is_navigation_request() and request.frame.parent_frame is None
+            except PlaywrightError:
+                leaving = False
+            if (unsafe and not (allow_submit and own)) or leaving:
+                if len(guard["blocked"]) < MAX_MESSAGES:
+                    guard["blocked"].append({"method": request.method, "url": _short(request.url), "why": "left the site" if leaving else "changes data"})
+                guard["blockedUrls"].add(request.url)
+                route.abort("blockedbyclient")
+            elif own and headers:
+                route.continue_(headers={**request.headers, **headers})
+            else:
+                route.continue_()
 
-            context.route("**/*", add_headers)
+        context.route("**/*", route_all)
         context.on("page", lambda pg: pg.close() if len(context.pages) > 1 else None)  # pop-ups
 
         while queue:
@@ -115,6 +170,8 @@ def main(config_path: str) -> None:
                     failed.append({"url": _short(resp.url), "status": resp.status, "sameOrigin": same_origin(resp.url)})
 
             def on_failed(req):
+                if req.url in guard["blockedUrls"]:
+                    return  # stopped by our own guard: reported as blocked, not as an app failure
                 if len(failed) < MAX_MESSAGES:
                     failed.append({"url": _short(req.url), "error": _short(req.failure or "failed"), "sameOrigin": same_origin(req.url)})
 
@@ -178,10 +235,161 @@ def main(config_path: str) -> None:
                 pass
 
         version = browser.version
+        result = {"pages": pages, "skipped": skipped, "stoppedBy": stopped_by, "browser": f"Chromium {version}", "blocked": list(guard["blocked"])}
+        (out / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+        if cfg.get("journeys"):
+            guard["stayOnSite"] = True
+            guard["blocked"].clear()
+            emit({"type": "ready", "pages": [{"path": p["path"], "title": p.get("title"), "status": p.get("status")} for p in pages[:40]]})
+            Journeys(context, base, same_origin, guard, out, page_timeout_ms).serve()
         browser.close()
 
-    result = {"pages": pages, "skipped": skipped, "stoppedBy": stopped_by, "browser": f"Chromium {version}"}
-    (out / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+class Journeys:
+    """Executes one step at a time from stdin. Every step is checked here too: same site only,
+    no data-changing links, only real fields are filled, and the network guard still applies."""
+
+    def __init__(self, context, base, same_origin, guard, out, timeout_ms):
+        self.context, self.base, self.same_origin, self.guard, self.out = context, base, same_origin, guard, out
+        self.timeout_ms = timeout_ms
+        self.page = None
+        self.events = {"consoleErrors": [], "pageErrors": [], "failedRequests": [], "responses": []}
+
+    def serve(self) -> None:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                cmd = json.loads(line)
+            except ValueError:
+                emit({"type": "error", "error": "bad command"})
+                continue
+            if cmd.get("cmd") == "quit":
+                break
+            try:
+                emit(self.handle(cmd))
+            except PlaywrightError as exc:
+                emit({"type": "state", **self.state(cmd.get("shot")), "actionError": _short(str(exc).splitlines()[0] if str(exc) else "failed")})
+            except Exception as exc:  # noqa: BLE001 - always answer, never hang the host
+                emit({"type": "error", "error": _short(f"{type(exc).__name__}: {exc}")})
+
+    def _new_page(self):
+        if self.page is not None:
+            try:
+                self.page.close()
+            except PlaywrightError:
+                pass
+        page = self.context.new_page()
+        ev = self.events
+        page.on("dialog", lambda d: d.dismiss())
+        page.on("console", lambda m: m.type == "error" and len(ev["consoleErrors"]) < MAX_MESSAGES and ev["consoleErrors"].append(_short(m.text)))
+        page.on("pageerror", lambda e: len(ev["pageErrors"]) < MAX_MESSAGES and ev["pageErrors"].append(_short(e)))
+
+        def main_nav(req) -> bool:
+            try:
+                return req.is_navigation_request() and req.frame.parent_frame is None
+            except PlaywrightError:
+                return False
+
+        def on_response(resp):
+            if main_nav(resp.request):
+                ev["responses"].append({"url": _short(resp.url), "status": resp.status})
+            elif resp.status >= 400 and len(ev["failedRequests"]) < MAX_MESSAGES:
+                ev["failedRequests"].append({"url": _short(resp.url), "status": resp.status, "method": resp.request.method, "sameOrigin": self.same_origin(resp.url)})
+
+        def on_failed(req):
+            if req.url not in self.guard["blockedUrls"] and len(ev["failedRequests"]) < MAX_MESSAGES:
+                ev["failedRequests"].append({"url": _short(req.url), "error": _short(req.failure or "failed"), "method": req.method, "sameOrigin": self.same_origin(req.url)})
+
+        page.on("response", on_response)
+        page.on("requestfailed", on_failed)
+        self.page = page
+        return page
+
+    def _settle(self) -> None:
+        try:
+            self.page.wait_for_load_state("load", timeout=self.timeout_ms)
+            self.page.wait_for_load_state("networkidle", timeout=3000)
+        except PlaywrightError:
+            pass
+
+    def _element(self, element_id):
+        return self.page.locator(f'[data-ag-id="{int(element_id)}"]').first
+
+    def handle(self, cmd: dict) -> dict:
+        kind = cmd.get("cmd")
+        if kind == "open":
+            path = str(cmd.get("path") or "/")
+            if not path.startswith("/") or path.startswith("//"):
+                return {"type": "refused", "error": "path must be on the site"}
+            page = self._new_page()
+            page.goto(self.base + path, wait_until="load")
+            self._settle()
+        elif kind in ("click", "fill", "select"):
+            if self.page is None:
+                return {"type": "refused", "error": "no page open"}
+            el = self._element(cmd.get("id"))
+            if el.count() == 0:
+                return {"type": "refused", "error": "no such element"}
+            info = el.evaluate("e => ({tag: e.tagName.toLowerCase(), type: (e.getAttribute('type')||'').toLowerCase(), href: e.href || '', text: (e.innerText||e.value||'').slice(0,80)})")
+            if kind == "click":
+                if STATEFUL.search(info["href"] or "") or STATEFUL.search(info["text"] or ""):
+                    return {"type": "refused", "error": "looks like it changes data (log out, delete, …)"}
+                if info["href"] and info["href"].startswith(("http://", "https://")) and not self.same_origin(info["href"]):
+                    return {"type": "refused", "error": "goes to another site"}
+                el.click(timeout=self.timeout_ms)
+                self._settle()
+            elif kind == "fill":
+                if info["tag"] not in ("input", "textarea") or info["type"] in ("file", "checkbox", "radio", "submit", "button", "image", "reset"):
+                    return {"type": "refused", "error": "not a text field"}
+                el.fill(str(cmd.get("text") or "")[:MAX_FILL], timeout=self.timeout_ms)
+            else:
+                if info["tag"] != "select":
+                    return {"type": "refused", "error": "not a list"}
+                value = str(cmd.get("value") or "")[:MAX_FILL]
+                try:
+                    el.select_option(label=value, timeout=5000)
+                except PlaywrightError:
+                    el.select_option(value=value, timeout=5000)
+                self._settle()
+        elif kind == "back":
+            if self.page is None:
+                return {"type": "refused", "error": "no page open"}
+            self.page.go_back(wait_until="load")
+            self._settle()
+        else:
+            return {"type": "refused", "error": "unknown step"}
+        return {"type": "state", **self.state(cmd.get("shot"))}
+
+    def state(self, shot) -> dict:
+        ev = self.events
+        report = {k: list(v) for k, v in ev.items()}
+        report["blocked"] = list(self.guard["blocked"])
+        for v in ev.values():
+            v.clear()
+        self.guard["blocked"].clear()
+        if self.page is None:
+            return report
+        page = self.page
+        report["url"] = page.url
+        report["path"] = urlparse(page.url).path or "/"
+        report["onSite"] = self.same_origin(page.url)
+        try:
+            report["title"] = _short(page.title())
+            report["elements"] = page.evaluate(ELEMENTS_JS, MAX_ELEMENTS)
+            report["text"] = " ".join((page.inner_text("body", timeout=5000) or "").split())[:2000]
+        except PlaywrightError:
+            report.setdefault("elements", [])
+            report.setdefault("text", "")
+        if isinstance(shot, str) and SHOT_NAME.match(shot):
+            try:
+                page.screenshot(path=str(self.out / shot), full_page=False)
+                report["screenshot"] = shot
+            except PlaywrightError:
+                pass
+        return report
 
 
 if __name__ == "__main__":
