@@ -50,6 +50,10 @@ class RunContext:
     product_root: Path | None
     discovery: dict[str, Any]
     should_cancel: Callable[[], bool]
+    # HTTP headers sent with every test request (the product's "test" settings, e.g. Authorization).
+    headers: dict[str, str] = field(default_factory=dict)
+    # The product's secret values: removed from everything stored as evidence.
+    secrets: list[str] = field(default_factory=list)
 
 
 class Adapter(Protocol):

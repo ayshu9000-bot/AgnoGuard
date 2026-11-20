@@ -15,6 +15,7 @@ import type { Product, ProductDiscovery } from '@/types/domain';
 import { formatRelative } from '@/lib/utils';
 import { AssessmentCard } from './AssessmentCard';
 import { ENVIRONMENT_LABELS, ProductStatusBadge, RISK_LABELS, SourceIcon } from './ProductBadges';
+import { ProductSettingsCard } from './ProductSettingsCard';
 import { SandboxCard } from './SandboxCard';
 import { TargetCard } from './TargetCard';
 
@@ -105,6 +106,7 @@ function ProductView({ product }: { product: Product }) {
         </div>
         <div className="space-y-6">
           <SandboxCard product={product} />
+          <ProductSettingsCard productId={product.id} />
           <TargetCard product={product} />
         </div>
       </div>

@@ -63,6 +63,23 @@ class Sandbox(Base):
     product: Mapped["Product"] = relationship(back_populates="sandbox")
 
 
+class ProductSetting(Base):
+    """Per-product settings, always stored encrypted.
+
+    scope "app":  environment variable given to the app inside its sandbox (e.g. GEMINI_API_KEY).
+    scope "test": HTTP header sent with every test request (e.g. Authorization: Bearer …).
+    """
+
+    __tablename__ = "product_settings"
+
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(10), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)  # encrypted
+    secret: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Explanation(Base):
     """An AI-written explanation of a failure, for the product owner. Advisory only: never used
     to decide whether anything passed."""

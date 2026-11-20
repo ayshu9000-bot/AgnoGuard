@@ -69,7 +69,9 @@ def _log_tail(product: Product) -> str:
         path = folder / name
         if path.exists():
             parts.append(f"--- {name} ---\n" + path.read_text(encoding="utf-8", errors="replace")[-MAX_LOG_CHARS:])
-    return redact("\n".join(parts), limit=MAX_LOG_CHARS * 2) or ""
+    from .sandbox.service import product_secrets_redacted  # late import: sandbox imports this module
+
+    return product_secrets_redacted(product.id, redact("\n".join(parts), limit=MAX_LOG_CHARS * 2) or "")
 
 
 def build_input(product: Product) -> str:

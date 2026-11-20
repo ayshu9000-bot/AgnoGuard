@@ -27,6 +27,7 @@ import type {
   ListResponse,
   PlatformComponentStatus,
   Product,
+  ProductSettings,
 } from '@/types/domain';
 import { apiRequest, apiUrl } from './client';
 import { endpoints } from './endpoints';
@@ -85,6 +86,11 @@ export const productService = {
   newAssessment: (id: string, input: AssessmentInput) =>
     live(() => apiRequest<Product>(endpoints.productAssessments(id), { method: 'POST', body: input })),
   startSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'POST' })),
+  settings: (id: string, signal?: AbortSignal) => live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { signal })),
+  putSetting: (id: string, input: { scope: 'app' | 'test'; name: string; value: string; secret: boolean }) =>
+    live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { method: 'PUT', body: input })),
+  deleteSetting: (id: string, scope: string, name: string) =>
+    live(() => apiRequest<ProductSettings>(endpoints.productSetting(id, scope, name), { method: 'DELETE' })),
   explainSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandboxExplain(id), { method: 'POST' })),
   stopSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'DELETE' })),
   sandboxLogs: (id: string, signal?: AbortSignal) =>

@@ -99,8 +99,11 @@ class LocustAdapter:
             "timeout": opts.request_timeout,
             "abortFile": str(out / "aborted.json"),
         }
+        # Evidence copy without header values; the tool's copy (with them) is deleted with the work folder.
+        evidence_config = out / "config-public.json"
+        evidence_config.write_text(json.dumps({**config, "headers": sorted(ctx.headers)}, indent=2), encoding="utf-8")
         config_path = out / "config.json"
-        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        config_path.write_text(json.dumps({**config, "headers": ctx.headers}, indent=2), encoding="utf-8")
         locustfile = out / "agnoguard_locustfile.py"
         shutil.copyfile(TEMPLATE, locustfile)
 
@@ -127,12 +130,13 @@ class LocustAdapter:
         )  # fmt: skip
 
         stats_csv, failures_csv = Path(f"{prefix}_stats.csv"), Path(f"{prefix}_failures.csv")
+        s = ctx.secrets + list(ctx.headers.values())
         artifacts = [a for a in (
-            evidence.store_file(ctx.run_id, stats_csv, "locust-stats.csv", "report", "Response times per endpoint"),
-            evidence.store_file(ctx.run_id, failures_csv, "locust-failures.csv", "report", "Failures"),
-            evidence.store_file(ctx.run_id, Path(f"{prefix}_stats_history.csv"), "locust-history.csv", "report", "Stats over time"),
-            evidence.store_file(ctx.run_id, config_path, "locust-config.json", "config", "Load settings"),
-            evidence.store_file(ctx.run_id, out / "locust-console.log", "locust.log", "log", "Tool output"),
+            evidence.store_file(ctx.run_id, stats_csv, "locust-stats.csv", "report", "Response times per endpoint", secrets=s),
+            evidence.store_file(ctx.run_id, failures_csv, "locust-failures.csv", "report", "Failures", secrets=s),
+            evidence.store_file(ctx.run_id, Path(f"{prefix}_stats_history.csv"), "locust-history.csv", "report", "Stats over time", secrets=s),
+            evidence.store_file(ctx.run_id, evidence_config, "locust-config.json", "config", "Load settings", secrets=s),
+            evidence.store_file(ctx.run_id, out / "locust-console.log", "locust.log", "log", "Tool output", secrets=s),
         ) if a]  # fmt: skip
         load = {
             "users": opts.users, "spawnRate": opts.spawn_rate, "durationSeconds": opts.duration_seconds,
@@ -195,7 +199,7 @@ def _load_spec(ctx: RunContext, timeout: float) -> dict[str, Any] | None:
     probes = ([runtime] if runtime else []) + [p for p in SPEC_PROBES if p != runtime]
     for probe in probes:
         try:
-            r = httpx.get(ctx.target_url + probe, timeout=min(timeout, 10), follow_redirects=False)
+            r = httpx.get(ctx.target_url + probe, headers=ctx.headers, timeout=min(timeout, 10), follow_redirects=False)
             if r.status_code == 200 and len(r.content) < 20 * 1024 * 1024:
                 doc = r.json()
                 if isinstance(doc, dict) and ("openapi" in doc or "swagger" in doc):

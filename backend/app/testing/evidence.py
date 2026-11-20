@@ -49,22 +49,29 @@ def describe(path: Path, kind: str, label: str) -> dict[str, Any]:
     return {"name": path.name, "kind": kind, "label": label, "bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
-def store_file(run_id: str, src: Path, name: str, kind: str, label: str, sanitize: bool = True) -> dict[str, Any] | None:
+def _remove(text: str, secrets: list[str] | None) -> str:
+    for s in sorted(secrets or [], key=len, reverse=True):
+        if len(s) >= 4:
+            text = text.replace(s, "[REDACTED]")
+    return text
+
+
+def store_file(run_id: str, src: Path, name: str, kind: str, label: str, sanitize: bool = True, secrets: list[str] | None = None) -> dict[str, Any] | None:
     """Copy a tool output into the run's evidence folder (text is redacted). Oversized files are skipped."""
     if not src.is_file() or src.stat().st_size > MAX_ARTIFACT_BYTES:
         return None
     dest = run_dir(run_id) / name
     if sanitize:
-        text = src.read_text(encoding="utf-8", errors="replace")
+        text = _remove(src.read_text(encoding="utf-8", errors="replace"), secrets)
         dest.write_text(redact(text, limit=MAX_ARTIFACT_BYTES) or "", encoding="utf-8")
     else:
         shutil.copyfile(src, dest)
     return describe(dest, kind, label)
 
 
-def store_text(run_id: str, name: str, text: str, kind: str, label: str) -> dict[str, Any]:
+def store_text(run_id: str, name: str, text: str, kind: str, label: str, secrets: list[str] | None = None) -> dict[str, Any]:
     dest = run_dir(run_id) / name
-    dest.write_text(redact(text, limit=2 * 1024 * 1024) or "", encoding="utf-8")
+    dest.write_text(redact(_remove(text, secrets), limit=2 * 1024 * 1024) or "", encoding="utf-8")
     return describe(dest, kind, label)
 
 

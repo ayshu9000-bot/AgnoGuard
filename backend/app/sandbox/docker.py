@@ -99,7 +99,7 @@ def build_args(context: Path, dockerfile: Path, image: str, product_id: str) -> 
     ]  # fmt: skip
 
 
-def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict[str, str]) -> list[str]:
+def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict[str, str], env_file: Path | None = None) -> list[str]:
     """`docker run` with the sandbox limits. The app gets no host mounts and no host secrets;
     ports are published on 127.0.0.1 only, so nothing outside this machine can reach it."""
     args = [
@@ -118,9 +118,17 @@ def run_args(image: str, name: str, product_id: str, ports: list[int], env: dict
     ]  # fmt: skip
     for port in ports:
         args += ["--publish", f"127.0.0.1::{port}"]
-    for key, value in env.items():
+    if env_file is not None:  # the owner's settings: from a file, so values never appear in process lists
+        args += ["--env-file", str(env_file)]
+    for key, value in env.items():  # AgnoGuard's own (PORT, HOST): last, so they win
         args += ["--env", f"{key}={value}"]
     return [*args, image]
+
+
+def write_env_file(path: Path, values: dict[str, str]) -> Path:
+    """Docker env-file format: NAME=value per line (values are single-line, validated on save)."""
+    path.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+    return path
 
 
 def published_ports(container: str) -> dict[int, int]:

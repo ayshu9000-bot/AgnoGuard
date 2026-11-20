@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, workspace
+from .. import assessments, audit, product_settings, workspace
 from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
@@ -147,7 +147,13 @@ def logs(product: Product) -> str:
         app_log = settings.sandbox_dir / product.id / "app.log"
         if app_log.exists():
             parts.append("── App ──\n" + app_log.read_text(encoding="utf-8", errors="replace"))
-    return redact("\n\n".join(parts), limit=60_000) or ""
+    return product_secrets_redacted(product.id, redact("\n\n".join(parts), limit=60_000) or "")
+
+
+def product_secrets_redacted(product_id: str, text: str) -> str:
+    """Remove the product's own secret values (an app may print its settings)."""
+    with SessionLocal() as s:
+        return product_settings.redact_known(text, product_settings.secret_values(s, product_id))
 
 
 # ── The job ──────────────────────────────────────────────────────────────────
@@ -243,7 +249,13 @@ def bring_up(db: Session, job: Job) -> None:
     _set(db, sb, "starting", "Starting")
     if not _still_wanted(product.id):
         _abandon(product.id)
-    out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env))
+    user_env = product_settings.values(db, product.id, "app")
+    env_file = docker.write_env_file(work / "app.env", user_env) if user_env else None
+    try:
+        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file))
+    finally:
+        if env_file:
+            env_file.unlink(missing_ok=True)  # the container has its copy; don't keep secrets on disk
     if out.returncode != 0:
         (work / "app.log").write_text(out.stderr, encoding="utf-8")
         _set(db, sb, "failed", "Container didn't start · see logs")

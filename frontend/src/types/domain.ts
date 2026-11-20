@@ -249,6 +249,21 @@ export interface StartRunRequest {
   approved: boolean;
 }
 
+export interface ProductSetting {
+  scope: 'app' | 'test';
+  name: string;
+  secret: boolean;
+  value: string | null;
+  hint: string | null;
+  updatedAt: string;
+}
+
+export interface ProductSettings {
+  items: ProductSetting[];
+  suggested: string[];
+  restartNeeded: boolean;
+}
+
 /** Settings from backend/.env. Secrets appear only as set / not set. */
 export interface AppConfig {
   maxUploadMb: number;

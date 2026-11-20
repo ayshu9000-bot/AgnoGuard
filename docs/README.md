@@ -32,5 +32,6 @@ These docs describe what is built today. They are updated together with every ch
 | Doc | What it covers |
 |---|---|
 | [roadmap.md](roadmap.md) | Phases: done, next, planned |
+| [limitations.md](limitations.md) | What can stop a project from being tested, and what to do |
 | [production-readiness.md](production-readiness.md) | How far from production, limitations, improvements |
 | [changelog.md](changelog.md) | What changed, by date |

@@ -3,6 +3,7 @@ import type {
   AssessmentInput,
   CreateAssessmentRequest,
   Product,
+  ProductSettings,
   RegisterGithubRequest,
   SetTargetRequest,
   StartRunRequest,
@@ -141,6 +142,22 @@ export const useNewAssessment = (id: string) =>
   useProductMutation((input: AssessmentInput) => productService.newAssessment(id, input));
 export const useRegisterGithub = () => useProductMutation((input: RegisterGithubRequest) => productService.registerGithub(input));
 export const useStartSandbox = (id: string) => useProductMutation(() => productService.startSandbox(id));
+export const useProductSettings = (id: string) =>
+  useQuery({ queryKey: ['products', id, 'settings'] as const, queryFn: ({ signal }) => productService.settings(id, signal) });
+
+function useSettingsMutation<TArgs>(id: string, fn: (args: TArgs) => Promise<ProductSettings>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (data) => queryClient.setQueryData(['products', id, 'settings'], data),
+  });
+}
+
+export const usePutSetting = (id: string) =>
+  useSettingsMutation(id, (input: { scope: 'app' | 'test'; name: string; value: string; secret: boolean }) => productService.putSetting(id, input));
+export const useDeleteSetting = (id: string) =>
+  useSettingsMutation(id, (input: { scope: string; name: string }) => productService.deleteSetting(id, input.scope, input.name));
+
 export const useExplainSandbox = (id: string) => useProductMutation(() => productService.explainSandbox(id));
 export const useStopSandbox = (id: string) => useProductMutation(() => productService.stopSandbox(id));
 export const useSandboxLogs = (id: string, enabled: boolean) =>

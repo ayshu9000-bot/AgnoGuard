@@ -8,7 +8,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, explain, workspace
+from .. import assessments, audit, explain, product_settings, workspace
 from ..config import settings
 from ..db import get_db
 from ..jobs import enqueue
@@ -23,6 +23,9 @@ from ..schemas import (
     GitHubProductIn,
     ListResponse,
     ProductOut,
+    ProductSettingIn,
+    ProductSettingOut,
+    ProductSettingsOut,
     RiskTier,
     SandboxOut,
     TargetIn,
@@ -245,6 +248,45 @@ def stop_sandbox(product_id: str, request: Request, db: Session = Depends(get_db
     sandbox.stop(db, product)
     audit.record(db, user.id, "sandbox.stop", "product", product.id, request=request)
     return to_out(db, product)
+
+
+# ── Per-product settings ─────────────────────────────────────────────────────
+def _settings_out(db: Session, product: Product) -> ProductSettingsOut:
+    items = [ProductSettingOut.model_validate(product_settings.describe(r)) for r in product_settings.rows(db, product.id)]
+    have = {i.name for i in items if i.scope == "app"}
+    wanted = (product.discovery or {}).get("envVars", [])
+    sb = product.sandbox
+    # Running containers keep the environment they started with.
+    changed = bool(sb and sb.status == "running" and sb.started_at and any(
+        _utc(r.updated_at) > _utc(sb.started_at) for r in product_settings.rows(db, product.id, "app")
+    ))  # fmt: skip
+    return ProductSettingsOut(items=items, suggested=[n for n in wanted if n not in have], restart_needed=changed)
+
+
+@router.get("/{product_id}/settings", response_model=ProductSettingsOut)
+def list_settings(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductSettingsOut:
+    return _settings_out(db, get_owned(db, product_id, user))
+
+
+@router.put("/{product_id}/settings", response_model=ProductSettingsOut)
+def put_setting(product_id: str, body: ProductSettingIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductSettingsOut:
+    product = get_owned(db, product_id, user)
+    try:
+        row = product_settings.put(db, product, body.scope, body.name, body.value, body.secret)
+    except product_settings.SettingError as exc:
+        raise _unprocessable(str(exc)) from exc
+    # Name only: the value never goes into the audit log.
+    audit.record(db, user.id, "product.setting.put", "product", product.id, {"scope": row.scope, "name": row.name, "secret": row.secret}, request)
+    return _settings_out(db, product)
+
+
+@router.delete("/{product_id}/settings/{scope}/{name}", response_model=ProductSettingsOut)
+def delete_setting(product_id: str, scope: str, name: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductSettingsOut:
+    product = get_owned(db, product_id, user)
+    if not product_settings.delete(db, product.id, scope, name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Setting not found.")
+    audit.record(db, user.id, "product.setting.delete", "product", product.id, {"scope": scope, "name": name}, request)
+    return _settings_out(db, product)
 
 
 @router.post("/{product_id}/sandbox/explain", response_model=ProductOut)

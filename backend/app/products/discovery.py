@@ -111,6 +111,30 @@ def _spec_info(path: Path) -> dict[str, Any] | None:
     )}
 
 
+_ENV_READ = re.compile(
+    r"""(?:os\.getenv|os\.environ\.get|getenv|env|config)\(\s*['"]([A-Z][A-Z0-9_]{1,63})['"]"""  # Python, PHP, decouple, django-environ
+    r"""|os\.environ\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
+    r"""|process\.env\.([A-Z][A-Z0-9_]{1,63})"""
+    r"""|process\.env\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
+    r"""|\$_(?:ENV|SERVER)\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
+)
+_ENV_FILE = re.compile(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]{1,63})\s*=", re.M)
+# Variables every runtime sets: not worth suggesting.
+_ENV_IGNORE = {"PATH", "HOME", "PORT", "HOST", "NODE_ENV", "PWD", "USER", "TERM", "LANG", "TZ", "DEBUG", "HOSTNAME", "SHELL", "TMPDIR", "CI"}
+
+
+def _env_vars(files: list[Path]) -> list[str]:
+    """Environment variables the code reads, so the owner can be asked for them."""
+    found: set[str] = set()
+    for f in files:
+        if f.name in (".env.example", ".env.sample", ".env.template", "env.example", ".env.dist"):
+            found.update(_ENV_FILE.findall(_read_text(f) or ""))
+        elif f.suffix in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php") and len(found) < 200:
+            for m in _ENV_READ.finditer(_read_text(f) or ""):
+                found.add(next(g for g in m.groups() if g))
+    return sorted(found - _ENV_IGNORE)[:50]
+
+
 def analyze(root: Path) -> dict[str, Any]:
     files: list[Path] = []
     total_bytes = 0
@@ -236,6 +260,8 @@ def analyze(root: Path) -> dict[str, Any]:
     if not {"Laravel", "Symfony"} & set(frameworks) and any(f.name == "index.php" for f in files):
         frameworks["PHP"] = "fullstack"
 
+    env_vars = _env_vars(files)
+
     container_files = [rel(f) for f in files if f.name == "Dockerfile" or re.match(r"(docker-)?compose\.ya?ml$", f.name)][:20]
     if any("compose" in c for c in container_files):
         start.append({"command": "docker compose up", "source": next(c for c in container_files if "compose" in c)})
@@ -290,5 +316,6 @@ def analyze(root: Path) -> dict[str, Any]:
         "runtimeApiSpec": runtime_spec,
         "testConfigs": test_configs,
         "containerFiles": container_files,
+        "envVars": env_vars,
         "runnable": {"status": "blocked", "reason": "Sandbox not set up"},
     }

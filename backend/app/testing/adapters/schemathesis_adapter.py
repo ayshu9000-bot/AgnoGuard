@@ -84,13 +84,13 @@ class SchemathesisAdapter:
             return url, False, url
         if runtime := ctx.discovery.get("runtimeApiSpec"):
             url = target + runtime
-            if _looks_like_spec(url, opts.request_timeout):
+            if _looks_like_spec(url, opts.request_timeout, ctx.headers):
                 return url, False, url
         if repo_specs and ctx.product_root is not None:
             return str(ctx.product_root / repo_specs[0]), True, repo_specs[0]
         for probe in SPEC_PROBES:
             url = target + probe
-            if _looks_like_spec(url, opts.request_timeout):
+            if _looks_like_spec(url, opts.request_timeout, ctx.headers):
                 return url, False, url
         return None
 
@@ -138,6 +138,8 @@ class SchemathesisAdapter:
         ]  # fmt: skip
         if is_file:
             cmd += ["--url", ctx.target_url]
+        for name, value in ctx.headers.items():  # test login (e.g. Authorization), from the product's settings
+            cmd += ["--header", f"{name}: {value}"]
         if not opts.allow_state_changing:
             for method in SAFE_METHODS:
                 cmd += ["--include-method", method]
@@ -147,11 +149,12 @@ class SchemathesisAdapter:
         log_path = out / "schemathesis.log"
         proc = run_process(cmd, cwd=out, log_path=log_path, timeout_s=opts.max_seconds + 120, should_cancel=ctx.should_cancel, env=tool_env())
 
+        s = ctx.secrets + list(ctx.headers.values())
         artifacts = [a for a in (
-            evidence.store_file(ctx.run_id, reports["json"], "schemathesis-report.json", "report", "Schemathesis JSON report"),
-            evidence.store_file(ctx.run_id, reports["junit"], "schemathesis-junit.xml", "report", "JUnit report"),
-            evidence.store_file(ctx.run_id, reports["ndjson"], "schemathesis-events.ndjson", "events", "Request/response events"),
-            evidence.store_file(ctx.run_id, log_path, "schemathesis.log", "log", "Tool output"),
+            evidence.store_file(ctx.run_id, reports["json"], "schemathesis-report.json", "report", "Schemathesis JSON report", secrets=s),
+            evidence.store_file(ctx.run_id, reports["junit"], "schemathesis-junit.xml", "report", "JUnit report", secrets=s),
+            evidence.store_file(ctx.run_id, reports["ndjson"], "schemathesis-events.ndjson", "events", "Request/response events", secrets=s),
+            evidence.store_file(ctx.run_id, log_path, "schemathesis.log", "log", "Tool output", secrets=s),
         ) if a]  # fmt: skip
         reproduce = {"seed": seed, "spec": spec_label, "methods": "all" if opts.allow_state_changing else ",".join(SAFE_METHODS)}
 
@@ -281,9 +284,9 @@ def _reachable(url: str, timeout: float) -> bool:
         return False
 
 
-def _looks_like_spec(url: str, timeout: float) -> bool:
+def _looks_like_spec(url: str, timeout: float, headers: dict[str, str] | None = None) -> bool:
     try:
-        r = httpx.get(url, timeout=min(timeout, 10), follow_redirects=False)
+        r = httpx.get(url, headers=headers or {}, timeout=min(timeout, 10), follow_redirects=False)
         if r.status_code != 200 or len(r.content) > 20 * 1024 * 1024:
             return False
         doc = r.json()

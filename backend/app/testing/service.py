@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, workspace
+from .. import assessments, audit, product_settings, workspace
 from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
@@ -183,6 +183,8 @@ def execute(db: Session, job: Job) -> None:
             product_root=root,
             discovery=product.discovery or {},
             should_cancel=lambda: _cancel_requested(job.id),
+            headers=product_settings.values(db, product.id, "test"),
+            secrets=product_settings.secret_values(db, product.id),
         )
         outcome = adapter.run(ctx)
     except Exception:
@@ -193,7 +195,11 @@ def execute(db: Session, job: Job) -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
+    hidden = product_settings.secret_values(db, product.id) + list(product_settings.values(db, product.id, "test").values())
+    clean = lambda text: product_settings.redact_known(text, hidden) if text else text  # noqa: E731
     for r in outcome.results:
+        r.description, r.expected, r.actual, r.reproduction, r.error = map(clean, (r.description, r.expected, r.actual, r.reproduction, r.error))
+        r.name = clean(r.name)
         db.add(
             TestResult(
                 run_id=run.id,

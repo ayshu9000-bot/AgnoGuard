@@ -182,6 +182,29 @@ class AiSettingsOut(Camel):
     updated_at: datetime | None
 
 
+class ProductSettingOut(Camel):
+    scope: Literal["app", "test"]
+    name: str
+    secret: bool
+    value: str | None  # only for non-secret settings
+    hint: str | None  # last 4 characters of a secret
+    updated_at: datetime
+
+
+class ProductSettingIn(Camel):
+    scope: Literal["app", "test"]
+    name: str = Field(min_length=1, max_length=100)
+    value: str = Field(max_length=4000)
+    secret: bool = True
+
+
+class ProductSettingsOut(Camel):
+    items: list[ProductSettingOut]
+    # Environment variables the code reads (from discovery) that have no value yet.
+    suggested: list[str]
+    restart_needed: bool
+
+
 class ConfigOut(Camel):
     max_upload_mb: int
     max_extracted_mb: int

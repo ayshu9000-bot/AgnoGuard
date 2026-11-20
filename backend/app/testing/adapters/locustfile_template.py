@@ -20,6 +20,7 @@ from locust import HttpUser, constant_throughput, events, task
 
 CONFIG = json.loads(open(os.environ["AGNOGUARD_LOCUST_CONFIG"], encoding="utf-8").read())
 ENDPOINTS = CONFIG["endpoints"]
+HEADERS = CONFIG.get("headers") or {}  # test login from the product's settings
 WEIGHTS = [max(1, int(e.get("weight", 1))) for e in ENDPOINTS]
 MIN_REQUESTS_BEFORE_ABORT = 20
 
@@ -31,7 +32,7 @@ class Visitor(HttpUser):
     def visit(self) -> None:
         endpoint = random.choices(ENDPOINTS, weights=WEIGHTS, k=1)[0]
         with self.client.get(
-            endpoint["path"], name=endpoint["path"], timeout=CONFIG["timeout"], allow_redirects=False, catch_response=True
+            endpoint["path"], name=endpoint["path"], headers=HEADERS, timeout=CONFIG["timeout"], allow_redirects=False, catch_response=True
         ) as response:
             if response.status_code == 0:
                 response.failure("No response (connection error or timeout)")
