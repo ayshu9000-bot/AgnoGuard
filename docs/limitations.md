@@ -33,7 +33,7 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Databases. **(fixed)** PostgreSQL, MySQL, MongoDB and Redis are started next to the app when its dependencies or code use them. `.sql` files in the repo are loaded (up to 10 files, 20 MB) | Credentials read from env vars or config files AgnoGuard can't parse fall back to defaults; the app may fail to connect | Use the `DB_*` / `DATABASE_URL` variables, or set your own in **App settings → Environment** |
 | Environment variables and secrets. **(fixed)** Set per product in **App settings → Environment** | Variables the code reads are suggested | Add the values, then restart the sandbox |
 | Django migrations. **(fixed)** `migrate` runs before the app starts. Sample data (fixtures) is not loaded | Empty pages | Load data from a `.sql` dump, or use Live URL |
-| Calls to outside services (payments, email, cloud) | Those features fail or hang | Test against a staging Live URL |
+| Calls to outside services (payments, email, cloud, AI APIs). The running app has **no internet** by design | Those features fail | Test against a staging Live URL, or set `AGNOGUARD_SANDBOX_INTERNET=true` |
 | Login-protected pages and endpoints. **(fixed for header logins)** Add a token or API key in **App settings → Test login**; it is sent with every test request | Cookie/form logins aren't supported yet | Use a header-based token |
 | 30-minute lifetime, 1 CPU, 1 GB | App stops; heavy apps run slowly | Raise the limits in `.env` |
 | Desktop, mobile, command-line programs, libraries | "Nothing to test here" | Nothing; the security scan still applies |

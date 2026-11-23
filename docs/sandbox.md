@@ -84,7 +84,7 @@ Started when the app needs one, before the app container:
 | MongoDB | `pymongo`, `motor`, `mongoengine`, `djongo`; npm `mongodb`, `mongoose` | `mongo:7.0.16` |
 | Redis | `redis`, `django-redis`, `aioredis`, `rq`; npm `redis`, `ioredis`, `bull`, `bullmq` | `redis:7.4.1-alpine` |
 
-- **Same network as the app.** The app joins the first database container's network, so `localhost` works (as in most student and legacy code). That container publishes the app's ports on 127.0.0.1.
+- **Same network as the app.** The app joins the first database container's network, so `localhost` works (as in most student and legacy code). That container holds the sandbox network (see [No internet](#no-internet)).
 - **Sockets.** MySQL and Postgres share their socket folder with the app through a per-product Docker volume (never a host folder), so `localhost` socket connections (PHP mysqli, Django `HOST: ''`) work.
 - **Names and users.** Taken from Django `DATABASES` or PHP connect calls when they are written as plain strings (e.g. `mysqli_connect("localhost","root","","shop")`); otherwise database `app`, user `postgres`/`root`, no password. Access needs no password inside the sandbox; nothing outside this PC can reach it.
 - **Connection details for the app:** `DATABASE_URL`, `DB_HOST/PORT/NAME/USER/PASSWORD`, plus `POSTGRES_*`, `MYSQL_*`, `MONGODB_URI`/`MONGO_URL`/`MONGO_URI`, `REDIS_URL/HOST/PORT`. The owner's own **App settings** override them.
@@ -112,7 +112,7 @@ Every container is started by `docker.run_args()` with:
 | `--pids-limit` | 256 | Stops fork bombs |
 | `--cap-drop ALL` + `--cap-add CHOWN,SETUID,SETGID,NET_BIND_SERVICE` | | Only what common servers need to start |
 | `--security-opt no-new-privileges` | | No privilege escalation via setuid binaries |
-| `--publish 127.0.0.1::<port>` | random host port | Reachable from this PC only, not from the network. With a database, the database container publishes and the app uses `--network container:<db>` |
+| `--network agnoguard-<product>-net` (internal) | | **No internet** while it runs; reachable only through the relay on 127.0.0.1 (see below). With a database, the database joins that network and the app uses `--network container:<db>` |
 | `--restart no` | | A crashed app stays down |
 | Labels `agnoguard.sandbox=<product>`, `agnoguard.instance=<id>` | | Cleanup finds exactly our containers |
 | No host folders, no `--privileged`, no host network, no Docker socket. Only mount: the database socket volume | | The app can't touch the host |
@@ -122,11 +122,34 @@ These were confirmed on a real container with `docker inspect` (Memory 107374182
 
 Build limits: 15 minutes (`AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S`), `--pull` for fresh base images. Health wait: 120 s. Lifetime: 30 minutes (`AGNOGUARD_SANDBOX_TTL_MINUTES`), checked every 30 s.
 
+## No internet
+
+The running app and its databases can't reach the internet (since 2026-11-23). The **build** still can, so `pip` / `npm` work.
+
+```mermaid
+flowchart LR
+  T["Test tools<br/>(this PC)"] -- "127.0.0.1:port" --> R["Relay<br/>socat"]
+  R -- "app:port" --> A["App + databases<br/>internal network"]
+  A -. "no route" .-x I["Internet"]
+```
+
+| Part | How |
+|---|---|
+| Sandbox network | `docker network create --internal agnoguard-<product>-net`: no gateway, no outside DNS. The app (or its first database) joins it as `app` |
+| Relay | `alpine/socat:1.8.0.0` pinned by digest. On the normal network, publishes the app's ports on `127.0.0.1`, forwards each to `app:<port>`. Inbound only: it runs one fixed command. User `nobody`, `--cap-drop ALL`, `no-new-privileges`, `--read-only`, 64 MB, 0.25 CPU, 64 processes |
+| Test tools | Unchanged: API and performance tests use the 127.0.0.1 URL; the UI browser and ZAP join the relay's network and reach the app at `localhost:<port>` |
+| Cleanup | The relay and the network are removed with the sandbox, and on backend start |
+| Turn off | `AGNOGUARD_SANDBOX_INTERNET=true` (only for apps that must call outside services) |
+
+**What this means for apps:** calls to outside services (payment, email, AI APIs, CDNs fetched by the server) fail while the app runs in the sandbox. Test those against a staging **Live URL**. Pages loaded in the UI test's browser can still fetch their own CDN files (the browser runs next to the relay, not inside the app's network).
+
+Verified with real Docker: an app with Redis reached its database, but connections to `1.1.1.1` and `example.com` failed; the network was `Internal: true` and was removed with the sandbox. A real browser UI test and the API test ran through the relay.
+
 ## Cleanup
 
 | Event | What is removed |
 |---|---|
-| Stop / time limit | App and database containers, socket volume and database data (image kept, so a restart is quick) |
+| Stop / time limit | App, database and relay containers, sandbox network, socket volume and database data (image kept, so a restart is quick) |
 | Product deleted | All of the above, image (`agnoguard/<product>:latest`), build folder |
 | Product deleted while building | The build notices within ~1 s, never starts a container, the job ends as cancelled |
 | Backend start | All containers labelled with **this** installation's instance id; sandboxes marked "Stopped by restart" |
@@ -143,7 +166,7 @@ Docker is called with a minimal environment (no secrets). Two variables had to b
 
 ## Known gaps
 
-- The app can reach the internet while it runs (default bridge network). Blocking egress needs the test tools moved into the sandbox network.
+- Outside services can't be called while the app runs (by design). Use a Live URL for those, or `AGNOGUARD_SANDBOX_INTERNET=true`.
 - Compose files aren't read: only the databases above are started, not other services (queues, search, other apps).
 - Only Node, Python, plain PHP and static sites are generated; other stacks need their own Dockerfile.
 - Database credentials read from env vars or config AgnoGuard can't parse fall back to defaults.

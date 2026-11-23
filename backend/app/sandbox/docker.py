@@ -99,6 +99,60 @@ def build_args(context: Path, dockerfile: Path, image: str, product_id: str) -> 
     ]  # fmt: skip
 
 
+# ── No internet for running sandboxes ────────────────────────────────────────
+# The app and its databases sit on a per-sandbox Docker network marked --internal: no route out,
+# no DNS for outside names. Docker can't publish ports from such a network, so a tiny relay
+# (socat, pinned) on the normal network forwards 127.0.0.1:<port> to the app, inbound only.
+RELAY_IMAGE = "alpine/socat:1.8.0.0@sha256:a6be4c0262b339c53ddad723cdd178a1a13271e1137c65e27f90a08c16de02b8"
+APP_ALIAS = "app"  # the app's name on the sandbox network
+
+
+def network_name(product_id: str) -> str:
+    return f"agnoguard-{product_id.lower()}-net"
+
+
+def create_network(product_id: str) -> str:
+    name = network_name(product_id)
+    run(["network", "rm", name], timeout=30)  # a leftover from an earlier run
+    out = run(["network", "create", "--internal", "--label", f"{LABEL}={product_id}", "--label", f"{INSTANCE_LABEL}={INSTANCE}", name])
+    if out.returncode != 0:
+        raise DockerError("Couldn't create the sandbox network")
+    return name
+
+
+def _network_flags(network: str | None, network_of: str | None, ports: list[int]) -> list[str]:
+    if network_of:  # share the network of the container that holds it (the first database)
+        return ["--network", f"container:{network_of}"]
+    if network:  # no internet: the internal network, reachable only through the relay
+        return ["--network", network, "--network-alias", APP_ALIAS]
+    return [arg for port in ports for arg in ("--publish", f"127.0.0.1::{port}")]
+
+
+def relay_args(name: str, product_id: str, ports: list[int]) -> list[str]:
+    """`docker run` for the relay: one socat per app port, same port number, to the app. No root,
+    no capabilities, read-only, 64 MB. It runs only this fixed command."""
+    forwards = " & ".join(f"socat TCP-LISTEN:{p},fork,reuseaddr TCP:{APP_ALIAS}:{p}" for p in ports)
+    args = [
+        "run", "--detach",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--user", "65534:65534",
+        "--sysctl", "net.ipv4.ip_unprivileged_port_start=0",  # listen on the app's own port numbers without root
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--read-only",
+        "--memory", "64m", "--memory-swap", "64m",
+        "--cpus", "0.25",
+        "--pids-limit", "64",
+        "--restart", "no",
+        "--entrypoint", "sh",
+    ]  # fmt: skip
+    for port in ports:
+        args += ["--publish", f"127.0.0.1::{port}"]
+    return [*args, RELAY_IMAGE, "-c", f"{forwards} & wait"]
+
+
 def run_args(
     image: str,
     name: str,
@@ -108,6 +162,7 @@ def run_args(
     env_file: Path | None = None,
     network_of: str | None = None,
     volumes: dict[str, str] | None = None,
+    network: str | None = None,
 ) -> list[str]:
     """`docker run` with the sandbox limits. The app gets no host mounts and no host secrets;
     ports are published on 127.0.0.1 only, so nothing outside this machine can reach it."""
@@ -125,11 +180,7 @@ def run_args(
         "--security-opt", "no-new-privileges",
         "--restart", "no",
     ]  # fmt: skip
-    if network_of:  # share the network of the first database container, which publishes the app's ports
-        args += ["--network", f"container:{network_of}"]
-    else:
-        for port in ports:
-            args += ["--publish", f"127.0.0.1::{port}"]
+    args += _network_flags(network, network_of, ports)
     for volume, target in (volumes or {}).items():  # Docker volumes (database sockets), never host folders
         args += ["--mount", f"type=volume,source={volume},target={target}"]
     if env_file is not None:  # the owner's settings: from a file, so values never appear in process lists
@@ -139,7 +190,9 @@ def run_args(
     return [*args, image]
 
 
-def service_args(image: str, name: str, product_id: str, publish: list[int], env: dict[str, str], volumes: dict[str, str], network_of: str | None) -> list[str]:
+def service_args(
+    image: str, name: str, product_id: str, publish: list[int], env: dict[str, str], volumes: dict[str, str], network_of: str | None, network: str | None = None
+) -> list[str]:
     """`docker create` for a database next to the app. Same limits as the app, except the few extra
     capabilities database entrypoints need to set up their data folder and drop to their own user."""
     args = [
@@ -155,11 +208,7 @@ def service_args(image: str, name: str, product_id: str, publish: list[int], env
         "--security-opt", "no-new-privileges",
         "--restart", "no",
     ]  # fmt: skip
-    if network_of:
-        args += ["--network", f"container:{network_of}"]
-    else:
-        for port in publish:
-            args += ["--publish", f"127.0.0.1::{port}"]
+    args += _network_flags(network, network_of, publish)
     for volume, target in volumes.items():
         args += ["--mount", f"type=volume,source={volume},target={target}"]
     for key, value in env.items():
@@ -177,6 +226,9 @@ def remove_all(product_id: str) -> None:
     names = [v for v in vols.stdout.split() if v]
     if names:
         run(["volume", "rm", "--force", *names], timeout=60)
+    nets = run(["network", "ls", "--quiet", "--filter", f"label={LABEL}={product_id}", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
+    for net in [n for n in nets.stdout.split() if n]:
+        run(["network", "rm", net], timeout=30)
 
 
 def create_volume(name: str, product_id: str) -> None:
@@ -338,6 +390,11 @@ def remove(container: str | None = None, image: str | None = None) -> None:
 def leftover_containers() -> list[str]:
     out = run(["ps", "--all", "--quiet", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
     return [c for c in out.stdout.split() if c]
+
+
+def leftover_networks() -> list[str]:
+    out = run(["network", "ls", "--quiet", "--filter", f"label={INSTANCE_LABEL}={INSTANCE}"])
+    return [n for n in out.stdout.split() if n]
 
 
 def leftover_volumes() -> list[str]:

@@ -254,6 +254,28 @@ def test_run_args_enforce_limits():
     assert f"agnoguard.instance={docker.INSTANCE}" in args  # cleanup only ever touches this instance's containers
 
 
+def test_no_internet_args():
+    """The app (or its first database) joins the internal network under the alias 'app' and
+    publishes nothing; the relay alone publishes, on 127.0.0.1, and is locked down."""
+    app = docker.run_args("img", "agnoguard-prd_x", "prd_x", [3000], {}, network="agnoguard-prd_x-net")
+    assert "--publish" not in app
+    assert app[app.index("--network") + 1] == "agnoguard-prd_x-net" and app[app.index("--network-alias") + 1] == "app"
+    db = docker.service_args("redis", "r", "prd_x", [3000], {}, {}, None, "agnoguard-prd_x-net")
+    assert "--publish" not in db and "agnoguard-prd_x-net" in db
+    joined = docker.run_args("img", "a", "prd_x", [3000], {}, network_of="r", network="agnoguard-prd_x-net")
+    assert joined[joined.index("--network") + 1] == "container:r"  # shares the database's (internal) network
+
+    relay = docker.relay_args("agnoguard-prd_x-relay", "prd_x", [3000, 8000])
+    joined_relay = " ".join(relay)
+    for flag in ("--user 65534:65534", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only", "--memory 64m"):
+        assert flag in joined_relay, flag
+    assert relay.count("--publish") == 2 and "127.0.0.1::3000" in relay and "127.0.0.1::8000" in relay
+    assert "--mount" not in relay and "--volume" not in relay and "--privileged" not in relay
+    assert docker.RELAY_IMAGE in relay and "@sha256:" in docker.RELAY_IMAGE  # pinned by digest
+    assert relay[-1] == "socat TCP-LISTEN:3000,fork,reuseaddr TCP:app:3000 & socat TCP-LISTEN:8000,fork,reuseaddr TCP:app:8000 & wait"
+    assert settings.sandbox_internet is False  # blocked unless turned on in .env
+
+
 # ── Lifecycle through the API ────────────────────────────────────────────────
 PY_APP = {
     "svc/requirements.txt": "fastapi\nuvicorn\n",
@@ -355,7 +377,11 @@ def test_sandbox_lifecycle_and_api_test_against_it(client, fake_docker, buggy_ur
     assert dockerfile.read_text().startswith("FROM python:3.12.8-slim")
     assert dockerfile.with_name("Dockerfile.dockerignore").exists()  # outside the product source
     run = next(c for c in fake_docker if c[0] == "run")
-    assert "--cap-drop" in run and "127.0.0.1::8000" in run
+    assert "--cap-drop" in run and "--publish" not in run  # no internet: the app publishes nothing ...
+    assert run[run.index("--network") + 1] == f"agnoguard-{pid}-net"
+    assert any(c[:2] == ["network", "create"] and "--internal" in c for c in fake_docker)
+    relay = next(c for c in fake_docker if c[0] == "run" and "--entrypoint" in c)  # ... the relay does
+    assert "127.0.0.1::8000" in relay and ["network", "connect", f"agnoguard-{pid}-net", f"agnoguard-{pid}-relay"] in fake_docker
 
     logs = client.get(f"/api/v1/products/{pid}/sandbox/logs")
     assert logs.headers["x-content-type-options"] == "nosniff"
@@ -507,6 +533,51 @@ def test_real_docker_flask_in_subfolder_without_requirements(client, monkeypatch
 
     assert "Hi" in httpx.get(product["sandbox"]["url"] + "/", timeout=5).text
     client.delete(f"/api/v1/products/{pid}/sandbox")
+    client.delete(f"/api/v1/products/{pid}")
+
+
+PROBE_APP = {
+    "app/requirements.txt": "fastapi==0.115.0\nuvicorn==0.32.0\nredis==5.2.1\n",
+    "app/main.py": (
+        "import socket\n"
+        "from fastapi import FastAPI\n"
+        "app = FastAPI()\n\n"
+        "def reach(host, port):\n"
+        "    try:\n"
+        "        socket.create_connection((host, port), timeout=3).close()\n"
+        "        return 'open'\n"
+        "    except OSError as exc:\n"
+        "        return type(exc).__name__\n\n"
+        "@app.get('/probe')\n"
+        "def probe():\n"
+        "    return {'internetIp': reach('1.1.1.1', 443), 'internetName': reach('example.com', 443), 'database': reach('127.0.0.1', 6379)}\n"
+    ),
+}
+
+
+@pytest.mark.docker
+def test_real_sandbox_has_no_internet_but_reaches_its_database(client, monkeypatch):
+    """Real Docker: the app is built (with internet), then runs on an internal network with Redis.
+    Outside addresses and names fail; its database and AgnoGuard's tools still reach it."""
+    monkeypatch.setattr(settings, "sandbox_autostart", True)
+    docker.reset_status_cache()
+    if not docker.status()[0]:
+        pytest.skip("Docker is not available")
+    pid = _register(client, PROBE_APP)
+    wait_ready(client, pid)
+    product = _wait_sandbox(client, pid, timeout=900)
+    assert product["sandbox"]["status"] == "running", client.get(f"/api/v1/products/{pid}/sandbox/logs").text
+    import httpx
+
+    probe = httpx.get(product["sandbox"]["url"] + "/probe", timeout=30).json()
+    assert probe["database"] == "open", probe
+    assert probe["internetIp"] != "open" and probe["internetName"] != "open", probe
+    names = docker.sandbox_containers(pid)
+    assert sandbox.relay_name(pid) in names
+    net = docker.run(["network", "inspect", docker.network_name(pid), "--format", "{{.Internal}}"])
+    assert net.stdout.strip() == "true"
+    client.delete(f"/api/v1/products/{pid}/sandbox")
+    assert docker.run(["network", "inspect", docker.network_name(pid)]).returncode != 0  # removed with the sandbox
     client.delete(f"/api/v1/products/{pid}")
 
 

@@ -120,26 +120,43 @@ def service_name(product_id: str, kind: str) -> str:
     return f"agnoguard-{product_id.lower()}-{kind}"
 
 
-def _start_services(product_id: str, recipe, work: Path, job_id: str) -> tuple[str | None, str | None]:
+def relay_name(product_id: str) -> str:
+    return f"agnoguard-{product_id.lower()}-relay"
+
+
+def _start_relay(product_id: str, ports: list[int], network: str) -> str | None:
+    """No-internet sandboxes: open the app's ports on 127.0.0.1 through the relay. Returns the
+    relay's name, or None if it couldn't start."""
+    name = relay_name(product_id)
+    docker.remove(name)
+    if docker.run(docker.relay_args(name, product_id, ports), timeout=120).returncode != 0:
+        return None
+    if docker.run(["network", "connect", network, name], timeout=60).returncode != 0:
+        docker.remove(name)
+        return None
+    return name
+
+
+def _start_services(product_id: str, recipe, work: Path, job_id: str, network: str | None = None) -> tuple[str | None, str | None]:
     """Start the databases. Returns (container whose network the app joins, error message)."""
     if not recipe.services:
         return None, None
     try:
-        return _start_services_unchecked(product_id, recipe, work, job_id)
+        return _start_services_unchecked(product_id, recipe, work, job_id, network)
     except (docker.DockerError, OSError, subprocess.TimeoutExpired):
         log.warning("Starting databases failed for %s", product_id, exc_info=True)
         return None, "Docker didn't answer in time while starting the database"
 
 
-def _start_services_unchecked(product_id: str, recipe, work: Path, job_id: str) -> tuple[str | None, str | None]:
+def _start_services_unchecked(product_id: str, recipe, work: Path, job_id: str, network: str | None = None) -> tuple[str | None, str | None]:
     volume = f"agnoguard-{product_id.lower()}-sock"
     docker.create_volume(volume, product_id)
     holder = None
     for svc in recipe.services:
         name = service_name(product_id, svc.kind)
         volumes = {volume: svc.socket_dir} if svc.socket_dir else {}
-        # The first database holds the shared network and publishes the app's ports.
-        out = docker.run(docker.service_args(svc.image, name, product_id, recipe.ports, svc.env, volumes, holder))
+        # The first database holds the shared network (and publishes the app's ports when the sandbox may use the internet).
+        out = docker.run(docker.service_args(svc.image, name, product_id, recipe.ports, svc.env, volumes, holder, network if holder is None else None))
         if out.returncode != 0:
             return holder, f"{SERVICE_LABELS[svc.kind]} couldn't be created"
         for i, dump in enumerate(svc.dumps):  # loaded by the database on its first start
@@ -373,6 +390,11 @@ def _bring_up(db: Session, job: Job) -> None:
     if not _still_wanted(product.id):
         _abandon(product.id)
     docker.remove_all(product.id)  # databases left from an earlier run start fresh
+    try:  # no internet while it runs (the build above could download packages)
+        network = None if settings.sandbox_internet else docker.create_network(product.id)
+    except (docker.DockerError, subprocess.TimeoutExpired):
+        _set(db, sb, "failed", "Couldn't create the sandbox network")
+        return
     if recipe.services:
         if error := _pull_services(db, sb, recipe, work):
             _set(db, sb, "failed", error)
@@ -380,7 +402,7 @@ def _bring_up(db: Session, job: Job) -> None:
         if not _still_wanted(product.id):
             _abandon(product.id)
         _set(db, sb, "starting", "Starting " + ", ".join(SERVICE_LABELS[s.kind] for s in recipe.services))
-    holder, error = _start_services(product.id, recipe, work, job.id)
+    holder, error = _start_services(product.id, recipe, work, job.id, network)
     if not _still_wanted(product.id):
         _abandon(product.id)
     if error:
@@ -394,7 +416,7 @@ def _bring_up(db: Session, job: Job) -> None:
     env_file = docker.write_env_file(work / "app.env", user_env) if user_env else None
     volumes = {f"agnoguard-{product.id.lower()}-sock": s.socket_dir for s in recipe.services if s.socket_dir}
     try:
-        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file, network_of=holder, volumes=volumes))
+        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file, network_of=holder, volumes=volumes, network=network))
     finally:
         if env_file:
             env_file.unlink(missing_ok=True)  # the container has its copy; don't keep secrets on disk
@@ -406,7 +428,17 @@ def _bring_up(db: Session, job: Job) -> None:
     sb.container = name
     db.commit()
 
-    url = _wait_healthy(name, recipe.ports, job.id, ports_of=holder)
+    relay = None
+    if network:
+        relay = _start_relay(product.id, recipe.ports, network)
+        if relay is None:
+            docker.remove(name)
+            docker.remove_all(product.id)
+            sb.container = None
+            _set(db, sb, "failed", "Couldn't open the app's port")
+            return
+
+    url = _wait_healthy(name, recipe.ports, job.id, ports_of=relay or holder)
     if not _still_wanted(product.id):
         _abandon(product.id)
     if url is None:
@@ -479,6 +511,8 @@ def cleanup_on_start() -> None:
                 docker.run(["rm", "--force", "--volumes", c])
             for v in docker.leftover_volumes():
                 docker.run(["volume", "rm", "--force", v])
+            for n in docker.leftover_networks():
+                docker.run(["network", "rm", n])
         except (docker.DockerError, OSError, subprocess.TimeoutExpired):
             log.warning("Could not clean up leftover sandbox containers")
 

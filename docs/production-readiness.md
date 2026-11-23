@@ -61,7 +61,6 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 | No database migrations | A new column on an existing table needs a fresh database |
 | Job queue runs inside the API process (2 threads) | Restarting the API stops running work (it's re-queued, sandboxes are stopped) |
 | Product source and evidence on local disk, never cleaned up except on delete | Disk grows with every product and run |
-| Sandbox containers can reach the internet | A malicious app could call out while it runs |
 | Semgrep, OSV-Scanner and Trivy containers need the internet (rules and databases) | Only package names and versions leave the machine, but egress is open |
 | Sandbox port is reachable by any program on the same machine | Fine on a personal PC, not on a shared server |
 | Polling every 1.5–2 s, no live push | Wasteful with many open pages |
@@ -80,7 +79,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 4. Compose support for multi-service apps.
 5. ~~GitHub token for private repos and a higher limit~~ (done: `AGNOGUARD_GITHUB_TOKEN`).
 6. "Update source" button that fetches the latest commit.
-7. Block sandbox internet access after the build (internal network, test tools attached to it).
+7. ~~Block sandbox internet access after the build~~ (done 2026-11-23: internal network + relay, [sandbox.md](sandbox.md#no-internet)).
 8. Disk clean-up policy for old evidence and workspaces.
 
 ### 2. Finish the product (large)
@@ -113,7 +112,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 | Authentication and authorisation | Yes (email + password, admin/tester/viewer); no SSO or two-factor |
 | Production database and migrations | No |
 | Separate workers | No |
-| Isolated sandbox hosts, no egress | No |
+| Isolated sandbox hosts, no egress | Partly (running apps have no internet; sandboxes still share this PC) |
 | HTTPS and network hardening | No |
 | Monitoring, alerting, backups | No |
 | All planned checks, verdict, report, email | Partly (11 of 13 phases; email missing) |

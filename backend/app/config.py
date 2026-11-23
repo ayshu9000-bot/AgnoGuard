@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     sandbox_build_timeout_s: int = 900
     sandbox_health_timeout_s: int = 120
     sandbox_db_ready_timeout_s: int = 300  # a database's first start loads the repo's .sql dumps
+    # Let the running app reach the internet. Off: the app and its databases have no route out
+    # (builds still download packages). Turn on only for apps that must call outside services.
+    sandbox_internet: bool = False
     sandbox_autostart: bool = True  # start the sandbox when an assessment needs a running app
     auto_run_checks: bool = True  # start ready checks (safe defaults only) when the app can be reached
 

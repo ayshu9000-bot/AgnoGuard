@@ -31,6 +31,5 @@ See [ai-agents.md](ai-agents.md) for the agents worth adding and the order.
 
 ## Known follow-ups
 
-- Block internet access from running sandboxes (needs test tools inside the sandbox network).
 - Compose-based apps (several services).
 - Database migrations (today: new tables are created automatically; new columns need a fresh database).

@@ -31,6 +31,7 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 | `AGNOGUARD_SANDBOX_HEALTH_TIMEOUT_S` | 120 | Time allowed for the app to answer after start |
 | `AGNOGUARD_SANDBOX_DB_READY_TIMEOUT_S` | 300 | Time allowed for a database next to the app to be ready (its first start loads the repo's `.sql` files) |
 | `AGNOGUARD_SANDBOX_AUTOSTART` | true | Build and start the app after analysis |
+| `AGNOGUARD_SANDBOX_INTERNET` | false | Let the running app reach the internet. Off: no route out (builds still download packages). See [sandbox.md](sandbox.md#no-internet) |
 | `AGNOGUARD_DOCKER_PATH` | auto | Path to `docker.exe` if it isn't found |
 
 ## Automatic test runs

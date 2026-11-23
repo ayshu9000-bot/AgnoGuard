@@ -4,6 +4,18 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-23
 
+### Sandboxes have no internet
+- The running app and its databases can't reach the internet any more. The build still can (`pip`, `npm`). → [sandbox.md](sandbox.md#no-internet)
+- How it works:
+  - they sit on a per-sandbox Docker network marked internal;
+  - a tiny relay (`alpine/socat:1.8.0.0`, pinned by digest, locked down) is the only way in, from `127.0.0.1`.
+  - The test tools didn't change.
+- Apps that call outside services (payments, AI APIs) fail in the sandbox: use a staging Live URL, or `AGNOGUARD_SANDBOX_INTERNET=true`.
+- Verified with real Docker:
+  - an app with Redis reached its database, but not `1.1.1.1` or `example.com`;
+  - the real browser UI test and the API test ran through the relay;
+  - the network was removed with the sandbox.
+
 ### Verdict and report (Phase 11)
 - Each assessment now ends with a **verdict**: **PASS**, **FAIL** or **INCONCLUSIVE**, from fixed rules (`policy.py`), never AI. → [reports.md](reports.md)
   - FAIL: a finding at high or above (`AGNOGUARD_POLICY_FAIL_SEVERITY`). A finding without a severity counts as high.
