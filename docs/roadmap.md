@@ -27,9 +27,9 @@ See [ai-agents.md](ai-agents.md) for the agents worth adding and the order.
 - Email provider for Phase 12 (Gmail app password, Outlook, or a service such as SendGrid).
 - Saved default owner email in Settings, or typed each time (today: typed each time).
 - "Deployment" = readiness check only (current plan), or real deployment too.
-- Where to host the Git repository (a private GitHub repo makes the CI workflow run).
+- Where to host the Git repository (a private GitHub repo makes the CI workflow run). On hold.
+- ~~Hosting~~: decided 2026-11-23, stay on this PC with PostgreSQL ([database.md](database.md)).
 
 ## Known follow-ups
 
 - Compose-based apps (several services).
-- Database migrations (today: new tables are created automatically; new columns need a fresh database).

@@ -17,6 +17,8 @@ dependencies = [
   # Testing tools — exact pins; upgrade deliberately.
   "schemathesis==4.33.4",
   "locust==2.47.0",
+  "psycopg[binary]==3.3.9",
+  "alembic==1.20.1",
 ]
 
 [dependency-groups]

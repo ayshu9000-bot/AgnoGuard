@@ -42,9 +42,10 @@ $backendProc = Start-Process -FilePath $uvicornExe `
     -WindowStyle Minimized `
     -PassThru
 
-# Wait up to 10 seconds for backend to be ready
+# Wait up to 60 seconds for backend to be ready (it starts the database container first if needed;
+# Docker Desktop must be running)
 $backendReady = $false
-for ($i = 0; $i -lt 10; $i++) {
+for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Seconds 1
     try {
         $res = Invoke-WebRequest -Uri "http://127.0.0.1:8000/docs" -UseBasicParsing -TimeoutSec 2 -ErrorAction SilentlyContinue

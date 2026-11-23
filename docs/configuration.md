@@ -74,6 +74,7 @@ Users and roles are managed in the app (**Users**), not in `.env`. See [users-an
 
 | Setting | Default | What it does |
 |---|---|---|
+| `AGNOGUARD_DATABASE_URL` | (set by setup) | PostgreSQL connection, written by `python -m app.pgsetup`. Secret: contains the password. Empty = SQLite. See [database.md](database.md) |
 | `AGNOGUARD_WORKER_THREADS` | 2 | Background jobs at the same time |
 | `AGNOGUARD_DATA_DIR` | `backend/data` | Database, uploads, sandboxes, evidence |
 | `AGNOGUARD_MAX_COMPRESSION_RATIO` | 200 | Zip-bomb guard |

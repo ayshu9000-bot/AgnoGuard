@@ -283,7 +283,7 @@ class TestResult(Base):
     # passed | failed | error | blocked | unsupported | inconclusive | skipped
     status: Mapped[str] = mapped_column(String(20))
     severity: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    code: Mapped[str | None] = mapped_column(String(80), nullable=True)  # e.g. Semgrep rule ids (up to 60)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     expected: Mapped[str | None] = mapped_column(Text, nullable=True)
     actual: Mapped[str | None] = mapped_column(Text, nullable=True)

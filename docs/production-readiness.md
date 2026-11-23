@@ -7,7 +7,7 @@ Status on 2026-11-23. Updated whenever a gap is closed.
 | Use | Readiness |
 |---|---|
 | Internal tool, one person, one Windows machine | **Usable now** for API and performance checks on Node, Python, PHP and static apps |
-| Team tool on a shared server | **Not ready.** Sign-in and roles are done (2026-11-20). Still needs a real database, a server deployment with HTTPS, monitoring |
+| Team tool on a shared server | **Not planned for now** (decision 2026-11-23: stay on this PC). Sign-in, roles and PostgreSQL are done; a server would still need HTTPS and monitoring |
 | Product sold to customers | **Far.** Needs everything above, plus email, multi-tenant isolation and a security review |
 
 Most planned features are built (phases 1–11 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **email** (Phase 12) and **platform** (deployment, operations).
@@ -57,8 +57,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 |---|---|
 | Email and password only; one shared workspace | No SSO or two-factor; everyone sees every product |
 | API on 127.0.0.1 only, no HTTPS | Not reachable by a team; fine for local use |
-| SQLite database | One machine only; no concurrent servers; manual backups |
-| No database migrations | A new column on an existing table needs a fresh database |
+| PostgreSQL runs in Docker on this PC | Needs Docker Desktop running; backups are by hand (`pgsetup --backup`), not scheduled |
 | Job queue runs inside the API process (2 threads) | Restarting the API stops running work (it's re-queued, sandboxes are stopped) |
 | Product source and evidence on local disk, never cleaned up except on delete | Disk grows with every product and run |
 | Semgrep, OSV-Scanner and Trivy containers need the internet (rules and databases) | Only package names and versions leave the machine, but egress is open |
@@ -89,7 +88,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 ### 3. Make it a server product (large)
 
 1. ~~Login and roles~~ (done 2026-11-20: admin / tester / viewer, [users-and-roles.md](users-and-roles.md)). Remaining: SSO and two-factor for companies; organisations if it's ever sold to several customers.
-2. Postgres instead of SQLite, with Alembic migrations.
+2. ~~Postgres instead of SQLite, with Alembic migrations~~ (done 2026-11-23, on this PC in Docker: [database.md](database.md)). Remaining: scheduled backups.
 3. A separate worker service and queue (e.g. Redis-based), so API restarts don't stop work and workers can scale.
 4. Sandboxes on separate, disposable hosts or a Kubernetes cluster, never on the API server.
 5. HTTPS, a reverse proxy, rate limits, request size limits.
@@ -104,13 +103,13 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 | Item | Done |
 |---|---|
 | Core flow works end to end | Yes, up to the report (email not built) |
-| Automated tests | Yes (221 backend, 27 frontend) |
+| Automated tests | Yes (229 backend, all passing on SQLite and on PostgreSQL; 27 frontend) |
 | Tools and base images pinned | Yes |
 | Secrets encrypted and redacted | Yes |
 | Audit log | Yes |
 | Source control and CI | Partly (Git + CI workflow; not on GitHub yet) |
 | Authentication and authorisation | Yes (email + password, admin/tester/viewer); no SSO or two-factor |
-| Production database and migrations | No |
+| Production database and migrations | Yes (PostgreSQL 16 in Docker on this PC, Alembic) |
 | Separate workers | No |
 | Isolated sandbox hosts, no egress | Partly (running apps have no internet; sandboxes still share this PC) |
 | HTTPS and network hardening | No |

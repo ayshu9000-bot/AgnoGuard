@@ -17,6 +17,44 @@ os.environ["AGNOGUARD_REPORT_PDF"] = "false"  # PDFs need the browser container;
 os.environ["AGNOGUARD_AI_API_KEY"] = ""
 os.environ["AGNOGUARD_GITHUB_TOKEN"] = ""
 
+
+# Never the real database. SQLite in the temporary data dir by default. To run the suite on
+# PostgreSQL, set AGNOGUARD_TEST_POSTGRES_URL to a server you own (a fresh database is created
+# per session and dropped afterwards).
+def _fresh_postgres(server_url: str) -> tuple[str, str]:
+    import secrets as _secrets
+
+    import psycopg
+    from sqlalchemy.engine import make_url
+
+    name = f"agnoguard_test_{_secrets.token_hex(4)}"
+    url = make_url(server_url)
+    with psycopg.connect(host=url.host, port=url.port, user=url.username, password=url.password, dbname=url.database or "postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    return url.set(database=name).render_as_string(hide_password=False), name
+
+
+_PG_SERVER = os.environ.get("AGNOGUARD_TEST_POSTGRES_URL", "")
+_PG_TEST_DB = None
+if _PG_SERVER:
+    os.environ["AGNOGUARD_DATABASE_URL"], _PG_TEST_DB = _fresh_postgres(_PG_SERVER)
+else:
+    os.environ["AGNOGUARD_DATABASE_URL"] = ""  # ignore the real database in backend/.env
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if not _PG_TEST_DB:
+        return
+    import psycopg
+    from sqlalchemy.engine import make_url
+
+    from app.db import engine
+
+    engine.dispose()
+    url = make_url(_PG_SERVER)
+    with psycopg.connect(host=url.host, port=url.port, user=url.username, password=url.password, dbname=url.database or "postgres", autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{_PG_TEST_DB}" WITH (FORCE)')
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402

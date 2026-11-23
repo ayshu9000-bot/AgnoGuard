@@ -5,7 +5,7 @@ AgnoGuard is two programs on one machine: a React web app and a FastAPI backend.
 ```mermaid
 flowchart LR
   UI["Web app<br/>React · Vite<br/>localhost:5173"] -- "/api/v1 (proxied)" --> API["Backend API<br/>FastAPI<br/>127.0.0.1:8000"]
-  API --> DB[("SQLite<br/>backend/data/agnoguard.db")]
+  API --> DB[("PostgreSQL 16<br/>Docker · 127.0.0.1:5433")]
   API --> Q["Job runner<br/>(threads)"]
   Q --> Intake["Intake + discovery<br/>(read files only)"]
   Q --> Sandbox["Sandbox<br/>Docker CLI"]
@@ -78,7 +78,7 @@ erDiagram
 | `product_settings` | per-product app variables and test headers, encrypted |
 | `settings` | key/value; secrets encrypted |
 
-All tables are created automatically on start (`Base.metadata.create_all`). There are no migrations yet: new **tables** appear on their own, but a new **column** on an existing table needs a migration or a fresh database.
+The database is PostgreSQL in Docker on this PC ([database.md](database.md)). Tables are managed with Alembic migrations (`backend/migrations/`), applied on start. Without `AGNOGUARD_DATABASE_URL` (tests), SQLite is used and tables are created from the models.
 
 ## Folders on disk
 
@@ -86,7 +86,9 @@ Everything lives under `backend/data/` (change with `AGNOGUARD_DATA_DIR`):
 
 | Folder | Contents |
 |---|---|
-| `agnoguard.db` | The SQLite database |
+| `agnoguard.db` | The old SQLite database (kept as a backup after the move to PostgreSQL) |
+| `backups/` | PostgreSQL backups (`python -m app.pgsetup --backup`) |
+| `reports/<assessment>/` | Report versions (HTML, PDF) |
 | `secret.key` | Key that encrypts stored secrets (API keys). Keep it private. |
 | `uploads/` | ZIPs while they are being processed (deleted afterwards) |
 | `workspaces/<product>/source/` | Extracted product source. Read, never executed on the host. |

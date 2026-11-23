@@ -74,9 +74,18 @@ class Settings(BaseSettings):
     sandbox_autostart: bool = True  # start the sandbox when an assessment needs a running app
     auto_run_checks: bool = True  # start ready checks (safe defaults only) when the app can be reached
 
+    # PostgreSQL, e.g. postgresql+psycopg://agnoguard:<password>@127.0.0.1:5433/agnoguard
+    # (written by `python -m app.pgsetup`). Empty: SQLite in the data folder (tests use that).
+    database_url: SecretStr | None = None
+
     @property
-    def database_url(self) -> str:
-        return f"sqlite:///{(self.data_dir / 'agnoguard.db').as_posix()}"
+    def sqlalchemy_url(self) -> str:
+        url = self.database_url.get_secret_value().strip() if self.database_url else ""
+        return url or f"sqlite:///{(self.data_dir / 'agnoguard.db').as_posix()}"
+
+    @property
+    def uses_postgres(self) -> bool:
+        return self.sqlalchemy_url.startswith("postgresql")
 
     @property
     def workspaces_dir(self) -> Path:

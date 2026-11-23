@@ -4,6 +4,19 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-23
 
+### PostgreSQL on this PC
+- Decision: AgnoGuard stays on this PC and uses **PostgreSQL** instead of SQLite. → [database.md](database.md)
+- PostgreSQL 16 (`postgres:16.6-alpine`, pinned) runs in Docker as `agnoguard-postgres`:
+  - reachable on `127.0.0.1:5433` only, with its data in the Docker volume `agnoguard-pgdata` on D:;
+  - restarts with Docker Desktop, and the backend starts it if it's stopped;
+  - random password, kept in `backend/.env` only (`AGNOGUARD_DATABASE_URL`).
+- One-time setup: `uv run python -m app.pgsetup`. Your data was moved on 2026-11-23: 762 rows, every table's count matched. The old SQLite file is kept, plus a copy `data/agnoguard-before-postgres-20261123.db`.
+- **Migrations** (Alembic, `backend/migrations/`), applied on start: new columns no longer need a fresh database. A test fails if a model changes without a migration.
+- **Backups**: `uv run python -m app.pgsetup --backup` writes `data/backups/*.dump`. A restore into a scratch database was checked.
+- Tests never touch the real database: SQLite by default, or a fresh, dropped-afterwards PostgreSQL database with `AGNOGUARD_TEST_POSTGRES_URL`. The whole suite passes on both.
+- `test_results.code` widened to 80 characters (Semgrep rule ids are up to 60; SQLite never enforced the limit, PostgreSQL does).
+- New: `psycopg[binary]==3.3.9`, `alembic==1.20.1`. Docker Desktop must be running before AgnoGuard starts; `start-agnoguard` now waits up to 60 s for the backend.
+
 ### Sandboxes have no internet
 - The running app and its databases can't reach the internet any more. The build still can (`pip`, `npm`). → [sandbox.md](sandbox.md#no-internet)
 - How it works:

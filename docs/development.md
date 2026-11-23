@@ -15,6 +15,8 @@
 
 One click: `start-agnoguard.cmd` in the repo root. It frees ports 8000 and 5173, starts the backend (minimised window) and the frontend, and opens http://localhost:5173.
 
+**Docker Desktop must be running first**: the database (PostgreSQL) runs in it. The backend starts the database container if it's stopped. First time only: `uv run python -m app.pgsetup` in `backend` ([database.md](database.md)).
+
 By hand:
 
 ```powershell
@@ -70,7 +72,7 @@ npx vite build                     # production build
 | `test_autorun.py` | Checks start by themselves in order with safe defaults; next-step messages |
 | `test_github_live.py` (network) | Real GitHub: public repo, empty repo, wrong branch, missing repo |
 
-Test isolation: each session uses a temporary data folder, and `SANDBOX_AUTOSTART` and `AUTO_RUN_CHECKS` are off unless a test turns them on, so tests never build images by accident. Sandbox containers are labelled with an instance id derived from the data folder, so a test run never cleans up your real sandboxes.
+Test isolation: each session uses a temporary data folder and a throwaway database (SQLite; or a fresh PostgreSQL database with `AGNOGUARD_TEST_POSTGRES_URL`, never the real one), and `SANDBOX_AUTOSTART` and `AUTO_RUN_CHECKS` are off unless a test turns them on, so tests never build images by accident. Sandbox containers are labelled with an instance id derived from the data folder, so a test run never cleans up your real sandboxes.
 
 Controlled test targets live in `backend/tests/targets/`: `buggy_api.py` (known API bugs), `no_spec_api.py`, `perf_api.py` (fast, slow and failing endpoints).
 
