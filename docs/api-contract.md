@@ -19,11 +19,12 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 
 | Method & path | Returns |
 |---|---|
+| `GET /agents` | `items`: every agent: `id`, `name`, `category`, `state` (`running`, `idle`, `disabled`), `currentObjective`, `productName`, `lastEvent`, `built`, `usesAi`, `summary`, `rule`, `inspiredBy`. Planned agents are `built: false` |
 | `GET /health` | No sign-in. `{ status: "ok" \| "down", database, jobs }`: 200 when the database answers and the job runner is alive, else 503. Nothing else is revealed |
 | `GET /me` | Signed-in user: `id`, `displayName`, `email`, `roles` (`["admin"]`, `["tester"]` or `["viewer"]`) |
 | `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
 | `GET /assessments` | Recent assessments (Overview shape: `assessmentType`, `status`, `verdict`) |
-| `GET /agents`, `GET /findings` | Empty lists until later phases |
+| `GET /findings` | Empty list until the findings page exists |
 
 ## Products
 
@@ -63,6 +64,7 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
     "report": { "id": "rep_…", "version": 1, "status": "done", "verdict": "fail", "reasons": ["…"],
                 "files": [{ "kind": "html", "label": "Report (HTML)", "bytes": 18234, "sha256": "…" }],
                 "pdfError": null, "error": null, "createdAt": "…", "current": true } | null,
+    "workflow": [{ "capability": "api", "label": "API", "enabled": true, "options": {}, "runIf": null, "manual": false, "state": "ready", "reason": null }],
     "stopped": false
   } | null,
   "sandbox": { "available": true, "needed": true, "status": "running", "detail": null, "recipe": "python",
@@ -107,6 +109,9 @@ Options: API → see [api-testing.md](api-testing.md); performance → see [perf
 |---|---|---|
 | `POST /assessments/{id}/finish` | – | `Product`. Cancels running checks, starts nothing more, builds the report. 409 if already finished |
 | `POST /assessments/{id}/report` | – | `Product`. Builds a new version. 409 while a report is building or a check runs |
+| `PUT /assessments/{id}/workflow` | `{ steps }`. Order, on/off, conditions → `Product`. 422 plain reason, 409 if finished. [workflows.md](workflows.md) |
+| `DELETE /assessments/{id}/workflow` | Default workflow → `Product` |
+| `GET /assessments/{id}/events` | Server-Sent Events of real execution events; ends when done. [agent-studio.md](agent-studio.md#live-execution) |
 | `GET /reports/{id}/html` | – | The HTML report (inline, `Content-Security-Policy` with `sandbox`) |
 | `GET /reports/{id}/pdf` | – | The PDF report (404 if it couldn't be printed: see `pdfError`) |
 

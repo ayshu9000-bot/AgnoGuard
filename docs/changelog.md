@@ -10,6 +10,15 @@ Newest first. Every change adds a line here and updates the matching doc.
 - **`GET /health`** for start-up scripts and monitors: no sign-in, only ok or not ok.
 - Still to do in P1: logs to a file, free-disk warning in the UI, start with Windows.
 
+### Agent Studio on real data; workflows
+- **Agents tab** (first): every agent with its state and one rule. Built: Testing Agent, UI Journey Agent, Failure Explainer, Orchestrator, Policy Engine. Planned, inspired by AWS: Remediation (Amazon Q), Upgrade, Developer, Reachability (Inspector), API Action (Bedrock), Ops (DevOps Guru). Planned ones are listed, never run. `/agents` is now real; the Overview's Agent activity shows it too. → [agent-studio.md](agent-studio.md)
+- **Pipeline tab:** order, on/off and "run if" for a product's checks. Needs-approval steps are marked and never start by themselves.
+- **Workflow engine** (`/assessments/{id}/workflow`): the orchestrator follows it; a skipped check is shown as skipped, listed in the report as not applicable, never a pass. Only allowed fields; limits and approvals unchanged. → [workflows.md](workflows.md)
+- **Live Execution is real:** `GET /assessments/{id}/events` streams events built from real runs, findings and the report, and ends when done. The Studio accepts every event it sends (tested).
+- Kept: Workflow Builder (canvas) as a draft tool; it can't run anything yet.
+- New: migration `0002` (`assessments.workflow`). Applied on the next backend start.
+- Verified: 38 new backend tests, 8 new frontend tests. The autorun test caught a real bug (a missing default option crashed the assessment view); fixed with a test. Not clicked through in a browser.
+
 ### Menus restored (on request)
 - The simplified frontend (commit `e57585b`) was reverted at your request: the full menu is back (Overview, Agent Studio, and the other pages), with the old Overview, Products list, Add product and product page.
 - Backend: the `/assessments` list and the `/agents` and `/findings` endpoints those pages use are back. `/health` and the daily backup stay.

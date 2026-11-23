@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from .. import ai_settings, assessments
+from .. import agents, ai_settings, assessments
 from ..config import settings
 from ..db import get_db
 from ..jobs import runner
@@ -100,14 +100,14 @@ def list_assessments(db: Session = Depends(get_db), _: User = Depends(current_us
     return {"items": items, "total": len(items)}
 
 
-# Agents and findings arrive in later phases. Until then these return real, empty lists.
-
-
 @router.get("/agents")
-def list_agents(_: User = Depends(current_user)) -> dict:
-    return {"items": [], "total": 0}
+def list_agents(db: Session = Depends(get_db), _: User = Depends(current_user)) -> dict:
+    """The agents AgnoGuard has (built) and the ones planned, with what each is doing now."""
+    items = agents.listing(db)
+    return {"items": items, "total": len(items)}
 
 
+# Findings across products arrive with the findings page. Until then: a real, empty list.
 @router.get("/findings")
 def list_findings(_: User = Depends(current_user)) -> dict:
     return {"items": [], "total": 0}

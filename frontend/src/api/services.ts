@@ -32,6 +32,7 @@ import type {
   PlatformComponentStatus,
   Product,
   ProductSettings,
+  WorkflowStepInput,
 } from '@/types/domain';
 import { apiRequest, apiUrl } from './client';
 import { endpoints } from './endpoints';
@@ -89,6 +90,9 @@ export const productService = {
     }),
   newAssessment: (id: string, input: AssessmentInput) =>
     live(() => apiRequest<Product>(endpoints.productAssessments(id), { method: 'POST', body: input })),
+  saveWorkflow: (assessmentId: string, steps: WorkflowStepInput[]) =>
+    live(() => apiRequest<Product>(endpoints.assessmentWorkflow(assessmentId), { method: 'PUT', body: { steps } })),
+  resetWorkflow: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentWorkflow(assessmentId), { method: 'DELETE' })),
   /** Stop running checks, start nothing more, build the report now. */
   finishAssessment: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentFinish(assessmentId), { method: 'POST' })),
   rebuildReport: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentReport(assessmentId), { method: 'POST' })),

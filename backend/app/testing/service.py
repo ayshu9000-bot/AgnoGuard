@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, product_settings, reports, workspace
+from .. import assessments, audit, product_settings, reports, workflows, workspace
 from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
@@ -99,7 +99,7 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     return run
 
 
-AUTO_ORDER = ("api", "ui", "performance", "deployment", "security")  # security last: it needs no app, so it never delays them
+AUTO_ORDER = workflows.DEFAULT_ORDER  # the default workflow; an assessment's own workflow can change it
 
 
 def _auto_options() -> dict[str, dict[str, Any]]:
@@ -115,6 +115,11 @@ def _auto_options() -> dict[str, dict[str, Any]]:
 
 
 AUTO_OPTIONS: dict[str, dict[str, Any]] | None = None  # tests may override
+
+
+def effective_options(capability: str, options: dict[str, Any]) -> dict[str, Any]:
+    """What an automatic run of this step really uses: the .env defaults, then the step's own options."""
+    return {**(AUTO_OPTIONS or _auto_options()).get(capability, {}), **options}
 
 
 def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
@@ -136,15 +141,15 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
     if reports.is_stopped(db, current.id):  # ended with "Finish now"
         return None
     info = assessments.describe(db, product, current)
-    for key in AUTO_ORDER:
+    for step in workflows.plan(db, current):  # the assessment's workflow: order, on/off, conditions
+        key = step["capability"]
         check = next((c for c in info["checks"] if c["key"] == key), None)
-        if check is None or check["status"] != "ready" or check["run_id"]:
+        if step["next"] != "go" or check is None or check["status"] != "ready" or check["run_id"]:
             continue
         if key == "security" and not settings.auto_security_scan:
             continue
         try:
-            options = (AUTO_OPTIONS or _auto_options())[key]
-            run = create_run(db, product, key, dict(options), False, User(id=user_id, display_name="AgnoGuard"))
+            run = create_run(db, product, key, effective_options(key, step["options"]), False, User(id=user_id, display_name="AgnoGuard"))
         except RunRequestError as exc:
             log.info("Auto-run of %s skipped for %s: %s", key, product.id, exc)
             continue

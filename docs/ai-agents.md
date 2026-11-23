@@ -62,6 +62,10 @@ Priority: **1** = build next, **2** = after the 13 phases, **3** = when running 
 | A1 | **Support helper** | Answers "why did my run stop?" from the run, the logs and these docs | 2 |
 | A2 | **Docs keeper** | Opens a change to the docs when code changes (the rule in this repo: docs are updated with every change) | 2 |
 
+## AWS-inspired agents
+
+Listed in Agent Studio as planned: [agent-studio.md](agent-studio.md#agents). Build order: **Remediation** (S2 above), **Reachability**, **API Action**, **Upgrade**, **Developer**, **Ops**. Each keeps the rules above: it proposes, fixed code checks, a person approves anything that changes data.
+
 ## Build or adopt
 
 | Need | Suggestion |

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import workflows
 from .models import Assessment, Product, TestRun
 
 CHECKS: dict[str, tuple[str, str]] = {
@@ -126,11 +127,16 @@ def describe(db: Session, product: Product, assessment: Assessment, with_report:
     for r in runs:
         latest_run.setdefault(r.capability, r)
 
+    wf = {s["capability"]: s for s in workflows.plan(db, assessment, latest_run)}
     checks = []
     for key in assessment.checks:
         label, group = CHECKS[key]
         run = latest_run.get(key)
         status, reason = _check_state(key, product, run)
+        step = wf.get(key)
+        if run is None and product.status == "ready" and step and step["next"] in ("skip", "wait"):
+            # The workflow decides first: turned off or condition not met = skipped; condition pending = waiting.
+            status, reason = ("skipped" if step["next"] == "skip" else "waiting"), step["reason"]
         checks.append({"key": key, "label": label, "group": group, "status": status, "reason": reason, "run_id": run.id if run else None})
 
     states = [c["status"] for c in checks]
@@ -162,6 +168,20 @@ def describe(db: Session, product: Product, assessment: Assessment, with_report:
         "next": nxt,
         "report": report,
         "stopped": stopped,
+        "workflow": [
+            {
+                "capability": s["capability"],
+                "label": CHECKS[s["capability"]][0],
+                "enabled": s["enabled"],
+                "options": s["options"],
+                "run_if": s.get("runIf"),
+                "manual": workflows.needs_approval(s["capability"], s["options"]),
+                "state": next(c["status"] for c in checks if c["key"] == s["capability"]),
+                "reason": next(c["reason"] for c in checks if c["key"] == s["capability"]),
+            }
+            for s in workflows.steps_of(assessment)
+            if s["capability"] in assessment.checks
+        ],
     }
 
 

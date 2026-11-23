@@ -161,6 +161,9 @@ class Assessment(Base):
     owner_email: Mapped[str] = mapped_column(String(254))
     # Set by the policy engine (policy.py) when a report is built; cleared when a new run starts. Never set by AI.
     verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # The workflow: the order of the checks, which are on, and conditions (see workflows.py).
+    # None = the default order. Edited with PUT /assessments/{id}/workflow.
+    workflow: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     owner_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

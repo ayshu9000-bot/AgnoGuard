@@ -147,6 +147,25 @@ class ReportOut(Camel):
     """False when a run started after this report was built."""
 
 
+class RunIfOut(Camel):
+    after: CheckKey
+    result: Literal["passed", "not-passed"]
+
+
+class WorkflowStepOut(Camel):
+    """One step of the assessment's workflow: a check, on or off, with an optional condition."""
+
+    capability: CheckKey
+    label: str
+    enabled: bool
+    options: dict[str, Any]
+    run_if: RunIfOut | None
+    manual: bool
+    """Can't start by itself: needs your approval (state-changing requests, form submits, heavy load)."""
+    state: str
+    reason: str | None
+
+
 class AssessmentOut(Camel):
     id: str
     status: Literal["preparing", "running", "needs-action", "complete"]
@@ -157,6 +176,7 @@ class AssessmentOut(Camel):
     steps: list[StepOut]
     next: NextOut
     report: ReportOut | None = None
+    workflow: list[WorkflowStepOut] = []
     stopped: bool = False
     """Ended with "Finish now": nothing more starts by itself."""
 

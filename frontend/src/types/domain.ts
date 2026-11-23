@@ -140,7 +140,24 @@ export interface ProductAssessment {
   report: AssessmentReport | null;
   /** Ended with "Finish now": nothing more starts by itself. */
   stopped: boolean;
+  /** One step per check: order, on/off, condition. */
+  workflow: WorkflowStep[];
 }
+
+export interface WorkflowStep {
+  capability: CheckKey;
+  label: string;
+  enabled: boolean;
+  options: Record<string, unknown>;
+  runIf: { after: CheckKey; result: 'passed' | 'not-passed' } | null;
+  /** Can't start by itself: needs your approval. */
+  manual: boolean;
+  state: CheckStatus;
+  reason: string | null;
+}
+
+/** What is sent when saving: no label, state or reason. */
+export type WorkflowStepInput = Pick<WorkflowStep, 'capability' | 'enabled' | 'options' | 'runIf'>;
 
 export interface AssessmentReport {
   id: string;
@@ -336,6 +353,14 @@ export interface AgentSummary {
   productName: string | null;
   startedAt: string | null;
   lastEvent: string | null;
+  /** False: planned, nothing runs it yet. */
+  built?: boolean;
+  usesAi?: boolean;
+  summary?: string;
+  /** The one rule it always follows. */
+  rule?: string;
+  /** The AWS service the pattern comes from. */
+  inspiredBy?: string | null;
 }
 
 export interface Finding {

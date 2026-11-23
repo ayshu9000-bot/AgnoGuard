@@ -29,6 +29,8 @@ These docs describe what is built today. They are updated together with every ch
 | [manual-test-checklist.md](manual-test-checklist.md) | What to test by hand, step by step |
 | [security-testing.md](security-testing.md) | Security scans: secrets, code, dependencies, configuration, running app |
 | [testing-agent.md](testing-agent.md) | Describe what to test in plain language; the AI plans, you approve, it runs |
+| [agent-studio.md](agent-studio.md) | Agents (built and planned), Pipeline editor, Live Execution |
+| [workflows.md](workflows.md) | Order, on/off and conditions for an assessment's checks |
 | [reports.md](reports.md) | The verdict (fixed rules), the HTML/PDF report, Finish now |
 | [database.md](database.md) | PostgreSQL on this PC: setup, migrations, backups |
 | [ai-agents.md](ai-agents.md) | Which AI agents to add, in what order, and the rules they follow |

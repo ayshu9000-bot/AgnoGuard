@@ -42,6 +42,7 @@ export const endpoints = {
   config: '/settings/config',
   assessments: '/assessments',
   assessment: (id: string) => `/assessments/${seg(id)}`,
+  assessmentWorkflow: (id: string) => `/assessments/${seg(id)}/workflow`,
   assessmentFinish: (id: string) => `/assessments/${seg(id)}/finish`,
   assessmentReport: (id: string) => `/assessments/${seg(id)}/report`,
   reportFile: (id: string, kind: 'html' | 'pdf') => `/reports/${seg(id)}/${kind}`,

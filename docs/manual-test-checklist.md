@@ -121,6 +121,17 @@ Prerequisites: Docker Desktop running, backend and frontend started ([developmen
 - [ ] Docker stopped: the HTML report is still built and the card says why there's no PDF
 - [ ] A viewer can open reports but sees no Finish now or Rebuild
 
+## 12c. Agent Studio
+
+- [ ] **Agents** tab: 5 built agents and 6 planned ones ("Like Amazon Q Developer", …); planned cards are dashed and say Planned
+- [ ] Without an AI key the AI agents say "Needs an AI key"; Orchestrator and Policy Engine stay Idle
+- [ ] During a plan or a run the matching agent shows Running, with what it does and the product
+- [ ] **Pipeline** tab: pick a product; move a check, turn one off, add "If API passed"; Save; the Assessment card shows the change
+- [ ] A check that already ran can't be turned off; moving a check above its condition clears the condition
+- [ ] A check turned off or with an unmet condition shows Skipped with the reason; the report lists it as Not applicable
+- [ ] **Live** link: nodes and tool calls appear while a run goes; findings show with severity; the verdict at the end; the stream stops by itself
+- [ ] A viewer can watch Live but can't save a workflow
+
 ## 13. Restarts and failure handling
 
 - [ ] Restart the backend while a run is running: the sandbox is cleaned up; plans stay "running" until you press Stop
