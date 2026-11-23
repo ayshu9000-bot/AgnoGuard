@@ -19,7 +19,7 @@ import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
 import type { Product, ProductDiscovery, RunnableCheck } from '@/types/domain';
 import { formatRelative } from '@/lib/utils';
 import { AssessmentCard } from './AssessmentCard';
-import { ProductStatusBadge, SourceIcon } from './ProductBadges';
+import { ENVIRONMENT_LABELS, ProductStatusBadge, RISK_LABELS, SourceIcon } from './ProductBadges';
 import { ProductSettingsCard } from './ProductSettingsCard';
 import { SandboxCard } from './SandboxCard';
 import { TargetCard } from './TargetCard';
@@ -78,6 +78,8 @@ function ProductView({ product }: { product: Product }) {
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <span>{product.productType}</span>
+              <span>{ENVIRONMENT_LABELS[product.environment as keyof typeof ENVIRONMENT_LABELS] ?? product.environment}</span>
+              <span>{RISK_LABELS[product.riskTier]}</span>
               {product.repositoryUrl && (
                 <a href={product.repositoryUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 hover:text-foreground">
                   {product.repositoryUrl.replace('https://', '')} <ExternalLink className="h-3 w-3" />
@@ -105,15 +107,15 @@ function ProductView({ product }: { product: Product }) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          <PlanCard product={product} />
           <AssessmentCard product={product} onRun={setRunning} />
           <RunsCard productId={product.id} />
-          <PlanCard product={product} />
+          {d ? <DiscoveryCards d={d} /> : busy ? <Skeleton className="h-48 w-full" /> : null}
         </div>
         <div className="space-y-6">
           <SandboxCard product={product} />
-          <TargetCard product={product} />
           <ProductSettingsCard productId={product.id} />
-          {d ? <StackCard d={d} /> : busy ? <Skeleton className="h-40 w-full" /> : null}
+          <TargetCard product={product} />
         </div>
       </div>
 
@@ -138,67 +140,103 @@ function ProductView({ product }: { product: Product }) {
   );
 }
 
-/** What analysis found, in one compact card. */
-function StackCard({ d }: { d: ProductDiscovery }) {
+function DiscoveryCards({ d }: { d: ProductDiscovery }) {
   return (
-    <Card>
-      <CardHeader title="Stack" actions={<span className="text-xs text-muted-foreground">{formatRelative(d.analyzedAt)}</span>} />
-      <div className="space-y-3 p-4">
-        {d.languages.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-              {d.languages.map((l, i) => (
-                <span key={l.name} style={{ width: `${l.percent}%`, opacity: 1 - i * 0.11 }} className="bg-primary" />
-              ))}
+    <>
+      <Card>
+        <CardHeader title="Stack" actions={<span className="text-xs text-muted-foreground">Analysed {formatRelative(d.analyzedAt)}</span>} />
+        <div className="space-y-4 p-4">
+          {d.languages.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                {d.languages.map((l, i) => (
+                  <span key={l.name} style={{ width: `${l.percent}%`, opacity: 1 - i * 0.11 }} className="bg-primary" />
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {d.languages.map((l) => (
+                  <span key={l.name}>
+                    {l.name} <span className="text-muted-foreground">{l.percent}%</span>
+                  </span>
+                ))}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-              {d.languages.slice(0, 5).map((l) => (
-                <span key={l.name}>
-                  {l.name} <span className="text-muted-foreground">{l.percent}%</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-        <Row label="Frameworks">
-          <Chips items={d.frameworks} />
-        </Row>
-        <Row label="API spec">
-          {d.apiSpecs.length || d.runtimeApiSpec ? (
-            <ul className="space-y-1">
-              {d.apiSpecs.map((s) => (
-                <li key={s.path} className="truncate font-mono text-xs" title={`${s.format} · ${s.operations} operations`}>
-                  {s.path}
-                </li>
-              ))}
-              {d.runtimeApiSpec && <li className="truncate font-mono text-xs">{d.runtimeApiSpec}</li>}
-            </ul>
-          ) : (
-            <None />
           )}
-        </Row>
-        <Row label="Start">
-          {d.startCommands.length ? (
-            <code className="block truncate font-mono text-xs" title={`${d.startCommands[0].command} (${d.startCommands[0].source})`}>
-              {d.startCommands[0].command}
-            </code>
-          ) : (
-            <None />
-          )}
-        </Row>
-        <Row label="Files">
-          <span className="text-xs">
-            {d.fileCount.toLocaleString()} · {(d.totalBytes / 1024 / 1024).toFixed(1)} MB
-          </span>
-        </Row>
-      </div>
-    </Card>
+          <Row label="Frameworks">
+            <Chips items={d.frameworks} />
+          </Row>
+          <Row label="Packages">
+            {Object.keys(d.dependencyCounts).length ? (
+              <span className="text-sm">
+                {Object.entries(d.dependencyCounts)
+                  .map(([k, v]) => `${v} ${k}`)
+                  .join(' · ')}
+              </span>
+            ) : (
+              <None />
+            )}
+          </Row>
+          <Row label="Files">
+            <span className="text-sm">
+              {d.fileCount.toLocaleString()} · {(d.totalBytes / 1024 / 1024).toFixed(1)} MB{d.truncated ? ' (partial)' : ''}
+            </span>
+          </Row>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader title="Detected" />
+        <div className="space-y-4 p-4">
+          <Row label="API spec">
+            {d.apiSpecs.length || d.runtimeApiSpec ? (
+              <ul className="space-y-1 text-sm">
+                {d.apiSpecs.map((s) => (
+                  <li key={s.path}>
+                    <code className="font-mono text-xs">{s.path}</code>{' '}
+                    <span className="text-muted-foreground">
+                      {s.format} · {s.operations} ops
+                    </span>
+                  </li>
+                ))}
+                {d.runtimeApiSpec && (
+                  <li>
+                    <code className="font-mono text-xs">{d.runtimeApiSpec}</code> <span className="text-muted-foreground">at runtime</span>
+                  </li>
+                )}
+              </ul>
+            ) : (
+              <None />
+            )}
+          </Row>
+          <Row label="Start">
+            {d.startCommands.length ? (
+              <ul className="space-y-1">
+                {d.startCommands.map((c) => (
+                  <li key={c.command + c.source} className="text-sm">
+                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{c.command}</code>{' '}
+                    <span className="text-xs text-muted-foreground">{c.source}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <None />
+            )}
+          </Row>
+          <Row label="Tests">
+            <Chips items={d.testConfigs.map((t) => t.tool)} />
+          </Row>
+          <Row label="Containers">
+            <Chips items={d.containerFiles} mono />
+          </Row>
+        </div>
+      </Card>
+    </>
   );
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[76px_1fr] items-start gap-2">
+    <div className="grid grid-cols-[96px_1fr] items-start gap-3">
       <span className="pt-0.5 text-xs text-muted-foreground">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>

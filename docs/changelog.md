@@ -10,15 +10,9 @@ Newest first. Every change adds a line here and updates the matching doc.
 - **`GET /health`** for start-up scripts and monitors: no sign-in, only ok or not ok.
 - Still to do in P1: logs to a file, free-disk warning in the UI, start with Windows.
 
-### Simpler frontend, defined workflow
-- **Menu is four items:** Home, Products, Users (admin), Settings. Removed: Agent Studio, the Overview dashboard, and every "Soon" page (Assessments, Agent Registry, Integrations, Testing, Security, Deployment, Monitoring, Reports, Policies, Audit Logs).
-- **Home** shows the workflow in three steps (**Add → Check → Report**) and the latest result per product, with PASS / FAIL / INCONCLUSIVE and report links. → [workflow.md](workflow.md)
-- **Top bar:** only the theme switch and the account menu. Removed the product scope picker, notification bell and connection badge.
-- **Products list:** name, source, checks status, verdict, added.
-- **Add product:** Source → Checks → Owner. Removed Environment and Risk (they changed nothing; the Live URL has its own environment).
-- **Product page:** assessment, runs and Plan with AI first; sandbox, live URL, app settings and one compact Stack card beside them.
-- **Backend:** removed the unused `/assessments` list and the empty `/agents` and `/findings` endpoints.
-- **Removed:** the unused libraries `@xyflow/react`, `zod`, `zustand`, and the sample data and types for the deleted pages. The CSS is 40% smaller. Tests: 3 menu tests (the old ones were for Agent Studio).
+### Menus restored (on request)
+- The simplified frontend (commit `e57585b`) was reverted at your request: the full menu is back (Overview, Agent Studio, and the other pages), with the old Overview, Products list, Add product and product page.
+- Backend: the `/assessments` list and the `/agents` and `/findings` endpoints those pages use are back. `/health` and the daily backup stay.
 
 ### PostgreSQL on this PC
 - Decision: AgnoGuard stays on this PC and uses **PostgreSQL** instead of SQLite. → [database.md](database.md)

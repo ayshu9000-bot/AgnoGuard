@@ -16,7 +16,7 @@ def _fresh() -> TestClient:
 
 def test_everything_needs_sign_in(app_client):
     c = _fresh()
-    for path in ("/api/v1/products", "/api/v1/me", "/api/v1/settings/ai", "/api/v1/settings/config", "/api/v1/users"):
+    for path in ("/api/v1/products", "/api/v1/me", "/api/v1/assessments", "/api/v1/settings/config", "/api/v1/users"):
         assert c.get(path).status_code == 401, path
     assert c.get("/api/v1/auth/status").json() == {"setupNeeded": False, "user": None}
 

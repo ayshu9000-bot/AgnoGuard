@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AssessmentInput,
+  CreateAssessmentRequest,
   Product,
   ProductSettings,
   RegisterGithubRequest,
@@ -15,8 +16,12 @@ import {
   planService,
   authService,
   usersService,
+  agentService,
   aiSettingsService,
   configService,
+  assessmentService,
+  findingService,
+  platformService,
   productService,
   userService,
   type RegisterZipInput,
@@ -27,8 +32,12 @@ export const queryKeys = {
   currentUser: ['current-user'] as const,
   authStatus: ['auth-status'] as const,
   users: ['users'] as const,
+  platformStatus: ['platform-status'] as const,
   products: ['products'] as const,
   product: (id: string) => ['products', id] as const,
+  assessments: ['assessments'] as const,
+  agents: ['agents'] as const,
+  openFindings: ['findings', 'open'] as const,
   aiSettings: ['settings', 'ai'] as const,
   productRuns: (id: string) => ['products', id, 'runs'] as const,
   testRun: (id: string) => ['test-runs', id] as const,
@@ -99,15 +108,15 @@ export const useUpdateUser = () =>
   });
 export const useDeleteUser = () => useUsersMutation((id: string) => usersService.remove(id));
 
+export const usePlatformStatus = () =>
+  useQuery({ queryKey: queryKeys.platformStatus, queryFn: ({ signal }) => platformService.status(signal), refetchInterval: 60_000 });
+
 export const useProducts = () =>
   useQuery({
     queryKey: queryKeys.products,
     queryFn: ({ signal }) => productService.list(signal),
-    // Refresh while something is happening: source being prepared (fast) or checks running (slower).
-    refetchInterval: (q) => {
-      const items = (q.state.data as Sourced<Product[]> | undefined)?.data ?? [];
-      return items.some(isPending) ? 1500 : items.some((p) => p.assessment?.status === 'running') ? 5000 : false;
-    },
+    // Poll only while a product is being prepared — real backend status, no simulated progress.
+    refetchInterval: (q) => ((q.state.data as Sourced<Product[]> | undefined)?.data.some(isPending) ? 1500 : false),
   });
 
 export const useProduct = (id: string) =>
@@ -116,6 +125,15 @@ export const useProduct = (id: string) =>
     queryFn: ({ signal }) => productService.get(id, signal),
     refetchInterval: (q) => (q.state.data && isBusy(q.state.data) ? 1500 : false),
   });
+
+export const useAssessments = () =>
+  useQuery({ queryKey: queryKeys.assessments, queryFn: ({ signal }) => assessmentService.list(signal), refetchInterval: 30_000 });
+
+export const useAgents = () =>
+  useQuery({ queryKey: queryKeys.agents, queryFn: ({ signal }) => agentService.list(signal), refetchInterval: 30_000 });
+
+export const useOpenFindings = () =>
+  useQuery({ queryKey: queryKeys.openFindings, queryFn: ({ signal }) => findingService.listOpen(signal) });
 
 const runActive = (r: TestRun) => r.status === 'queued' || r.status === 'running';
 
@@ -155,6 +173,17 @@ export function useCancelRun(run: TestRun) {
 
 export const useAiSettings = () =>
   useQuery({ queryKey: queryKeys.aiSettings, queryFn: ({ signal }) => aiSettingsService.get(signal) });
+
+export function useCreateAssessment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (request: CreateAssessmentRequest) => assessmentService.create(request),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.assessments });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.agents });
+    },
+  });
+}
 
 /** Product mutations: every success refreshes the product list and the product itself. */
 function useProductMutation<TArgs>(fn: (args: TArgs) => Promise<Product | void>) {
@@ -209,7 +238,10 @@ function useAiMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.platformStatus });
+    },
   });
 }
 

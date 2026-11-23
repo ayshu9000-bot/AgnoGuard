@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import '@fontsource-variable/inter';
+import '@xyflow/react/dist/style.css';
 import './index.css';
 import { App } from './App';
 

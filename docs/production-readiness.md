@@ -66,6 +66,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 | No monitoring, metrics or alerting | Failures are only visible in the UI and logs |
 | In Git with a CI workflow, but not pushed to GitHub yet | CI hasn't run on GitHub; no shared history or review |
 | Windows-focused start scripts and paths | Linux server deployment not tried |
+| Overview, Agent Studio and some menu items are partly placeholders ("Soon") | Unfinished screens are visible to users |
 
 ## Improvements, in order
 

@@ -1,6 +1,6 @@
 # Assessments
 
-An assessment records what the owner asked to check and who receives the report. Each product shows its latest assessment; "New" on the Assessment card starts another one (earlier ones are kept).
+An assessment records what the owner asked to check and who receives the report. Each product shows its latest assessment; "New" on the Assessment card starts another one (earlier ones stay in the Overview list).
 
 Code: `backend/app/assessments.py`, `frontend/src/features/products/AssessmentCard.tsx`, `ChecksPicker.tsx`.
 
@@ -15,7 +15,8 @@ The user picks one type. The type maps to checks:
 | Security | Security |
 | Deployment readiness | Deployment (built, [deployment-readiness.md](deployment-readiness.md)) |
 
-The API itself takes the list of checks (`"checks": ["ui","api","performance"]`), so the mapping lives in the frontend (`KIND_CHECKS`).
+The API itself takes the list of checks (`"checks": ["ui","api","performance"]`), so the mapping lives in the frontend (`KIND_CHECKS`). The Overview labels an assessment by its checks: one group → that group's name, several → "Full assessment".
+
 ## Checks today
 
 | Check | Tool | Built? | Needs a running app |
@@ -111,5 +112,6 @@ A test run started from the product page is attached to the latest assessment if
 | `POST /products/github`, `POST /products/zip` | Register a product **and** its first assessment (`checks`, `ownerEmail` required) |
 | `POST /products/{id}/assessments` | Start a new assessment for an existing product |
 | `GET /products/{id}` | Includes `assessment` (latest, with `checks` and `steps`) |
+| `GET /assessments` | Recent assessments for the Overview |
 
 The owner email is validated (`name@domain.tld`, max 254 characters) and stored lower-case. Nothing is sent to it yet.

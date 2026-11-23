@@ -8,13 +8,12 @@ export const Dialog = DialogPrimitive.Root;
 
 interface DialogContentProps {
   title: string;
-  description?: ReactNode;
+  description: ReactNode;
   children: ReactNode;
   className?: string;
 }
 
 export function DialogContent({ title, description, children, className }: DialogContentProps) {
-  // Radix wants a description for screen readers; an empty one is hidden.
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/30 animate-fade-in" />
@@ -26,9 +25,7 @@ export function DialogContent({ title, description, children, className }: Dialo
       >
         <div className="mb-4 pr-8">
           <DialogPrimitive.Title className="text-base font-semibold tracking-tight">{title}</DialogPrimitive.Title>
-          <DialogPrimitive.Description className={description ? 'mt-1 text-sm text-muted-foreground' : 'sr-only'}>
-            {description ?? title}
-          </DialogPrimitive.Description>
+          <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">{description}</DialogPrimitive.Description>
         </div>
         {children}
         <DialogPrimitive.Close

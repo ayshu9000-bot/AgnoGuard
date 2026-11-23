@@ -1,4 +1,10 @@
-/** Every backend path the UI uses (docs/api-contract.md). Components never hard-code URLs. */
+/**
+ * PROPOSED API CONTRACT — every backend path the UI uses lives here.
+ *
+ * No AgnoGuard backend was available when this frontend was created, so these paths
+ * are a proposal (see docs/api-contract.md). When the real backend is connected,
+ * reconcile the paths here; components never hard-code URLs.
+ */
 const seg = (value: string) => encodeURIComponent(value);
 
 export const endpoints = {
@@ -10,6 +16,7 @@ export const endpoints = {
   authPassword: '/auth/password',
   users: '/users',
   user: (id: string) => `/users/${seg(id)}`,
+  platformStatus: '/platform/status',
   products: '/products',
   product: (id: string) => `/products/${seg(id)}`,
   productZip: '/products/zip',
@@ -33,7 +40,20 @@ export const endpoints = {
   aiSettings: '/settings/ai',
   aiSettingsTest: '/settings/ai/test',
   config: '/settings/config',
+  assessments: '/assessments',
+  assessment: (id: string) => `/assessments/${seg(id)}`,
   assessmentFinish: (id: string) => `/assessments/${seg(id)}/finish`,
   assessmentReport: (id: string) => `/assessments/${seg(id)}/report`,
   reportFile: (id: string, kind: 'html' | 'pdf') => `/reports/${seg(id)}/${kind}`,
+  /** Server-Sent Events stream of execution events for one assessment. */
+  assessmentEvents: (id: string) => `/assessments/${seg(id)}/events`,
+  agents: '/agents',
+  findings: (params: { status?: string; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return qs ? `/findings?${qs}` : '/findings';
+  },
+  workflow: (id: string) => `/workflows/${seg(id)}`,
 } as const;

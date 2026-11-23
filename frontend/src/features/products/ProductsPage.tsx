@@ -10,8 +10,7 @@ import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
 import { formatDateTime, formatRelative } from '@/lib/utils';
 import { AddProductDialog } from './AddProductDialog';
-import { VerdictBadge } from '@/components/ui/status';
-import { AssessmentStatusBadge, ProductStatusBadge, SourceIcon } from './ProductBadges';
+import { CapabilityBadge, ProductStatusBadge, SourceIcon } from './ProductBadges';
 
 export function ProductsPage() {
   const products = useProducts();
@@ -43,9 +42,9 @@ export function ProductsPage() {
                   <tr className="border-b text-left text-xs text-muted-foreground">
                     <th scope="col" className="px-4 py-2 font-medium">Name</th>
                     <th scope="col" className="px-4 py-2 font-medium">Type</th>
-                    <th scope="col" className="px-4 py-2 font-medium">Source</th>
-                    <th scope="col" className="px-4 py-2 font-medium">Checks</th>
-                    <th scope="col" className="px-4 py-2 font-medium">Verdict</th>
+                    <th scope="col" className="px-4 py-2 font-medium">Status</th>
+                    <th scope="col" className="px-4 py-2 font-medium">UI · API · Perf</th>
+                    <th scope="col" className="px-4 py-2 font-medium">Target</th>
                     <th scope="col" className="px-4 py-2 font-medium">Added</th>
                   </tr>
                 </thead>
@@ -69,11 +68,15 @@ export function ProductsPage() {
                         <ProductStatusBadge product={p} />
                       </td>
                       <td className="px-4 py-2.5">
-                        <AssessmentStatusBadge product={p} />
+                        <div className="flex gap-1">
+                          {p.capabilities.map((c) => (
+                            <span key={c.key} title={`${c.label}: ${c.reason ?? 'Ready'}`}>
+                              <CapabilityBadge status={c.status} />
+                            </span>
+                          ))}
+                        </div>
                       </td>
-                      <td className="px-4 py-2.5">
-                        <VerdictBadge verdict={p.assessment?.verdict ?? null} />
-                      </td>
+                      <td className="max-w-[220px] truncate px-4 py-2.5 font-mono text-xs text-muted-foreground">{p.target?.url ?? '—'}</td>
                       <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground" title={formatDateTime(p.registeredAt)}>
                         {formatRelative(p.registeredAt)}
                       </td>

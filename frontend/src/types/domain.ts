@@ -1,9 +1,57 @@
-/** Models returned by the AgnoGuard backend (docs/api-contract.md). */
+/**
+ * Domain models consumed from the AgnoGuard backend.
+ * These mirror the PROPOSED contract in docs/api-contract.md and must be reconciled
+ * with the real backend models once they are available.
+ */
 
-/** Policy verdict, from fixed rules. Missing evidence or failed tools never yield 'pass'. */
+export type RunStatus =
+  | 'pending'
+  | 'planning'
+  | 'awaiting_approval'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'inconclusive';
+
+export const RUN_STATUSES = [
+  'pending',
+  'planning',
+  'awaiting_approval',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+  'inconclusive',
+] as const satisfies readonly RunStatus[];
+
+export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  'pending',
+  'planning',
+  'awaiting_approval',
+  'running',
+]);
+
+export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  'completed',
+  'failed',
+  'cancelled',
+  'inconclusive',
+]);
+
+/** Final Policy Engine decision. Missing evidence or failed tools must never yield 'pass'. */
 export type Verdict = 'pass' | 'fail' | 'inconclusive';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+
+export type AssessmentType = 'testing' | 'security' | 'deployment_readiness' | 'full';
+
+export const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
+  testing: 'Testing',
+  security: 'Security',
+  deployment_readiness: 'Deployment readiness',
+  full: 'Full assessment',
+};
 
 export type RiskTier = 'tier_1' | 'tier_2' | 'tier_3';
 
@@ -150,6 +198,8 @@ export interface ProductDiscovery {
 export interface RegisterGithubRequest extends AssessmentInput {
   repositoryUrl: string;
   name?: string;
+  environment: TargetEnvironment;
+  riskTier: RiskTier;
 }
 
 export interface SetTargetRequest {
@@ -261,6 +311,61 @@ export interface AiSettings {
   updatedAt: string | null;
 }
 
+export interface Assessment {
+  id: string;
+  productId: string;
+  productName: string;
+  assessmentType: AssessmentType;
+  status: RunStatus;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  verdict: Verdict | null;
+}
+
+export type AgentCategory = 'planning' | 'testing' | 'security' | 'deployment' | 'monitoring';
+export type AgentRuntimeState = 'idle' | 'running' | 'disabled' | 'unhealthy';
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  category: AgentCategory;
+  state: AgentRuntimeState;
+  currentObjective: string | null;
+  assessmentId: string | null;
+  productName: string | null;
+  startedAt: string | null;
+  lastEvent: string | null;
+}
+
+export interface Finding {
+  id: string;
+  title: string;
+  severity: Severity;
+  status: 'open' | 'resolved' | 'accepted_risk';
+  productId: string;
+  productName: string;
+  assessmentId: string;
+  source: string;
+  detectedAt: string;
+}
+
+export interface FindingsPage {
+  items: Finding[];
+  /** Total open findings across all pages, when the backend reports it. */
+  total: number;
+}
+
+export type ComponentHealth = 'operational' | 'degraded' | 'down' | 'unknown';
+
+export interface PlatformComponentStatus {
+  id: string;
+  name: string;
+  health: ComponentHealth;
+  detail: string | null;
+  checkedAt: string | null;
+}
+
 export interface CurrentUser {
   id: string;
   displayName: string;
@@ -291,6 +396,12 @@ export interface AppUser {
 export interface ListResponse<T> {
   items: T[];
   total?: number;
+}
+
+export interface CreateAssessmentRequest {
+  productId: string;
+  assessmentType: AssessmentType;
+  objectives: string[];
 }
 
 export type PlanStatus = 'drafting' | 'ready' | 'running' | 'done' | 'failed' | 'cancelled';

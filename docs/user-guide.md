@@ -8,17 +8,15 @@ For anyone using AgnoGuard. How to add a product, what you'll see on screen, and
 - **Sign in.** The very first time, create the admin account (name, email, password). Admins add everyone else under **Users**. Viewers can look but not change anything: [users-and-roles.md](users-and-roles.md).
 - **Docker Desktop is running** (whale icon in the taskbar, "Engine running"). Without it AgnoGuard can analyse code but can't run the app, so no tests can run.
 
-The menu has four items: **Home** (latest result per product), **Products**, **Users** (admins) and **Settings**. The workflow in three steps: [workflow.md](workflow.md).
-
 ## 1. Add the product
 
-**Home or Products → Add product.** Three short steps:
+**Products → Add product.** Three short steps:
 
 | Step | You enter | Tips |
 |---|---|---|
 | Source | A GitHub link, or a ZIP file (max 200 MB) | Public repos only. Any link form works: `github.com/owner/repo`, a branch link, or a folder link (only that folder is checked). |
-| Checks | Full assessment · Testing · Security · Deployment readiness | Testing = UI, API and performance. Not sure? Pick Full assessment. |
-| Owner | The email that gets the report | The report is built today; emailing it is coming in a later update. |
+| Type | Full assessment · Testing · Security · Deployment readiness | Testing = UI, API and performance. Not sure? Pick Full assessment. |
+| Owner | The email that gets the report, environment, risk | The report is built today; emailing it is coming in a later update. |
 
 Click **Add product**. You land on the product page.
 
