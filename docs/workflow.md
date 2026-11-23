@@ -1,6 +1,16 @@
 # Workflow
 
-From the user's side there are three choices: the **source**, the **assessment type** and the **owner email**. Everything after that is automatic, including starting the checks. User-facing walkthrough and troubleshooting: [user-guide.md](user-guide.md).
+Three steps. The Home page shows the same three.
+
+| Step | You | AgnoGuard |
+|---|---|---|
+| **1 · Add** | GitHub link or ZIP, the checks, the owner's email | Fetches and analyses the source. Nothing runs yet |
+| **2 · Check** | Nothing. Approve only what changes data (form submits, POST requests, heavy load) | Builds the app in a sandbox with no internet, runs the checks one at a time |
+| **3 · Report** | Open the HTML or PDF. **Finish now** to end early | Fixed rules give **PASS**, **FAIL** or **INCONCLUSIVE**, with evidence. Email: next phase |
+
+**Menu:** Home · Products · Users (admin) · Settings. Home lists the latest result per product. A product page has the assessment and runs first, setup (sandbox, live URL, app settings) beside it.
+
+Details below. Walkthrough and troubleshooting: [user-guide.md](user-guide.md).
 
 ```mermaid
 flowchart TD
@@ -21,8 +31,8 @@ flowchart TD
 | # | Step | What happens | Where it shows |
 |---|---|---|---|
 | 1 | Add product | GitHub link (any common form) or a ZIP up to 200 MB. Name is optional for GitHub. | Add product dialog, step "Source" |
-| 2 | Choose type | One of four cards. The type decides which checks are created (see [assessments.md](assessments.md)). | Step "Type" |
-| 3 | Owner | Email the report goes to; environment and risk tier. | Step "Owner" |
+| 2 | Choose checks | One of four cards. The type decides which checks are created (see [assessments.md](assessments.md)). | Step "Checks" |
+| 3 | Owner | Email the report goes to. | Step "Owner" |
 | 4 | Fetch | GitHub: the default branch (or the linked branch/folder) is downloaded as a ZIP. ZIP: the upload is extracted safely. | Product badge "Downloading" / "Extracting"; step **Fetch** |
 | 5 | Analyse | Languages, frameworks, start commands, API specs, test configs, containers. No code runs. | Badge "Analysing"; step **Analyse**; Stack and Detected cards |
 | 6 | Build | If the type needs a running app and no live URL is set, the sandbox starts by itself. | Sandbox card; step **Build** |

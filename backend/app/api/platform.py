@@ -1,14 +1,14 @@
 import shutil
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from .. import ai_settings, assessments
+from .. import ai_settings
 from ..config import settings
 from ..db import get_db
 from ..jobs import runner
-from ..models import Assessment, Product, utcnow
+from ..models import utcnow
 from ..sandbox import docker
 from ..schemas import ComponentStatus, CurrentUserOut, ListResponse
 from ..security import User, current_user
@@ -74,26 +74,3 @@ def platform_status(db: Session = Depends(get_db), _: User = Depends(current_use
     return ListResponse(items=items)
 
 
-@router.get("/assessments")
-def list_assessments(db: Session = Depends(get_db), _: User = Depends(current_user)) -> dict:
-    rows = db.execute(
-        select(Assessment, Product)
-        .join(Product, Product.id == Assessment.product_id)
-        .order_by(Assessment.created_at.desc())
-        .limit(50)
-    ).all()
-    items = [assessments.overview_row(db, p, a) for a, p in rows]
-    return {"items": items, "total": len(items)}
-
-
-# Agents and findings arrive in later phases. Until then these return real, empty lists.
-
-
-@router.get("/agents")
-def list_agents(_: User = Depends(current_user)) -> dict:
-    return {"items": [], "total": 0}
-
-
-@router.get("/findings")
-def list_findings(_: User = Depends(current_user)) -> dict:
-    return {"items": [], "total": 0}

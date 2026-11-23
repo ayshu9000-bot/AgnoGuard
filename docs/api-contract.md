@@ -21,8 +21,6 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 |---|---|
 | `GET /me` | Signed-in user: `id`, `displayName`, `email`, `roles` (`["admin"]`, `["tester"]` or `["viewer"]`) |
 | `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
-| `GET /assessments` | Recent assessments (Overview shape: `assessmentType`, `status`, `verdict`) |
-| `GET /agents`, `GET /findings` | Empty lists until later phases |
 
 ## Products
 
@@ -30,8 +28,8 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 |---|---|---|
 | `GET /products` | – | `items: Product[]` |
 | `GET /products/{id}` | – | `Product` |
-| `POST /products/github` | `{ repositoryUrl, name?, environment, riskTier, checks[], ownerEmail }` | `Product` (201) |
-| `POST /products/zip` | multipart: `file`, `name`, `environment`, `riskTier`, `checks` (comma separated), `ownerEmail` | `Product` (201) |
+| `POST /products/github` | `{ repositoryUrl, name?, checks[], ownerEmail }` (`environment`, `riskTier` optional, unused by the UI) | `Product` (201) |
+| `POST /products/zip` | multipart: `file`, `name`, `checks` (comma separated), `ownerEmail` (`environment`, `riskTier` optional) | `Product` (201) |
 | `POST /products/{id}/rediscover` | – | `Product` |
 | `POST /products/{id}/assessments` | `{ checks[], ownerEmail }` | `Product` (201) |
 | `PUT /products/{id}/target` | `{ url, environment, authorized: true }` | `Product` |

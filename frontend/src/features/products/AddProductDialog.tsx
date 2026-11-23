@@ -6,18 +6,16 @@ import { describeError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/feedback';
-import { Field, Input, Select } from '@/components/ui/form';
+import { Field, Input } from '@/components/ui/form';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import type { RiskTier, TargetEnvironment } from '@/types/domain';
 import { cn } from '@/lib/utils';
 import { AssessmentKindPicker, EMAIL_PATTERN, KIND_CHECKS, type AssessmentKind } from './ChecksPicker';
-import { ENVIRONMENT_LABELS, RISK_LABELS } from './ProductBadges';
 
 const DEFAULT_MAX_MB = 200; // until the backend config has loaded; the backend enforces the real limit
 /** Loose check only; the backend parses every common link form (no https, www., .git, /tree/branch/folder, git@…). */
 const GITHUB_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com[/:][A-Za-z0-9-]+\/[A-Za-z0-9._-]+/i;
 const GIT_SSH = /^git@github\.com:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+/i;
-const STEPS = ['Source', 'Type', 'Owner'] as const;
+const STEPS = ['Source', 'Checks', 'Owner'] as const;
 
 export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
@@ -28,8 +26,6 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState<AssessmentKind>('full');
   const [ownerEmail, setOwnerEmail] = useState('');
-  const [environment, setEnvironment] = useState<TargetEnvironment>('development');
-  const [riskTier, setRiskTier] = useState<RiskTier>('tier_3');
   const [touched, setTouched] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -90,15 +86,15 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
     };
     const assessment = { checks: KIND_CHECKS[kind], ownerEmail: ownerEmail.trim() };
     if (source === 'zip' && file) {
-      zip.mutate({ file, name: name.trim(), environment, riskTier, ...assessment }, { onSuccess: done });
+      zip.mutate({ file, name: name.trim(), ...assessment }, { onSuccess: done });
     } else {
-      github.mutate({ repositoryUrl: url.trim(), name: name.trim() || undefined, environment, riskTier, ...assessment }, { onSuccess: done });
+      github.mutate({ repositoryUrl: url.trim(), name: name.trim() || undefined, ...assessment }, { onSuccess: done });
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent title="Add product" description="Source is analysed, never run on this machine.">
+      <DialogContent title="Add product">
         <form onSubmit={submit} className="space-y-4" noValidate>
           <ol className="flex items-center gap-2 text-xs" aria-label="Steps">
             {STEPS.map((label, i) => (
@@ -194,46 +190,20 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
           {step === 1 && <AssessmentKindPicker value={kind} onChange={setKind} />}
 
           {step === 2 && (
-            <>
-              <Field label="Owner email" hint="The report is sent here." error={touched ? errors.email : null}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    type="email"
-                    autoComplete="email"
-                    value={ownerEmail}
-                    onChange={(e) => setOwnerEmail(e.target.value)}
-                    placeholder="name@company.com"
-                    autoFocus
-                    aria-invalid={touched && !!errors.email}
-                  />
-                )}
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Environment">
-                  {(id) => (
-                    <Select id={id} value={environment} onChange={(e) => setEnvironment(e.target.value as TargetEnvironment)}>
-                      {Object.entries(ENVIRONMENT_LABELS).map(([v, l]) => (
-                        <option key={v} value={v}>
-                          {l}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-                <Field label="Risk">
-                  {(id) => (
-                    <Select id={id} value={riskTier} onChange={(e) => setRiskTier(e.target.value as RiskTier)}>
-                      {Object.entries(RISK_LABELS).map(([v, l]) => (
-                        <option key={v} value={v}>
-                          {l}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-              </div>
-            </>
+            <Field label="Owner email" hint="Gets the report." error={touched ? errors.email : null}>
+              {(id) => (
+                <Input
+                  id={id}
+                  type="email"
+                  autoComplete="email"
+                  value={ownerEmail}
+                  onChange={(e) => setOwnerEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  autoFocus
+                  aria-invalid={touched && !!errors.email}
+                />
+              )}
+            </Field>
           )}
 
           {mutation.isError && <Notice tone="danger" title={describeError(mutation.error).message} />}

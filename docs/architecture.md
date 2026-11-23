@@ -101,9 +101,11 @@ Everything lives under `backend/data/` (change with `AGNOGUARD_DATA_DIR`):
 |---|---|
 | `src/api/` | `client.ts` (fetch + errors), `endpoints.ts` (every URL), `services.ts`, `queries.ts` (React Query hooks and polling) |
 | `src/types/domain.ts` | TypeScript shapes of API responses |
-| `src/features/products/` | Products list, add-product dialog, product page, assessment card, sandbox card, live-URL card |
-| `src/features/testing/` | Run dialogs (API, performance), run page, runs list |
-| `src/features/settings/` | AI key and model |
-| `src/features/overview/`, `agent-studio/` | Overview dashboard, workflow builder |
+| `src/features/home/` | Home: the three workflow steps and the latest result per product |
+| `src/features/products/` | Products list, add-product dialog, product page, assessment card, report panel, sandbox card, live-URL card |
+| `src/features/testing/` | Run dialogs, run page, runs list, Plan with AI |
+| `src/features/settings/`, `users/`, `auth/` | Settings (read-only), users, sign-in |
+
+Menu: Home, Products, Users (admin), Settings. Only pages that work; no placeholders.
 
 Polling: a product page refreshes every 1.5 s while the source is being prepared, the sandbox is building or a check is running; a run page every 2 s while the run is active. Otherwise nothing polls.

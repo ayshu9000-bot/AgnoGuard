@@ -1,12 +1,5 @@
 import { env } from '@/config/env';
-import {
-  SAMPLE_AGENTS,
-  SAMPLE_ASSESSMENTS,
-  SAMPLE_FINDINGS,
-  SAMPLE_PLATFORM_STATUS,
-  SAMPLE_PRODUCTS,
-  SAMPLE_USER,
-} from '@/data/sample';
+import { SAMPLE_PRODUCTS, SAMPLE_USER } from '@/data/sample';
 import type {
   AiSettings,
   AppConfig,
@@ -19,17 +12,9 @@ import type {
   TestRunDetail,
   TestPlan,
   RegisterGithubRequest,
-  RiskTier,
   SetTargetRequest,
-  TargetEnvironment,
-  AgentSummary,
-  Assessment,
-  CreateAssessmentRequest,
   CurrentUser,
-  FindingsPage,
-  Finding,
   ListResponse,
-  PlatformComponentStatus,
   Product,
   ProductSettings,
 } from '@/types/domain';
@@ -65,8 +50,6 @@ async function live<T>(fn: () => Promise<T>): Promise<T> {
 export interface RegisterZipInput extends AssessmentInput {
   file: File;
   name: string;
-  environment: TargetEnvironment;
-  riskTier: RiskTier;
 }
 
 export const productService = {
@@ -81,8 +64,6 @@ export const productService = {
       const form = new FormData();
       form.append('file', input.file);
       form.append('name', input.name);
-      form.append('environment', input.environment);
-      form.append('riskTier', input.riskTier);
       form.append('checks', input.checks.join(','));
       form.append('ownerEmail', input.ownerEmail);
       return apiRequest<Product>(endpoints.productZip, { method: 'POST', body: form });
@@ -139,47 +120,6 @@ export const aiSettingsService = {
 /** Settings from backend/.env (read-only in the UI). */
 export const configService = {
   get: (signal?: AbortSignal) => live(() => apiRequest<AppConfig>(endpoints.config, { signal })),
-};
-
-export const assessmentService = {
-  list: (signal?: AbortSignal) =>
-    resolve(
-      () => apiRequest<ListResponse<Assessment>>(endpoints.assessments, { signal }).then((r) => r.items),
-      () => SAMPLE_ASSESSMENTS,
-    ),
-  /** Creation always goes to the backend, which plans, approves and orchestrates the run. */
-  create: async (request: CreateAssessmentRequest) => {
-    if (!env.apiBaseUrl) throw new BackendNotConfiguredError();
-    return apiRequest<Assessment>(endpoints.assessments, { method: 'POST', body: request });
-  },
-};
-
-export const agentService = {
-  list: (signal?: AbortSignal) =>
-    resolve(
-      () => apiRequest<ListResponse<AgentSummary>>(endpoints.agents, { signal }).then((r) => r.items),
-      () => SAMPLE_AGENTS,
-    ),
-};
-
-export const findingService = {
-  listOpen: (signal?: AbortSignal) =>
-    resolve<FindingsPage>(
-      () =>
-        apiRequest<ListResponse<Finding>>(endpoints.findings({ status: 'open', limit: 50 }), { signal }).then((r) => ({
-          items: r.items,
-          total: r.total ?? r.items.length,
-        })),
-      () => ({ items: SAMPLE_FINDINGS, total: SAMPLE_FINDINGS.length }),
-    ),
-};
-
-export const platformService = {
-  status: (signal?: AbortSignal) =>
-    resolve(
-      () => apiRequest<ListResponse<PlatformComponentStatus>>(endpoints.platformStatus, { signal }).then((r) => r.items),
-      () => SAMPLE_PLATFORM_STATUS,
-    ),
 };
 
 export const userService = {

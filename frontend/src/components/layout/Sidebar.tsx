@@ -19,35 +19,33 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
   return (
     <aside
       aria-label="Primary navigation"
-      className={cn(
-        'flex shrink-0 flex-col border-r bg-sidebar transition-[width] duration-200 ease-out',
-        collapsed ? 'w-16' : 'w-60',
-      )}
+      className={cn('flex shrink-0 flex-col border-r bg-sidebar transition-[width] duration-200 ease-out', collapsed ? 'w-16' : 'w-56')}
     >
       <div className={cn('flex h-14 items-center gap-2.5 border-b', collapsed ? 'justify-center px-0' : 'px-4')}>
         <Logo className="shrink-0" />
-        {!collapsed && (
-          <div className="min-w-0 leading-tight">
-            <div className="text-sm font-semibold tracking-tight">AgnoGuard</div>
-            <div className="truncate text-[11px] text-muted-foreground">Engineering Command Center</div>
-          </div>
-        )}
+        {!collapsed && <span className="text-sm font-semibold tracking-tight">AgnoGuard</span>}
       </div>
 
       <nav className="flex-1 overflow-y-auto p-2">
-        {NAV_GROUPS.map((group, index) => (
-          <div key={group.id}>
-            {index > 0 && <div className="my-2 border-t" />}
-            {!collapsed && <SectionLabel>{group.label}</SectionLabel>}
-            <ul className="space-y-0.5">
-              {visible.filter((i) => i.group === group.id).map((item) => (
-                <li key={item.path}>
-                  <SidebarLink item={item} collapsed={collapsed} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        {NAV_GROUPS.map((group, index) => {
+          const items = visible.filter((i) => i.group === group.id);
+          if (!items.length) return null;
+          return (
+            <div key={group.id}>
+              {index > 0 && <div className="my-2 border-t" />}
+              {!collapsed && group.label && (
+                <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{group.label}</div>
+              )}
+              <ul className="space-y-0.5">
+                {items.map((item) => (
+                  <li key={item.path}>
+                    <SidebarLink item={item} collapsed={collapsed} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
       </nav>
 
       {canToggle && (
@@ -60,24 +58,11 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
           >
-            {collapsed ? (
-              <ChevronsRight />
-            ) : (
-              <>
-                <ChevronsLeft />
-                Collapse
-              </>
-            )}
+            {collapsed ? <ChevronsRight /> : <ChevronsLeft />}
           </Button>
         </div>
       )}
     </aside>
-  );
-}
-
-function SectionLabel({ children }: { children: string }) {
-  return (
-    <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{children}</div>
   );
 }
 
@@ -96,24 +81,13 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean })
       }
     >
       <Icon className="h-4 w-4 shrink-0" aria-hidden />
-      {collapsed ? (
-        <span className="sr-only">{item.label}</span>
-      ) : (
-        <>
-          <span className="flex-1 truncate">{item.label}</span>
-          {item.status === 'planned' && (
-            <span className="rounded border px-1.5 py-px text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              Soon
-            </span>
-          )}
-        </>
-      )}
+      {collapsed ? <span className="sr-only">{item.label}</span> : <span className="flex-1 truncate">{item.label}</span>}
     </NavLink>
   );
 
   if (!collapsed) return link;
   return (
-    <Tooltip side="right" content={item.status === 'planned' ? `${item.label} — not yet available` : item.label}>
+    <Tooltip side="right" content={item.label}>
       {link}
     </Tooltip>
   );

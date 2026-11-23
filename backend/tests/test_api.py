@@ -107,14 +107,19 @@ def test_assessment_tracks_chosen_checks(client, monkeypatch):
     assert {c["key"]: c["status"] for c in a["checks"]}["api"] == "ready"
     assert {s["key"]: s["status"] for s in a["steps"]}["build"] == "skipped"
 
-    # A new assessment replaces the latest one; the overview lists both.
+    # A new assessment replaces the latest one; the earlier one is kept.
     r = client.post(f"/api/v1/products/{pid}/assessments", json={"checks": ["deployment"], "ownerEmail": "x@y.io"})
     assert r.status_code == 201, r.text
     assert [c["key"] for c in r.json()["assessment"]["checks"]] == ["deployment"]
-    rows = [x for x in client.get("/api/v1/assessments").json()["items"] if x["productId"] == pid]
-    assert len(rows) == 2
-    assert {x["assessmentType"] for x in rows} == {"deployment_readiness", "full"}
-    assert all(x["verdict"] is None for x in rows)
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Assessment
+
+    with SessionLocal() as db:
+        rows = db.scalars(select(Assessment).where(Assessment.product_id == pid)).all()
+    assert len(rows) == 2 and {tuple(a.checks) for a in rows} == {("deployment",), ("api", "security")}
+    assert all(a.verdict is None for a in rows)
 
 
 def test_library_skips_app_checks(client):

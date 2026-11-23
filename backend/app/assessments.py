@@ -319,25 +319,3 @@ def _steps(product: Product, states: list[str], needs_app: bool = True, report: 
         _report_step(report, states) if ready else step("report", "Report", "pending"),
         step("email", "Email", "pending", _NOT_BUILT),
     ]
-
-
-# Legacy shape for the Overview's "Recent assessments" table.
-_OVERVIEW_STATUS = {"preparing": "planning", "running": "running", "needs-action": "pending", "complete": "completed"}
-
-
-def overview_row(db: Session, product: Product, assessment: Assessment) -> dict[str, Any]:
-    info = describe(db, product, assessment)
-    groups = {CHECKS[c][1] for c in assessment.checks}
-    kind = "full" if len(groups) > 1 else {"testing": "testing", "security": "security", "deployment": "deployment_readiness"}[groups.pop()]
-    created = info["created_at"]
-    return {
-        "id": assessment.id,
-        "productId": product.id,
-        "productName": product.name,
-        "assessmentType": kind,
-        "status": _OVERVIEW_STATUS[info["status"]],
-        "createdAt": created,
-        "startedAt": created,
-        "completedAt": None,
-        "verdict": assessment.verdict,
-    }

@@ -4,6 +4,16 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-23
 
+### Simpler frontend, defined workflow
+- **Menu is four items:** Home, Products, Users (admin), Settings. Removed: Agent Studio, the Overview dashboard, and every "Soon" page (Assessments, Agent Registry, Integrations, Testing, Security, Deployment, Monitoring, Reports, Policies, Audit Logs).
+- **Home** shows the workflow in three steps (**Add → Check → Report**) and the latest result per product, with PASS / FAIL / INCONCLUSIVE and report links. → [workflow.md](workflow.md)
+- **Top bar:** only the theme switch and the account menu. Removed the product scope picker, notification bell and connection badge.
+- **Products list:** name, source, checks status, verdict, added.
+- **Add product:** Source → Checks → Owner. Removed Environment and Risk (they changed nothing; the Live URL has its own environment).
+- **Product page:** assessment, runs and Plan with AI first; sandbox, live URL, app settings and one compact Stack card beside them.
+- **Backend:** removed the unused `/assessments` list and the empty `/agents` and `/findings` endpoints.
+- **Removed:** the unused libraries `@xyflow/react`, `zod`, `zustand`, and the sample data and types for the deleted pages. The CSS is 40% smaller. Tests: 3 menu tests (the old ones were for Agent Studio).
+
 ### PostgreSQL on this PC
 - Decision: AgnoGuard stays on this PC and uses **PostgreSQL** instead of SQLite. → [database.md](database.md)
 - PostgreSQL 16 (`postgres:16.6-alpine`, pinned) runs in Docker as `agnoguard-postgres`:
