@@ -17,6 +17,7 @@ import type {
   StartRunRequest,
   TestRun,
   TestRunDetail,
+  TestPlan,
   RegisterGithubRequest,
   RiskTier,
   SetTargetRequest,
@@ -115,6 +116,15 @@ export const testRunService = {
   get: (runId: string, signal?: AbortSignal) => live(() => apiRequest<TestRunDetail>(endpoints.testRun(runId), { signal })),
   cancel: (runId: string) => live(() => apiRequest<TestRun>(endpoints.testRunCancel(runId), { method: 'POST' })),
   artifactUrl: (runId: string, name: string) => apiUrl(endpoints.testRunArtifact(runId, name)),
+};
+
+export const planService = {
+  list: (productId: string, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<TestPlan>>(endpoints.productPlans(productId), { signal }).then((r) => r.items)),
+  create: (productId: string, request: string) =>
+    live(() => apiRequest<TestPlan>(endpoints.productPlans(productId), { method: 'POST', body: { request } })),
+  run: (planId: string, approved: boolean) => live(() => apiRequest<TestPlan>(endpoints.planRun(planId), { method: 'POST', body: { approved } })),
+  cancel: (planId: string) => live(() => apiRequest<TestPlan>(endpoints.planCancel(planId), { method: 'POST' })),
 };
 
 export const aiSettingsService = {

@@ -36,7 +36,7 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Calls to outside services (payments, email, cloud) | Those features fail or hang | Test against a staging Live URL |
 | Login-protected pages and endpoints. **(fixed for header logins)** Add a token or API key in **App settings → Test login**; it is sent with every test request | Cookie/form logins aren't supported yet | Use a header-based token |
 | 30-minute lifetime, 1 CPU, 1 GB | App stops; heavy apps run slowly | Raise the limits in `.env` |
-| Desktop, mobile, command-line programs, libraries | "Nothing to test here" | Nothing; security checks (Phase 8) will still apply |
+| Desktop, mobile, command-line programs, libraries | "Nothing to test here" | Nothing; the security scan still applies |
 
 ## 4. The tests
 
@@ -48,7 +48,8 @@ When AgnoGuard can't build a project, run it yourself and use **Live URL**: ever
 | Performance | GET requests only: forms, login and checkout aren't load-tested |
 | Performance | Path IDs are filled with `1`; if no record 1 exists, those requests get 404 |
 | Performance | Numbers come from a 1-CPU sandbox: useful for comparing runs, not as production figures |
-| Security, Deployment | Not built yet (Phases 8–9) |
+| Security | Pattern-based: finds known bad patterns, not every flaw. Needs dependency files (not guessed imports). The running-app scan is passive and doesn't test logins or forms. See [security-testing.md](security-testing.md#limits) |
+| Deployment | Does not prove production behaviour: no restart, graceful-shutdown, memory or migration tests. See [deployment-readiness.md](deployment-readiness.md#limits) |
 | Other protocols | gRPC, WebSockets, background workers and scheduled jobs aren't tested |
 
 ## 5. What results mean

@@ -42,10 +42,11 @@ def test_checks_start_by_themselves_in_order(client, monkeypatch, perf_target):
     from app.testing import service as testing
 
     monkeypatch.setattr(settings, "auto_run_checks", True)
+    monkeypatch.setattr(settings, "auto_security_scan", False)  # the source scan has its own tests (test_security_adapter.py)
     monkeypatch.setattr(testing, "AUTO_OPTIONS", {"api": {"maxSeconds": 15, "seed": 7}, "performance": {}})  # shorter API run
     pid = _register(client, "ui,api,performance,security")
     wait_ready(client, pid)
-    assert _next(client, pid)["message"].startswith(("Needs sandbox", "Docker", "The sandbox", "Nothing can run", "Building"))
+    assert _next(client, pid)["message"].startswith(("Needs sandbox", "Docker", "The sandbox", "Nothing can run", "Building", "Ready: click Run on Security"))
 
     # A live URL makes the app reachable: the API check starts at once, read-only, no approval.
     body = client.put(f"/api/v1/products/{pid}/target", json={"url": perf_target, "environment": "staging", "authorized": True}).json()
@@ -75,8 +76,8 @@ def test_checks_start_by_themselves_in_order(client, monkeypatch, perf_target):
     runs = client.get(f"/api/v1/products/{pid}/test-runs").json()["items"]
     assert len(runs) == 2
     n = _next(client, pid)
-    # UI is skipped for an API-only app; Security isn't built yet and the message says so.
-    assert n["tone"] == "success" and n["message"].endswith("Security is not available yet.")
+    # UI is skipped for an API-only app; the source scan is left to start by hand here (auto_security_scan off).
+    assert n["message"] == "Ready: click Run on Security."
     client.delete(f"/api/v1/products/{pid}")
 
 

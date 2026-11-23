@@ -40,4 +40,4 @@ export function ResultStatusBadge({ status }: { status: TestResultStatus }) {
   );
 }
 
-export const CAPABILITY_LABELS = { ui: 'UI', api: 'API', performance: 'Performance' } as const;
+export const CAPABILITY_LABELS = { ui: 'UI', api: 'API', performance: 'Performance', security: 'Security', deployment: 'Deployment' } as const;

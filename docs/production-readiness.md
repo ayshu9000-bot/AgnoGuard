@@ -1,6 +1,6 @@
 # Production readiness
 
-Status on 2026-11-19. Updated whenever a gap is closed.
+Status on 2026-11-22. Updated whenever a gap is closed.
 
 ## Summary
 
@@ -10,16 +10,17 @@ Status on 2026-11-19. Updated whenever a gap is closed.
 | Team tool on a shared server | **Not ready.** Sign-in and roles are done (2026-11-20). Still needs a real database, a server deployment with HTTPS, monitoring |
 | Product sold to customers | **Far.** Needs everything above, plus the remaining checks, reports, email, multi-tenant isolation and a security review |
 
-About half of the planned features are built (phases 1–6 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **breadth** (more checks, reports, email) and **platform** (users, deployment, operations).
+More than half of the planned features are built (phases 1–10 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **breadth** (more checks, reports, email) and **platform** (users, deployment, operations).
 
 ## What is solid today
 
 - Intake from GitHub and ZIP, with safe extraction and clear errors.
 - Static discovery of languages, frameworks, start commands and API specs.
 - A Docker sandbox with strict limits, auto-stop and cleanup, verified with `docker inspect`.
-- API testing (Schemathesis) and performance testing (Locust), both with safe defaults, approvals and hard caps.
+- API testing (Schemathesis), performance testing (Locust), UI testing (Playwright) and security scans (Semgrep, Gitleaks, OSV-Scanner, Trivy, optional ZAP), all with safe defaults, approvals and hard caps.
+- Security scans read the source only and run in locked-down containers; reports are scrubbed so secrets don't reach the evidence.
 - Checks start by themselves; every state has a plain next-step message.
-- 113 backend tests, including real Docker, Schemathesis and Locust runs.
+- 196 backend tests, including real Docker, Schemathesis, Locust, browser and security scanner runs.
 - Secrets are encrypted at rest and redacted from logs and evidence. There is an audit log.
 
 ## Limitations
@@ -28,9 +29,9 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 
 | Missing | Impact | Phase |
 |---|---|---|
-| Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP) | No vulnerability, secret or dependency findings | 8 |
-| Deployment readiness | Only "does it build and start" is known, from the sandbox | 9 |
-| Testing Agent (AI planner) | Checks use fixed defaults, not a plan tailored to the app | 10 |
+| ~~Security checks~~ | Built (2026-11-22). Still missing: AI triage and fixes ([ai-agents.md](ai-agents.md)), SAST of compiled languages without rules, authenticated web scans | 8 |
+| ~~Deployment readiness~~ | Built (2026-11-23, [deployment-readiness.md](deployment-readiness.md)). No restart, shutdown or load-resilience proof | 9 |
+| ~~Testing Agent~~ | Built (2026-11-22, [testing-agent.md](testing-agent.md)). Needs a try with a live model; not wired into the automatic assessment | 10 |
 | Policy verdict + report | No PASS/FAIL/INCONCLUSIVE, no report document | 11 |
 | Email to the owner | The owner email is stored but nothing is sent | 12 |
 
@@ -45,7 +46,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 | API testing needs an OpenAPI spec | Flask/PHP sites without one only get performance tests |
 | Performance tests send GET requests only | No load on forms, logins or checkout flows |
 | Test login is header-only (token, API key) | Cookie/form logins aren't supported |
-| Desktop apps and libraries | Nothing to run; only security checks (Phase 8) will apply |
+| Desktop apps and libraries | Nothing to run; only the security scan applies |
 | Private repos and the 5000/hour limit need `AGNOGUARD_GITHUB_TOKEN` | Without a token: public repos only, 60 downloads per hour |
 | "Re-analyse" doesn't fetch new commits | Re-add the product for the latest code |
 
@@ -60,6 +61,7 @@ About half of the planned features are built (phases 1–6 of 13). The parts tha
 | Job queue runs inside the API process (2 threads) | Restarting the API stops running work (it's re-queued, sandboxes are stopped) |
 | Product source and evidence on local disk, never cleaned up except on delete | Disk grows with every product and run |
 | Sandbox containers can reach the internet | A malicious app could call out while it runs |
+| Semgrep, OSV-Scanner and Trivy containers need the internet (rules and databases) | Only package names and versions leave the machine, but egress is open |
 | Sandbox port is reachable by any program on the same machine | Fine on a personal PC, not on a shared server |
 | Polling every 1.5–2 s, no live push | Wasteful with many open pages |
 | No monitoring, metrics or alerting | Failures are only visible in the UI and logs |
@@ -102,7 +104,7 @@ Phases 8–12: security checks, deployment readiness, the Testing Agent, the pol
 | Item | Done |
 |---|---|
 | Core flow works end to end | Yes (testing checks) |
-| Automated tests | Yes (113 backend, 27 frontend) |
+| Automated tests | Yes (196 backend, 27 frontend) |
 | Tools and base images pinned | Yes |
 | Secrets encrypted and redacted | Yes |
 | Audit log | Yes |
@@ -113,5 +115,5 @@ Phases 8–12: security checks, deployment readiness, the Testing Agent, the pol
 | Isolated sandbox hosts, no egress | No |
 | HTTPS and network hardening | No |
 | Monitoring, alerting, backups | No |
-| All planned checks, verdict, report, email | No (6 of 13 phases) |
+| All planned checks, verdict, report, email | No (10 of 13 phases) |
 | Security review | No |

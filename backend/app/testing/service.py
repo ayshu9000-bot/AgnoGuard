@@ -18,21 +18,25 @@ from ..models import Job, Product, TestResult, TestRun, utcnow
 from ..products.service import capabilities, effective_target, live_target
 from ..security import User
 from .adapters.base import Adapter, RunContext
+from .adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
 from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
 from .adapters.schemathesis_adapter import ApiTestOptions, SchemathesisAdapter
+from .adapters.security_adapter import SecurityAdapter, SecurityOptions
 from .adapters.ui_adapter import UiAdapter, UiTestOptions
 
 log = logging.getLogger("agnoguard.testing")
 
-ADAPTERS: dict[str, Adapter] = {"ui": UiAdapter(), "api": SchemathesisAdapter(), "performance": LocustAdapter()}
-OPTIONS: dict[str, type[BaseModel]] = {"ui": UiTestOptions, "api": ApiTestOptions, "performance": PerformanceOptions}
+ADAPTERS: dict[str, Adapter] = {"ui": UiAdapter(), "api": SchemathesisAdapter(), "performance": LocustAdapter(), "security": SecurityAdapter(), "deployment": DeploymentAdapter()}
+OPTIONS: dict[str, type[BaseModel]] = {"ui": UiTestOptions, "api": ApiTestOptions, "performance": PerformanceOptions, "security": SecurityOptions, "deployment": DeploymentOptions}
 APPROVAL_MESSAGE = {
     "api": "Approval required for state-changing requests.",
     "performance": "Approval required for high load.",
     "ui": "Approval required to submit forms.",
+    "security": "Approval required.",
+    "deployment": "Approval required.",
 }
 # Capability states from which a run may start. API testing may still discover a spec at runtime.
-STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}}
+STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}, "security": {"ready"}, "deployment": {"ready"}}
 ACTIVE = ("queued", "running")
 
 
@@ -48,17 +52,22 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     cap = next((c for c in capabilities(product) if c["key"] == capability), None)
     if cap is None or cap["status"] not in STARTABLE[capability]:
         raise RunRequestError(cap["reason"] if cap and cap["reason"] else "Not ready.")
-    target = effective_target(product)
-    if target is None:
-        raise RunRequestError("Needs sandbox or live URL.")
-    if live_target(product) and product.target_environment == "production":
-        raise RunRequestError("Not allowed on production targets.")
     try:
         opts = OPTIONS[capability].model_validate(options)
     except ValidationError as exc:
         raise RunRequestError(exc.errors()[0]["msg"].replace("Value error, ", ""), 422) from exc
     except ValueError as exc:  # cross-field checks (e.g. total request rate)
         raise RunRequestError(str(exc), 422) from exc
+
+    # Source scans need no running app. Only the scan of the running app (ZAP) needs a target.
+    needs_target = capability != "security" or bool(getattr(opts, "web", False))
+    target = effective_target(product)
+    if needs_target and target is None:
+        raise RunRequestError("Needs sandbox or live URL.")
+    if needs_target and live_target(product) and product.target_environment == "production":
+        raise RunRequestError("Not allowed on production targets.")
+    if not needs_target:
+        target = "source code"
 
     # API: state-changing methods. Performance: load above the normal limits.
     needs_approval = bool(opts.needs_approval()) if hasattr(opts, "needs_approval") else bool(getattr(opts, "allow_state_changing", False))
@@ -88,7 +97,9 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     return run
 
 
-AUTO_ORDER = ("api", "ui", "performance")
+AUTO_ORDER = ("api", "ui", "performance", "deployment", "security")  # security last: it needs no app, so it never delays them
+
+
 def _auto_options() -> dict[str, dict[str, Any]]:
     """Options for automatic runs, from backend/.env. Validated like any run, so values above the
     no-approval limits are refused rather than run (auto-runs never carry an approval)."""
@@ -96,6 +107,8 @@ def _auto_options() -> dict[str, dict[str, Any]]:
         "ui": {"maxPages": settings.auto_ui_pages, "journeys": settings.auto_ui_journeys, "maxJourneys": settings.auto_ui_journey_count},
         "api": {"maxSeconds": settings.auto_api_seconds},
         "performance": {"users": settings.auto_perf_users, "durationSeconds": settings.auto_perf_seconds},
+        "deployment": {},
+        "security": {"web": False},  # source scans only; the running-app scan is started by hand
     }
 
 
@@ -122,6 +135,8 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
     for key in AUTO_ORDER:
         check = next((c for c in info["checks"] if c["key"] == key), None)
         if check is None or check["status"] != "ready" or check["run_id"]:
+            continue
+        if key == "security" and not settings.auto_security_scan:
             continue
         try:
             options = (AUTO_OPTIONS or _auto_options())[key]
@@ -189,6 +204,12 @@ def _sandbox_network(product: Product, target_url: str) -> tuple[str | None, str
     return (found[0], f"http://localhost:{found[1]}") if found else (None, None)
 
 
+def _plan_hook(db: Session, run: TestRun) -> None:
+    from .. import planner  # late import: the planner starts runs through this module
+
+    planner.on_run_finished_safely(db, run)
+
+
 @handler("testing.run")
 def execute(db: Session, job: Job) -> None:
     run = db.get(TestRun, job.payload["runId"])
@@ -207,7 +228,8 @@ def execute(db: Session, job: Job) -> None:
     work = Path(tempfile.mkdtemp(prefix=f"agnoguard-{run.id}-"))
     try:
         root = workspace.product_dir(product.id) / product.source_root if product.source_root else None
-        network, inner_url = _sandbox_network(product, run.target_url) if run.capability == "ui" else (None, None)
+        wants_network = run.capability == "ui" or (run.capability == "security" and bool(run.options.get("web")))
+        network, inner_url = _sandbox_network(product, run.target_url) if wants_network else (None, None)
         ctx = RunContext(
             run_id=run.id,
             target_url=run.target_url,
@@ -219,6 +241,7 @@ def execute(db: Session, job: Job) -> None:
             headers=product_settings.values(db, product.id, "test"),
             secrets=product_settings.secret_values(db, product.id),
             product_id=product.id,
+            target_kind="live" if live_target(product) else "sandbox",
             sandbox_network=network,
             sandbox_inner_url=inner_url,
             progress=lambda detail: _progress(run.id, detail),
@@ -228,6 +251,7 @@ def execute(db: Session, job: Job) -> None:
         log.exception("Adapter crashed for run %s", run.id)
         run.status, run.status_detail, run.error, run.finished_at = "error", "Tool error", "The testing tool failed unexpectedly.", utcnow()
         db.commit()
+        _plan_hook(db, run)
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -265,6 +289,7 @@ def execute(db: Session, job: Job) -> None:
     run.finished_at = utcnow()
     db.commit()
     audit.record(db, run.owner_id, "testing.run.finished", "test_run", run.id, {"status": run.status, "capability": run.capability})
+    _plan_hook(db, run)  # a testing plan, if one is running: record the result and start its next item
     if outcome.status == "cancelled":
         raise JobCancelled()
     autorun_safely(db, product.id, run.owner_id)  # next check in line, if any

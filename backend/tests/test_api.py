@@ -26,7 +26,7 @@ def test_zip_registration_and_discovery(client):
     assert product["productType"] == "Full-stack app"
     assert product["discovery"]["apiSpecs"][0]["path"] == "api/openapi.yaml"
     caps = {c["key"]: c["status"] for c in product["capabilities"]}
-    assert caps == {"ui": "needs-target", "api": "needs-target", "performance": "needs-target"}
+    assert caps == {"ui": "needs-target", "api": "needs-target", "performance": "needs-target", "deployment": "needs-target", "security": "ready"}  # source scans need no app
 
     assert any(p["id"] == created["id"] for p in client.get("/api/v1/products").json()["items"])
 
@@ -46,7 +46,7 @@ def test_target_authorization_and_capabilities(client):
     assert r.status_code == 200
     body = r.json()
     assert body["target"]["url"] == "http://localhost:3000"
-    assert {c["key"]: c["status"] for c in body["capabilities"]} == {"ui": "ready", "api": "ready", "performance": "ready"}
+    assert {c["key"]: c["status"] for c in body["capabilities"]} == {"ui": "ready", "api": "ready", "performance": "ready", "deployment": "ready", "security": "ready"}
 
     body = client.put(f"/api/v1/products/{pid}/target", json={"url": "https://app.example.com", "environment": "production", "authorized": True}).json()
     assert {c["key"]: c["status"] for c in body["capabilities"]}["performance"] == "blocked"
@@ -97,9 +97,9 @@ def test_assessment_tracks_chosen_checks(client, monkeypatch):
     a = product["assessment"]
     checks = {c["key"]: (c["status"], c["reason"]) for c in a["checks"]}
     assert checks["api"] == ("blocked", "Needs sandbox or live URL")
-    assert checks["security"] == ("blocked", "Not available yet")  # never reported as passed
+    assert checks["security"] == ("ready", None)  # source scans need no app; nothing is reported as passed before it runs
     steps = {s["key"]: s["status"] for s in a["steps"]}
-    assert steps == {"fetch": "done", "analyse": "done", "build": "blocked", "test": "blocked", "report": "pending", "email": "pending"}
+    assert steps == {"fetch": "done", "analyse": "done", "build": "blocked", "test": "pending", "report": "pending", "email": "pending"}
     assert a["status"] == "needs-action"
 
     client.put(f"/api/v1/products/{pid}/target", json={"url": "http://localhost:3000", "environment": "staging", "authorized": True})
@@ -122,7 +122,7 @@ def test_library_skips_app_checks(client):
     a = wait_ready(client, pid)["assessment"]
     checks = {c["key"]: c["status"] for c in a["checks"]}
     if checks["ui"] == "skipped":  # discovery classified it as a library
-        assert checks["api"] == "skipped" and checks["security"] == "blocked"
+        assert checks["api"] == "skipped" and checks["security"] == "ready"  # libraries still have source to scan
 
 
 def test_delete_product_removes_workspace(client):

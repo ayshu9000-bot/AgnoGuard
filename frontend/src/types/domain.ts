@@ -105,7 +105,7 @@ export interface FailureExplanation {
 
 export type CheckKey = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
 /** Checks that run as test runs today. */
-export type RunnableCheck = 'ui' | 'api' | 'performance';
+export type RunnableCheck = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
 export type CheckGroup = 'testing' | 'security' | 'deployment';
 export type CheckStatus = 'waiting' | 'ready' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled';
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed' | 'blocked' | 'skipped';
@@ -153,7 +153,7 @@ export interface ProductTarget {
 }
 
 export interface Capability {
-  key: 'ui' | 'api' | 'performance';
+  key: 'ui' | 'api' | 'performance' | 'security' | 'deployment';
   label: string;
   status: 'ready' | 'needs-target' | 'needs-spec' | 'unavailable' | 'blocked';
   reason: string | null;
@@ -384,4 +384,36 @@ export interface CreateAssessmentRequest {
   productId: string;
   assessmentType: AssessmentType;
   objectives: string[];
+}
+
+export type PlanStatus = 'drafting' | 'ready' | 'running' | 'done' | 'failed' | 'cancelled';
+export type PlanItemStatus = 'planned' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled';
+
+export interface TestPlanItem {
+  id: string;
+  capability: Capability['key'];
+  title: string;
+  why: string;
+  options: Record<string, unknown>;
+  needsApproval: boolean;
+  status: PlanItemStatus;
+  detail: string | null;
+  runId: string | null;
+  failed: number | null;
+}
+
+/** A testing plan the AI wrote from a request in plain language. */
+export interface TestPlan {
+  id: string;
+  productId: string;
+  request: string;
+  status: PlanStatus;
+  summary: string | null;
+  items: TestPlanItem[];
+  notPlanned: Array<{ what: string; why: string }>;
+  error: string | null;
+  model: string | null;
+  needsApproval: boolean;
+  approvedBy: string | null;
+  createdAt: string;
 }

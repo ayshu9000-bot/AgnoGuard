@@ -2,6 +2,37 @@
 
 Newest first. Every change adds a line here and updates the matching doc.
 
+## 2026-11-23
+
+### Deployment readiness (Phase 9)
+- The **Deployment** check now runs: the app answers, has a health endpoint, and the repository has a Dockerfile (linted with Hadolint), .dockerignore, pinned dependencies, documented environment variables, CI, tests and a README. Each gap says what to do. -> [deployment-readiness.md](deployment-readiness.md)
+- Needs a running app; starts by itself after Performance. Refused on Production targets. Read-only requests. Nothing is deployed.
+- Things that could not be judged are Skipped, a linter that cannot run is an error; none count as passed.
+- The Testing Agent can now plan Deployment checks too (up to 5 items).
+- New [manual-test-checklist.md](manual-test-checklist.md): what to test by hand.
+- Verified with real runs (a real Hadolint container found the latest tag) and 9 tests.
+
+## 2026-11-22
+
+### Testing Agent (Phase 10): test by describing it
+- New **Plan with AI** card on the product page. Say in plain language what to test (flows, load, security); the AI writes a plan of up to four checks, you approve it, and AgnoGuard runs the checks one at a time. → [testing-agent.md](testing-agent.md)
+- Each flow you mention becomes a goal for the UI check's AI visitor; load wording becomes users and duration; requests the checks can't cover (mobile apps, real payments, gRPC) are listed under **Not planned** with the reason.
+- **The AI only proposes.** Its reply is validated against a fixed schema; only known checks and allow-listed settings are kept; every setting goes through the same option models and hard limits as a manual run. Out-of-limit values fall back to defaults and the row says so. Approval is computed from the settings, never taken from the AI, and the plan is refused (422) without it.
+- Repository text never goes to the AI, only structural facts; the request is redacted first. Plan actions are audited.
+- New table `test_plans` and endpoints `/products/{id}/plans`, `/plans/{id}`, `/plans/{id}/run`, `/plans/{id}/cancel`. Runs started by a plan are ordinary runs.
+- Verified with a scripted model (11 tests). **Not verified with a live model:** the AI account had no credit (402) when this was built.
+
+### Security checks (Phase 8)
+- The **Security** check now runs: Semgrep (code), Gitleaks (secrets), OSV-Scanner and Trivy (dependencies, configuration), and an optional passive ZAP baseline scan of the running app. → [security-testing.md](security-testing.md)
+- Needs **no sandbox and no Live URL**: it reads the source, so libraries and desktop apps are scanned too. Starts by itself when the source is ready (last in the order); turn off with `AGNOGUARD_AUTO_SECURITY_SCAN=false`. Also **Run** with a scan picker on the product page.
+- Each scanner runs in its own locked-down container (no mounts, capabilities dropped, source copied in). Gitleaks has no network. Product code is never executed.
+- Findings show severity, rule, where, and how to fix. The same vulnerability from two tools is listed once. A scanner that can't run is an error, never a pass.
+- Reports are scrubbed before they're stored (Semgrep source lines, Trivy snippets, ZAP response evidence, Gitleaks `--redact`); a test plants a secret and checks it isn't in any stored file.
+- Auto-run now also starts when a product finishes analysis (needed for checks that don't wait for an app).
+- Verified with real Docker runs: planted secret, unsafe code, vulnerable packages and a Dockerfile problem were all found; ZAP ran against a live local app.
+- New doc: [ai-agents.md](ai-agents.md), the AI agents to add next and the rules they follow.
+- Tests: Security is now **ready** where earlier tests expected it to be not available.
+
 ## 2026-11-20
 
 ### UI testing: AI journeys (Phase 7b)

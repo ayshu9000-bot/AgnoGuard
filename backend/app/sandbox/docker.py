@@ -265,6 +265,59 @@ def browser_args(name: str, product_id: str, network_of: str | None) -> list[str
     return [*args, BROWSER_IMAGE, "python", "/tmp/ui_crawler.py", "/tmp/agnoguard-ui.json"]
 
 
+# Security scanners (Phase 8). Each runs in its own throwaway container; the product's source is
+# copied in with `docker cp` (never mounted) and the report is copied out. Tags are pinned; upgrades
+# are deliberate. Scanners that need rule or vulnerability databases get network access; Gitleaks doesn't.
+SCANNER_IMAGES = {
+    "gitleaks": "zricethezav/gitleaks:v8.21.2",
+    "semgrep": "semgrep/semgrep:1.99.0",
+    "osv-scanner": "ghcr.io/google/osv-scanner:v1.9.2",
+    "trivy": "aquasec/trivy:0.58.1",
+    "zap": "ghcr.io/zaproxy/zaproxy:2.15.0",
+    "hadolint": "hadolint/hadolint:v2.12.0",  # Dockerfile lint (deployment readiness); prints JSON on stdout
+}
+TRIVY_CACHE_VOLUME = "agnoguard-trivy-cache"  # vulnerability database only; never any product data
+
+
+def scanner_args(
+    name: str,
+    product_id: str,
+    image: str,
+    command: list[str],
+    *,
+    network: str | None = None,  # "none", or the container whose network to join (ZAP on the sandbox)
+    volumes: dict[str, str] | None = None,
+    user: str | None = None,
+    memory: str = "2g",
+    cap_add: tuple[str, ...] = (),
+) -> list[str]:
+    """`docker create` for one scanner: no host folders, no Docker socket, all capabilities dropped,
+    memory/CPU/process caps. The image's own entrypoint runs `command`."""
+    args = [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--memory", memory, "--memory-swap", memory,
+        "--cpus", "2.0",
+        "--pids-limit", "512",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--restart", "no",
+    ]  # fmt: skip
+    for cap in cap_add:  # only what a tool cannot start without (ZAP, as root, writing its own home folder)
+        args += ["--cap-add", cap]
+    if user:
+        args += ["--user", user]
+    if network == "none":
+        args += ["--network", "none"]
+    elif network:
+        args += ["--network", f"container:{network}"]
+    for volume, target in (volumes or {}).items():  # Docker volumes only, never host folders
+        args += ["--mount", f"type=volume,source={volume},target={target}"]
+    return [*args, image, *command]
+
+
 def is_running(container: str) -> bool:
     out = run(["inspect", "--format", "{{.State.Running}}", container])
     return out.returncode == 0 and out.stdout.strip() == "true"

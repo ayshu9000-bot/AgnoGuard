@@ -44,6 +44,7 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 | `AGNOGUARD_AUTO_UI_PAGES` | 15 | 1–50 | Pages the automatic UI test opens |
 | `AGNOGUARD_AUTO_UI_JOURNEYS` | true | | AI journeys in the automatic UI test (uses the AI key; never submits forms) |
 | `AGNOGUARD_AUTO_UI_JOURNEY_COUNT` | 3 | 1–5 | AI journeys in the automatic UI test |
+| `AGNOGUARD_AUTO_SECURITY_SCAN` | true | | Run the source security scan automatically (needs Docker; first run downloads about 3.2 GB of scanners) |
 
 Automatic runs never carry an approval. Values above the no-approval limits (20 users, 120 s) are refused, not run: heavier tests are started by hand from the Run dialog with the approval tick.
 

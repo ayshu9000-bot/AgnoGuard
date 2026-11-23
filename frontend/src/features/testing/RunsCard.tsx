@@ -43,7 +43,12 @@ export function RunsCard({ productId }: { productId: string }) {
 }
 
 export function summaryLine(r: TestRun): string {
-  const s = r.summary as { passed?: number; failed?: number; errors?: number; p95Ms?: number; rps?: number; errorRate?: number; pages?: number; brokenPages?: number; jsErrors?: number } | null;
+  const s = r.summary as { passed?: number; failed?: number; errors?: number; p95Ms?: number; rps?: number; errorRate?: number; pages?: number; brokenPages?: number; jsErrors?: number; critical?: number; high?: number; medium?: number; low?: number; findings?: number } | null;
+  if (r.status === 'completed' && s && r.capability === 'deployment') return `${s.failed ?? 0} gaps · ${s.passed ?? 0} ready`;
+  if (r.status === 'completed' && s && r.capability === 'security') {
+    const parts = (['critical', 'high', 'medium', 'low'] as const).filter((k) => s[k]).map((k) => `${s[k]} ${k}`);
+    return parts.length ? parts.join(' · ') : 'No findings';
+  }
   if (r.status === 'completed' && s && r.capability === 'ui')
     return `${s.pages ?? 0} pages · ${s.brokenPages ?? 0} broken · ${s.jsErrors ?? 0} JS errors`;
   if (r.status === 'completed' && s && r.capability === 'performance')

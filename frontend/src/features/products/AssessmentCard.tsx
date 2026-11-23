@@ -37,14 +37,14 @@ const STEP_META: Record<StepStatus, { icon: LucideIcon; className: string }> = {
 const GROUP_LABELS = { testing: 'Testing', security: 'Security', deployment: 'Deployment' } as const;
 
 /** Checks that can be started from here today. */
-const RUNNABLE: Record<RunnableCheck, ReadonlyArray<string>> = { ui: ['ready'], api: ['ready', 'needs-spec'], performance: ['ready'] };
+const RUNNABLE: Record<RunnableCheck, ReadonlyArray<string>> = { ui: ['ready'], api: ['ready', 'needs-spec'], performance: ['ready'], security: ['ready'], deployment: ['ready'] };
 const isRunnable = (key: CheckKey): key is RunnableCheck => key in RUNNABLE;
 
 export function AssessmentCard({ product, onRun }: { product: Product; onRun: (check: RunnableCheck) => void }) {
   const [creating, setCreating] = useState(false);
   const a = product.assessment;
   const canStart = (key: RunnableCheck) =>
-    product.capabilities.some((c) => c.key === key && RUNNABLE[key].includes(c.status)) && product.target?.environment !== 'production';
+    product.capabilities.some((c) => c.key === key && RUNNABLE[key].includes(c.status)) && (key === 'security' || product.target?.environment !== 'production');
 
   return (
     <Card>

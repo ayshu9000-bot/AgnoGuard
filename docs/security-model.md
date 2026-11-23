@@ -29,6 +29,31 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Tests stop at safety limits | Time limits, process kill at limit + 60 s, Locust safety stop at > 50% errors |
 | No redirects followed by test tools | `--max-redirects 0`, `allow_redirects=False` |
 
+## Security scanners
+
+| Rule | How |
+|---|---|
+| Scanners only read the product | Source is copied into a throwaway container with `docker cp` (never mounted); nothing from the product is executed |
+| Scanner containers are limited | All capabilities dropped, no-new-privileges, 2 GB, 2 CPUs, 512 processes, no Docker socket, removed after the scan. ZAP alone adds `DAC_OVERRIDE` (root, to write its report) | `sandbox/docker.py` |
+| Gitleaks has no network | `--network none`. The others need rules or vulnerability databases; no secrets or product settings are passed in |
+| Hadolint (deployment) | Same container limits; no network; reads Dockerfiles only | are fixed (`docker.SCANNER_IMAGES`); upgrades are deliberate |
+| Reports don't carry the owner's code or secrets | Semgrep source lines, Trivy snippets and ZAP response evidence are removed before storing; Gitleaks uses `--redact`; tested with a planted secret | `security_parsers.py` |
+| The web scan is passive and non-production | ZAP baseline only spiders and reads responses; refused on Production targets; never started automatically |
+| A scanner that fails is never a pass | Errors, blocked and skipped scans stay non-passing; an unreadable report is an error, not "nothing found" |
+
+Details: [security-testing.md](security-testing.md).
+
+## Testing Agent (plans)
+
+| Rule | How |
+|---|---|
+| The AI proposes, fixed code decides what may run | Reply must be JSON that fits a schema; only the four known checks; only allow-listed settings; each validated by the same option models and hard limits as a manual run | `planner.py` |
+| The AI can't approve | `needsApproval` is computed from the settings; the plan is refused (422) without the owner's approval |
+| Repository text never reaches the AI | Only structural facts (languages, frameworks, counts, what can run); the owner's request is redacted first |
+| Plan actions are audited | Created, run, cancelled, and each run a plan starts |
+
+Details: [testing-agent.md](testing-agent.md).
+
 ## Results and verdicts
 
 | Rule | How |

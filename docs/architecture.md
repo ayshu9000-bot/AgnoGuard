@@ -9,7 +9,7 @@ flowchart LR
   API --> Q["Job runner<br/>(threads)"]
   Q --> Intake["Intake + discovery<br/>(read files only)"]
   Q --> Sandbox["Sandbox<br/>Docker CLI"]
-  Q --> Tools["Test tools<br/>Schemathesis · Locust"]
+  Q --> Tools["Test tools<br/>Schemathesis · Locust · Playwright · Security scanners"]
   Intake --> GH["GitHub API"]
   Sandbox --> Docker[("Docker Desktop<br/>containers")]
   Tools -- "HTTP to 127.0.0.1:port<br/>or authorised live URL" --> Docker
@@ -27,7 +27,8 @@ flowchart LR
 | Assessments | `backend/app/assessments.py` | What the owner asked to check, and where each check stands (derived from real data on every read). |
 | Sandbox | `backend/app/sandbox/` | Build recipe, Docker wrapper, lifecycle, auto-stop. |
 | Testing | `backend/app/testing/` | Runs adapters (one per tool), stores normalised results and evidence. |
-| Adapters | `backend/app/testing/adapters/` | `schemathesis_adapter.py` (API), `locust_adapter.py` (performance). Same contract: `run(ctx) -> AdapterOutcome`. |
+| Planner | `backend/app/planner.py`, `api/plans.py` | The Testing Agent: request in plain language -> validated plan -> runs one check at a time. |
+| Adapters | `backend/app/testing/adapters/` | `schemathesis_adapter.py` (API), `locust_adapter.py` (performance), `ui_adapter.py` (UI), `security_adapter.py` + `security_parsers.py` (security scanners in containers). Same contract: `run(ctx) -> AdapterOutcome`. |
 | Security | `backend/app/security.py`, `redact.py`, `audit.py` | Local user, secret encryption, request guard, secret redaction, audit log. |
 
 ## Request and job flow

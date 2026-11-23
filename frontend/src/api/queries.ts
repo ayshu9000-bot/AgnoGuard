@@ -8,10 +8,12 @@ import type {
   Role,
   SetTargetRequest,
   StartRunRequest,
+  TestPlan,
   TestRun,
 } from '@/types/domain';
 import {
   testRunService,
+  planService,
   authService,
   usersService,
   agentService,
@@ -39,6 +41,7 @@ export const queryKeys = {
   aiSettings: ['settings', 'ai'] as const,
   productRuns: (id: string) => ['products', id, 'runs'] as const,
   testRun: (id: string) => ['test-runs', id] as const,
+  productPlans: (id: string) => ['products', id, 'plans'] as const,
 };
 
 const isPending = (p: Product) => p.status === 'queued' || p.status === 'processing';
@@ -244,3 +247,26 @@ export const useTestAiKey = () => useAiMutation(() => aiSettingsService.test());
 
 export const useAppConfig = () =>
   useQuery({ queryKey: ['settings', 'config'] as const, queryFn: ({ signal }) => configService.get(signal), staleTime: 5 * 60_000 });
+
+const planActive = (p: TestPlan) => p.status === 'drafting' || p.status === 'running';
+
+export const useProductPlans = (productId: string) =>
+  useQuery({
+    queryKey: queryKeys.productPlans(productId),
+    queryFn: ({ signal }) => planService.list(productId, signal),
+    refetchInterval: (q) => (q.state.data?.some(planActive) ? 1500 : false),
+  });
+
+/** Make, run or stop a plan. Runs started by a plan show up in the product's runs and checks. */
+export function usePlanActions(productId: string) {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.productPlans(productId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.product(productId) });
+  };
+  return {
+    create: useMutation({ mutationFn: (request: string) => planService.create(productId, request), onSuccess: refresh }),
+    run: useMutation({ mutationFn: (v: { id: string; approved: boolean }) => planService.run(v.id, v.approved), onSuccess: refresh }),
+    cancel: useMutation({ mutationFn: (id: string) => planService.cancel(id), onSuccess: refresh }),
+  };
+}

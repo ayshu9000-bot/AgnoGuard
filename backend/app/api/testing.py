@@ -20,7 +20,7 @@ router = APIRouter(tags=["testing"])
 
 
 class RunIn(Camel):
-    capability: Literal["ui", "api", "performance"]
+    capability: Literal["ui", "api", "performance", "security", "deployment"]
     options: dict[str, Any] = Field(default_factory=dict)
     approved: bool = False
 

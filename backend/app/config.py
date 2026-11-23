@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     # AI journeys in automatic UI runs (uses the AI key; forms are never submitted automatically).
     auto_ui_journeys: bool = True
     auto_ui_journey_count: int = 3
+    # Source security scan (Semgrep, Gitleaks, OSV, Trivy) in automatic runs. Needs Docker; first run downloads the scanners.
+    auto_security_scan: bool = True
 
     worker_threads: int = 2
 

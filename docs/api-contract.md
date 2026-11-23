@@ -81,13 +81,18 @@ Environment variables for the app (`scope: "app"`) and headers sent with every t
 
 | Method & path | Body | Returns |
 |---|---|---|
-| `POST /products/{id}/test-runs` | `{ capability: "api" \| "performance", options: {...}, approved: bool }` | `TestRun` (201) |
+| `POST /products/{id}/plans` | `{ request }` (5–1000 chars) | `Plan` (201, status `drafting`). 422 without an AI key |
+| `GET /products/{id}/plans` | | Latest 10 plans |
+| `GET /plans/{id}` | | `Plan` |
+| `POST /plans/{id}/run` | `{ approved: bool }` | `Plan`. 409 if the app isn't running, 422 if approval is missing |
+| `POST /plans/{id}/cancel` | | `Plan` (stops or discards) |
+| `POST /products/{id}/test-runs` | `{ capability: "ui" \| "api" \| "performance" \| "security" \| "deployment", options: {...}, approved: bool }` | `TestRun` (201) |
 | `GET /products/{id}/test-runs` | – | latest 50 |
 | `GET /test-runs/{id}` | – | `TestRun` + `results[]` |
 | `POST /test-runs/{id}/cancel` | – | `TestRun` |
 | `GET /test-runs/{id}/artifacts/{name}` | – | file download |
 
-Options: API → see [api-testing.md](api-testing.md); performance → see [performance-testing.md](performance-testing.md).
+Options: API → see [api-testing.md](api-testing.md); performance → see [performance-testing.md](performance-testing.md); security → see [security-testing.md](security-testing.md#options-api); deployment → see [deployment-readiness.md](deployment-readiness.md#options-api).
 
 `TestRun.status`: `queued`, `running`, `completed`, `error`, `blocked`, `cancelled`. `TestResult.status`: `passed`, `failed`, `error`, `blocked`, `unsupported`, `inconclusive`, `skipped`.
 

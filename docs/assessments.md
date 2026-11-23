@@ -13,7 +13,7 @@ The user picks one type. The type maps to checks:
 | Full assessment | UI, API, Performance, Security, Deployment |
 | Testing | UI, API, Performance |
 | Security | Security |
-| Deployment readiness | Deployment |
+| Deployment readiness | Deployment (built, [deployment-readiness.md](deployment-readiness.md)) |
 
 The API itself takes the list of checks (`"checks": ["ui","api","performance"]`), so the mapping lives in the frontend (`KIND_CHECKS`). The Overview labels an assessment by its checks: one group → that group's name, several → "Full assessment".
 
@@ -24,8 +24,8 @@ The API itself takes the list of checks (`"checks": ["ui","api","performance"]`)
 | UI | Playwright 1.49.1 page crawl + AI journeys ([ui-testing.md](ui-testing.md)) | Yes | Yes |
 | API | Schemathesis 4.33.4 | Yes | Yes |
 | Performance | Locust 2.47.0 | Yes | Yes |
-| Security | Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP | Planned (Phase 8) | Partly |
-| Deployment | Build, start, health, Hadolint | Planned (Phase 9) | Yes |
+| Security | Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP (optional) | Built ([security-testing.md](security-testing.md)). Ready once the source is ready; needs no app | Source only (running-app scan needs one) |
+| Deployment (built, [deployment-readiness.md](deployment-readiness.md)) | Build, start, health, Hadolint | Planned (Phase 9) | Yes |
 
 ## How a check's state is decided
 
@@ -50,7 +50,7 @@ flowchart TD
 
 Skip rules:
 
-| App type | UI | API | Performance | Deployment | Reason shown |
+| App type | UI | API | Performance | Deployment (built, [deployment-readiness.md](deployment-readiness.md)) | Reason shown |
 |---|---|---|---|---|---|
 | `desktop` | skipped | skipped | skipped | skipped | "Desktop app · no web server" |
 | `library` | skipped | skipped | skipped | skipped | "No web server" |

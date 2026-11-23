@@ -61,13 +61,13 @@ Read the message line on the Assessment card first: it names the problem. This t
 | "…App didn't respond" | It built, but nothing answered on a web port within 2 minutes (crashed at start, often a missing secret key) | **Logs** → look for the error at the end; add missing keys in **App settings** |
 | "MySQL didn't become ready · see logs" (or PostgreSQL…) | The database next to the app didn't start, often a broken `.sql` dump | **Logs** show the database's output |
 | "Can't tell how to start this app" / "…not supported yet" | A stack AgnoGuard can't build yet (Go, Java, Ruby, Laravel, compose files) | Add a `Dockerfile` to the repo, or run the app yourself and use **Live URL** |
-| "Nothing to test here: Desktop app · no web server" | It's a desktop program (opens a window) or a code library. There's no website or API to send requests to. | Nothing. Security checks (later update) will still work on it |
+| "Nothing to test here: Desktop app · no web server" | It's a desktop program (opens a window) or a code library. There's no website or API to send requests to. | Nothing. The Security check still works on it (it scans the code) |
 | API check "blocked · No API spec found" | The app doesn't publish an OpenAPI description, so there's no list of endpoints to test | Normal for Flask/PHP sites without one. Performance still runs. Add an OpenAPI spec to test the API |
 | "Couldn't get the source: This repository is empty" | Nothing has been pushed to the repo | Push the code, add the product again |
 | "Branch 'x' not found. Branches: …" | The link points to a branch that doesn't exist | Use one of the listed branches |
 | "GitHub's hourly download limit was reached" | GitHub allows 60 downloads per hour without a login | Wait until the time shown |
 | A check stays "Waiting" | It's waiting for analysis or the sandbox | Watch the Sandbox card; if it stops, see the rows above |
-| UI / Security / Deployment "Not available yet" | Those checks are coming in later updates | Nothing |
+| Deployment "Needs sandbox or live URL" | The check reads the running app | Start the sandbox or add a Live URL |
 
 ## Test an app that's already running
 

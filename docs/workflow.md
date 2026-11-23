@@ -49,7 +49,7 @@ The Assessment card always starts with one sentence saying what is happening or 
 | Sandbox stopped | "The sandbox isn't running (Stopped by restart). Click Start on the Sandbox card to continue." (warning) |
 | A tool error | "The … check hit a tool error. Open the run for details, then run it again." (danger) |
 | Everything skipped | "Nothing to test here: Desktop app · no web server." (warning) |
-| All runnable checks finished | "Finished the checks that can run. Open each run below for results. Security is not available yet." (success) |
+| All runnable checks finished | "Ready: click Run on Security." when only the source scan is left (turned off with `AGNOGUARD_AUTO_SECURITY_SCAN=false`); otherwise "Finished the checks that can run. Open each run below for results." (success), plus "Deployment is not available yet." if chosen |
 
 ## Statuses you will see
 

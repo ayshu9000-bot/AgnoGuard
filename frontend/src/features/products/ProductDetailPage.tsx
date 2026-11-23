@@ -1,8 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { PlanCard } from '@/features/testing/PlanCard';
 import { RunApiTestDialog } from '@/features/testing/RunApiTestDialog';
+import { RunDeploymentDialog } from '@/features/testing/RunDeploymentDialog';
 import { RunPerformanceTestDialog } from '@/features/testing/RunPerformanceTestDialog';
+import { RunSecurityDialog } from '@/features/testing/RunSecurityDialog';
 import { RunUiTestDialog } from '@/features/testing/RunUiTestDialog';
 import { RunsCard } from '@/features/testing/RunsCard';
 import { useDeleteProduct, useProduct, useRediscover } from '@/api/queries';
@@ -104,6 +107,7 @@ function ProductView({ product }: { product: Product }) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          <PlanCard product={product} />
           <AssessmentCard product={product} onRun={setRunning} />
           <RunsCard productId={product.id} />
           {d ? <DiscoveryCards d={d} /> : busy ? <Skeleton className="h-48 w-full" /> : null}
@@ -115,10 +119,12 @@ function ProductView({ product }: { product: Product }) {
         </div>
       </div>
 
+      <RunSecurityDialog product={product} open={running === 'security'} onOpenChange={(o) => setRunning(o ? 'security' : null)} />
       {hasTarget && (
         <>
           <RunUiTestDialog product={product} open={running === 'ui'} onOpenChange={(o) => setRunning(o ? 'ui' : null)} />
           <RunApiTestDialog product={product} open={running === 'api'} onOpenChange={(o) => setRunning(o ? 'api' : null)} />
+          <RunDeploymentDialog product={product} open={running === 'deployment'} onOpenChange={(o) => setRunning(o ? 'deployment' : null)} />
           <RunPerformanceTestDialog product={product} open={running === 'performance'} onOpenChange={(o) => setRunning(o ? 'performance' : null)} />
         </>
       )}

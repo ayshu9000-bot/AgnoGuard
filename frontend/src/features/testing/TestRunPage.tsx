@@ -32,8 +32,27 @@ function RunView({ run }: { run: TestRunDetail }) {
   const shown = filter === 'issues' ? issues : run.results;
 
   const duration = { label: 'Duration', value: durationBetween(run.startedAt, run.finishedAt, now) };
+  const tools = ((s.tools ?? []) as Array<{ name: string; status: string }>);
   const stats: Array<{ label: string; value: unknown; tone?: string }> =
-    run.capability === 'performance'
+    run.capability === 'deployment'
+      ? [
+          { label: 'Gaps', value: s.failed, tone: 'text-warning' },
+          { label: 'Medium', value: s.medium, tone: 'text-warning' },
+          { label: 'Low', value: s.low },
+          { label: 'Ready', value: s.passed, tone: 'text-success' },
+          { label: 'Not checked', value: s.skipped },
+          duration,
+        ]
+      : run.capability === 'security'
+      ? [
+          { label: 'Critical', value: s.critical, tone: 'text-danger' },
+          { label: 'High', value: s.high, tone: 'text-danger' },
+          { label: 'Medium', value: s.medium, tone: 'text-warning' },
+          { label: 'Low', value: s.low },
+          { label: 'Scanners', value: tools.length ? `${tools.filter((t) => t.status === 'ok').length}/${tools.length} ran` : undefined },
+          duration,
+        ]
+      : run.capability === 'performance'
       ? [
           { label: 'Requests', value: s.requests },
           { label: 'Req/s', value: s.rps },
@@ -70,7 +89,7 @@ function RunView({ run }: { run: TestRunDetail }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight">{CAPABILITY_LABELS[run.capability]} test</h1>
+              <h1 className="text-xl font-semibold tracking-tight">{CAPABILITY_LABELS[run.capability]} {run.capability === 'security' ? 'scan' : run.capability === 'deployment' ? 'check' : 'test'}</h1>
               <RunStatusPill status={run.status} />
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">
@@ -168,7 +187,7 @@ function RunView({ run }: { run: TestRunDetail }) {
         ) : (
           <ul className="divide-y">
             {shown.map((r) => (
-              <ResultRow key={r.id} result={r} runId={run.id} />
+              <ResultRow key={r.id} result={r} runId={run.id} security={run.capability === 'security' || run.capability === 'deployment'} />
             ))}
           </ul>
         )}
@@ -197,7 +216,7 @@ function RunView({ run }: { run: TestRunDetail }) {
   );
 }
 
-function ResultRow({ result: r, runId }: { result: TestResult; runId: string }) {
+function ResultRow({ result: r, runId, security }: { result: TestResult; runId: string; security: boolean }) {
   const [open, setOpen] = useState(false);
   const hasDetail = Boolean(r.description || r.expected || r.actual || r.reproduction || r.error || r.screenshot);
   return (
@@ -218,8 +237,8 @@ function ResultRow({ result: r, runId }: { result: TestResult; runId: string }) 
         <div className="space-y-3 border-t bg-muted/20 px-11 py-3 text-xs">
           {/* All tool output is rendered as plain text, never as HTML. */}
           {r.description && <Detail label="What happened" value={r.description} />}
-          {r.expected && <Detail label="Expected" value={r.expected} />}
-          {r.actual && <Detail label="Actual" value={r.actual} />}
+          {r.actual && <Detail label={security ? 'Found' : 'Actual'} value={r.actual} />}
+          {r.expected && <Detail label={security ? 'What to do' : 'Expected'} value={r.expected} />}
           {r.error && <Detail label="Error" value={r.error} />}
           {r.reproduction && <Detail label="Reproduce" value={r.reproduction} mono />}
           {r.screenshot && (

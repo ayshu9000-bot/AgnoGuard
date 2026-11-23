@@ -126,6 +126,30 @@ class Explanation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class TestPlan(Base):
+    """A testing plan the AI wrote from the owner's request in plain language. The plan is advice
+    until the owner approves it; every item is validated against the same limits as a manual run."""
+
+    __tablename__ = "test_plans"
+    __test__ = False  # not a pytest test class
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("pln"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    request: Mapped[str] = mapped_column(Text)
+    # drafting | ready | running | done | failed | cancelled
+    status: Mapped[str] = mapped_column(String(10), default="drafting")
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # [{id, capability, title, why, options, needsApproval, status, detail, runId}]
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # [{what, why}]: things asked for that AgnoGuard can't or won't test
+    not_planned: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Assessment(Base):
     """One request to check a product: which checks to run and who gets the report."""
 

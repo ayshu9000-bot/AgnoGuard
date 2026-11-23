@@ -25,6 +25,11 @@ These docs describe what is built today. They are updated together with every ch
 | [api-testing.md](api-testing.md) | API checks with Schemathesis |
 | [performance-testing.md](performance-testing.md) | Load tests with Locust |
 | [ui-testing.md](ui-testing.md) | Browser check of the app's pages |
+| [deployment-readiness.md](deployment-readiness.md) | Is the app ready to deploy: health, Dockerfile, dependencies, CI, docs |
+| [manual-test-checklist.md](manual-test-checklist.md) | What to test by hand, step by step |
+| [security-testing.md](security-testing.md) | Security scans: secrets, code, dependencies, configuration, running app |
+| [testing-agent.md](testing-agent.md) | Describe what to test in plain language; the AI plans, you approve, it runs |
+| [ai-agents.md](ai-agents.md) | Which AI agents to add, in what order, and the rules they follow |
 | [users-and-roles.md](users-and-roles.md) | Sign-in, admin / tester / viewer, managing users |
 | [security-model.md](security-model.md) | Every safety control and why it exists |
 | [api-contract.md](api-contract.md) | REST endpoints the frontend uses |

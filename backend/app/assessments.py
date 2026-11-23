@@ -77,7 +77,7 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
 
     if key == "ui" and app_type == "backend-api" and not is_library:
         return "skipped", "No web UI"
-    if key in ("ui", "api", "performance"):
+    if key in ("ui", "api", "performance", "deployment"):
         if is_library:
             return "skipped", no_server
         if run is not None:
@@ -90,11 +90,10 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
         if sb and sb.status in ("building", "starting"):
             return "waiting", "Waiting for sandbox"
         return "blocked", "Needs sandbox or live URL"
-    if key == "deployment":
-        if is_library:
-            return "skipped", no_server
-        return "blocked", _NOT_BUILT
-    return "blocked", _NOT_BUILT  # security
+    # Security scans read the source, so they apply to every product, including libraries and desktop apps.
+    if run is not None:
+        return _RUN_STATE.get(run.status, "blocked"), run.status_detail
+    return ("ready", None) if product.source_root else ("blocked", "No source")
 
 
 def describe(db: Session, product: Product, assessment: Assessment) -> dict[str, Any]:

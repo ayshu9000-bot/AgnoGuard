@@ -90,6 +90,10 @@ def _autostart(db: Session, product: Product, user_id: str) -> None:
         maybe_autostart(db, product, user_id)
     except Exception:  # the product is ready either way; the sandbox can be started by hand
         log.exception("Sandbox auto-start failed for %s", product.id)
+    # Checks that read only the source (security) don't wait for an app.
+    from ..testing.service import autorun_safely  # late import: testing depends on this module
+
+    autorun_safely(db, product.id, user_id)
 
 
 def _analyze(db: Session, product: Product, root: Path, ws: Path) -> None:
@@ -158,7 +162,7 @@ def capabilities(product: Product) -> list[dict[str, Any]]:
         return {"key": key, "label": label, "status": status, "reason": reason}
 
     if product.status != "ready":
-        return [cap(k, l, "unavailable", "Source not ready") for k, l in (("ui", "UI"), ("api", "API"), ("performance", "Performance"))]
+        return [cap(k, l, "unavailable", "Source not ready") for k, l in (("ui", "UI"), ("api", "API"), ("performance", "Performance"), ("deployment", "Deployment"), ("security", "Security"))]
 
     ui = (
         cap("ui", "UI", "needs-target", "Needs sandbox or live URL")
@@ -184,4 +188,15 @@ def capabilities(product: Product) -> list[dict[str, Any]]:
         if is_prod
         else cap("performance", "Performance", "ready")
     )
-    return [ui, api, perf]
+    deploy = (
+        cap("deployment", "Deployment", "needs-target", "Needs sandbox or live URL")
+        if not has_target
+        else cap("deployment", "Deployment", "blocked", "Not allowed on production")
+        if is_prod
+        else cap("deployment", "Deployment", "unavailable", "Nothing to deploy")
+        if app_type in ("library", "desktop")
+        else cap("deployment", "Deployment", "ready")
+    )
+    # Security scans read the source, so they need no running app (and work for libraries and desktop apps too).
+    security = cap("security", "Security", "ready") if product.source_root else cap("security", "Security", "unavailable", "No source")
+    return [ui, api, perf, deploy, security]

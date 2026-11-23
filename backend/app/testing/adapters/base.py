@@ -55,6 +55,8 @@ class RunContext:
     # The product's secret values: removed from everything stored as evidence.
     secrets: list[str] = field(default_factory=list)
     product_id: str = ""
+    # "sandbox" when the target is the product built and run by AgnoGuard, "live" for an authorised Live URL.
+    target_kind: str = "live"
     # Sandbox runs: the container whose network a browser joins, and the app's URL inside it.
     sandbox_network: str | None = None
     sandbox_inner_url: str | None = None

@@ -11,12 +11,16 @@ Each phase ends with a real run; nothing is marked done from mocks. The shared p
 | 5 | Sandbox (Docker) | Done | [sandbox.md](sandbox.md) |
 | 6 | Performance testing (Locust) | Done | [performance-testing.md](performance-testing.md) |
 | 7 | UI testing: page crawl + AI journeys (Playwright, OpenRouter) | Done | [ui-testing.md](ui-testing.md) |
-| 8 | Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP baseline) | Planned | – |
-| 9 | Deployment readiness (build, start, health, Hadolint) | Planned | – |
-| 10 | Testing Agent (Pydantic AI planner) | Planned | – |
+| 8 | Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP baseline) | Done | [security-testing.md](security-testing.md) |
+| 9 | Deployment readiness (build, start, health, Hadolint) | Done | [deployment-readiness.md](deployment-readiness.md) |
+| 10 | Testing Agent: plain-language request to a validated plan | Done (v1, not yet tried with a live model) | [testing-agent.md](testing-agent.md) |
 | 11 | Orchestrator, policy verdict, report | Planned | – |
 | 12 | Email the report to the owner | Planned | – |
 | 13 | Hardening, end-to-end tests, docs | Planned | – |
+
+## After the 13 phases: AI agents
+
+See [ai-agents.md](ai-agents.md) for the agents worth adding and the order.
 
 ## Open decisions
 
