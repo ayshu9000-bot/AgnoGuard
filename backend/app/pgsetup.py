@@ -164,16 +164,37 @@ def migrate_and_copy() -> None:
     print(f"The SQLite file is kept as a backup: {sqlite_file}")
 
 
-def backup() -> Path:
-    docker = _docker()
-    folder = BACKEND_DIR / "data" / "backups"
+class BackupError(Exception):
+    pass
+
+
+def make_backup(folder: Path | None = None) -> Path:
+    """One `pg_dump` (custom format) into data/backups. Raises BackupError; never exits the process."""
+    from .sandbox import docker
+
+    ok, why = docker.status()
+    if not ok:
+        raise BackupError(f"Docker is needed: {why}")
+    folder = folder or BACKEND_DIR / "data" / "backups"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"agnoguard-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}.dump"
-    with open(path, "wb") as fh:
-        out = subprocess.run([docker._exe(), "exec", CONTAINER, "pg_dump", "-U", USER, "-d", DB, "--format", "custom"], stdout=fh, stderr=subprocess.PIPE, timeout=600, env=docker.env())
-    if out.returncode != 0:
+    try:
+        with open(path, "wb") as fh:
+            out = subprocess.run([docker._exe(), "exec", CONTAINER, "pg_dump", "-U", USER, "-d", DB, "--format", "custom"], stdout=fh, stderr=subprocess.PIPE, timeout=600, env=docker.env())
+    except (OSError, subprocess.TimeoutExpired) as exc:
         path.unlink(missing_ok=True)
-        sys.exit(f"Backup failed: {out.stderr.decode('utf-8', 'replace')[-500:]}")
+        raise BackupError(f"Backup failed: {exc}") from exc
+    if out.returncode != 0 or path.stat().st_size == 0:
+        path.unlink(missing_ok=True)
+        raise BackupError(f"Backup failed: {out.stderr.decode('utf-8', 'replace')[-300:]}")
+    return path
+
+
+def backup() -> Path:
+    try:
+        path = make_backup()
+    except BackupError as exc:
+        sys.exit(str(exc))
     print(f"Backup written: {path} ({path.stat().st_size} bytes). How to restore: docs/database.md#backups")
     return path
 

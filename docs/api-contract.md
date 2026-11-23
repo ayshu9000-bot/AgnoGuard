@@ -19,6 +19,7 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 
 | Method & path | Returns |
 |---|---|
+| `GET /health` | No sign-in. `{ status: "ok" \| "down", database, jobs }`: 200 when the database answers and the job runner is alive, else 503. Nothing else is revealed |
 | `GET /me` | Signed-in user: `id`, `displayName`, `email`, `roles` (`["admin"]`, `["tester"]` or `["viewer"]`) |
 | `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
 

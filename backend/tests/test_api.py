@@ -122,6 +122,12 @@ def test_assessment_tracks_chosen_checks(client, monkeypatch):
     assert all(a.verdict is None for a in rows)
 
 
+def test_health_is_public_and_reveals_nothing(app_client):
+    r = app_client.get("/api/v1/health")  # signed out
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "database": True, "jobs": True}
+
+
 def test_library_skips_app_checks(client):
     pid = upload(client, files={"lib/setup.py": "from setuptools import setup\nsetup(name='x')\n"}).json()["id"]
     a = wait_ready(client, pid)["assessment"]

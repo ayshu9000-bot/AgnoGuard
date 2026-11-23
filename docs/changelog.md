@@ -4,6 +4,12 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-23
 
+### Production plan; keeping it running (P1, part 1)
+- New plan to production on this PC: seven steps, with the workflow design (an editable pipeline of allowed step types). → [roadmap.md](roadmap.md#plan-production-ready-on-this-pc-set-2026-11-23)
+- **Daily database backup** while AgnoGuard runs: when the newest is over 24 h old; the last 7 kept; only its own files deleted; failures retried after an hour and audited. → [database.md](database.md#backups)
+- **`GET /health`** for start-up scripts and monitors: no sign-in, only ok or not ok.
+- Still to do in P1: logs to a file, free-disk warning in the UI, start with Windows.
+
 ### Simpler frontend, defined workflow
 - **Menu is four items:** Home, Products, Users (admin), Settings. Removed: Agent Studio, the Overview dashboard, and every "Soon" page (Assessments, Agent Registry, Integrations, Testing, Security, Deployment, Monitoring, Reports, Policies, Audit Logs).
 - **Home** shows the workflow in three steps (**Add → Check → Report**) and the latest result per product, with PASS / FAIL / INCONCLUSIVE and report links. → [workflow.md](workflow.md)

@@ -57,7 +57,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 |---|---|
 | Email and password only; one shared workspace | No SSO or two-factor; everyone sees every product |
 | API on 127.0.0.1 only, no HTTPS | Not reachable by a team; fine for local use |
-| PostgreSQL runs in Docker on this PC | Needs Docker Desktop running; backups are by hand (`pgsetup --backup`), not scheduled |
+| PostgreSQL runs in Docker on this PC | Needs Docker Desktop running. Daily backup, last 7 kept, on the same disk (D:): copy them elsewhere for a real disaster |
 | Job queue runs inside the API process (2 threads) | Restarting the API stops running work (it's re-queued, sandboxes are stopped) |
 | Product source and evidence on local disk, never cleaned up except on delete | Disk grows with every product and run |
 | Semgrep, OSV-Scanner and Trivy containers need the internet (rules and databases) | Only package names and versions leave the machine, but egress is open |
@@ -87,7 +87,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 ### 3. Make it a server product (large)
 
 1. ~~Login and roles~~ (done 2026-11-20: admin / tester / viewer, [users-and-roles.md](users-and-roles.md)). Remaining: SSO and two-factor for companies; organisations if it's ever sold to several customers.
-2. ~~Postgres instead of SQLite, with Alembic migrations~~ (done 2026-11-23, on this PC in Docker: [database.md](database.md)). Remaining: scheduled backups.
+2. ~~Postgres instead of SQLite, with Alembic migrations~~ (done 2026-11-23, on this PC in Docker: [database.md](database.md)). ~~Scheduled backups~~ (daily, 7 kept). The plan to production: [roadmap.md](roadmap.md#plan-production-ready-on-this-pc-set-2026-11-23).
 3. A separate worker service and queue (e.g. Redis-based), so API restarts don't stop work and workers can scale.
 4. Sandboxes on separate, disposable hosts or a Kubernetes cluster, never on the API server.
 5. HTTPS, a reverse proxy, rate limits, request size limits.

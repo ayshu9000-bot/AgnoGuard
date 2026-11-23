@@ -46,6 +46,10 @@ Read the generated file, then commit it. A test (`test_migrations_match_the_mode
 
 ## Backups
 
+**Automatic:** while AgnoGuard runs, a backup is made when the newest is over 24 hours old (checked every 30 s). The last **7** are kept; only AgnoGuard's own `agnoguard-*.dump` files are ever deleted. A failed backup is retried after an hour and recorded in the audit log (`backup.failed`).
+
+**By hand**, e.g. before a big change:
+
 ```powershell
 cd backend
 uv run python -m app.pgsetup --backup
@@ -59,7 +63,7 @@ docker exec agnoguard-postgres pg_restore -U agnoguard -d agnoguard --clean --if
 docker exec agnoguard-postgres rm /tmp/restore.dump
 ```
 
-Backups aren't scheduled yet; run one before big changes. Verified 2026-11-23: a backup restored into a scratch database had every row.
+Verified 2026-11-23: a backup restored into a scratch database had every row.
 
 ## Tests
 

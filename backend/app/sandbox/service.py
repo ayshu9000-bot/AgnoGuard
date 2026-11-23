@@ -542,6 +542,12 @@ class Reaper:
                 stop_overdue_runs()
             except Exception:
                 log.exception("Check time limit failed")
+            try:
+                from .. import maintenance  # late import: maintenance reads settings and the database
+
+                maintenance.tick()
+            except Exception:
+                log.exception("Maintenance failed")
 
 
 reaper = Reaper()

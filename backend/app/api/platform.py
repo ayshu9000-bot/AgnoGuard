@@ -1,6 +1,7 @@
 import shutil
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,19 @@ from ..schemas import ComponentStatus, CurrentUserOut, ListResponse
 from ..security import User, current_user
 
 router = APIRouter(tags=["platform"])
+
+
+@router.get("/health")
+def health(db: Session = Depends(get_db)) -> JSONResponse:
+    """For start-up scripts and monitors. No sign-in, and nothing but ok / not ok: no names, versions
+    or paths. 200 when the database answers and the job runner is alive, else 503."""
+    try:
+        db.execute(text("SELECT 1"))
+        database = True
+    except Exception:
+        database = False
+    ok = database and runner.alive()
+    return JSONResponse({"status": "ok" if ok else "down", "database": database, "jobs": runner.alive()}, status_code=200 if ok else 503)
 
 
 @router.get("/me", response_model=CurrentUserOut)
