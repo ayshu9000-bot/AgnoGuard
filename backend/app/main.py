@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from . import reports as _report_jobs  # noqa: F401  (registers the report job handler)
 from .api import router
 from .config import settings
 from .db import init_db

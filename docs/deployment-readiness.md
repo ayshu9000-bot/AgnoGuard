@@ -35,7 +35,7 @@ Files above the source folder (a repo's `.github`, README) count, but nothing ab
 - It doesn't prove production behaviour: no restart or graceful-shutdown test, no memory or startup-time budget, no database migration or rollback check, no cloud or Kubernetes manifest review (Trivy's configuration scan in the Security check covers some of that).
 - Compose-only repositories have no Dockerfile result of their own.
 - Health detection is by common names; an unusual path needs the **Health path** field.
-- No verdict yet (Phase 11).
+- Its findings count toward the assessment's verdict like any other check ([reports.md](reports.md)).
 
 ## Options (API)
 

@@ -36,7 +36,7 @@ UI, API and Performance need the sandbox or a Live URL. If the app isn't up, **R
 - **Approval is computed by AgnoGuard** from the settings, never taken from the AI.
 - **Repository text never goes to the AI.** It gets structural facts only (languages, frameworks, counts, what can run). Your request is redacted first (keys, tokens).
 - **Your text can't change the rules.** The prompt tells the model to treat it as a description to plan from. Even if it fails, the validator limits what any plan can do.
-- **The AI never decides results.** Checks, evidence and (later) the policy verdict decide pass or fail.
+- **The AI never decides results.** Checks, evidence and the fixed policy verdict ([reports.md](reports.md)) decide pass or fail.
 - **Audited:** plan created, run, cancelled, and every run a plan starts.
 
 ## Limits
@@ -46,7 +46,7 @@ UI, API and Performance need the sandbox or a Live URL. If the app isn't up, **R
 - One item per check type. Several flows go into one UI item as goals (up to 5).
 - A restart of the API while a plan runs stops the running check; the plan stays "running" until you press Stop.
 - The plan is only as good as the model. Read it before approving. The plan shows what will run, not whether the app is good.
-- No verdict yet (Phase 11).
+- Runs started by a plan count toward the assessment's verdict like any other run ([reports.md](reports.md)).
 
 ## API
 

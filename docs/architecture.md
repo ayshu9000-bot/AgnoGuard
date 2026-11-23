@@ -58,6 +58,7 @@ erDiagram
   PRODUCT ||--o| SANDBOX : "runs in"
   PRODUCT ||--o{ TEST_RUN : "tested by"
   ASSESSMENT ||--o{ TEST_RUN : "groups"
+  ASSESSMENT ||--o{ REPORT : "versions"
   TEST_RUN ||--o{ TEST_RESULT : "produces"
   PRODUCT ||--o{ JOB : "work for"
 ```
@@ -65,7 +66,8 @@ erDiagram
 | Table | Key fields |
 |---|---|
 | `products` | name, source type, repository URL/ref, status (`queued`/`processing`/`ready`/`failed`), discovery JSON, optional live URL + authorisation |
-| `assessments` | product, checks (list), owner email, verdict (empty until the policy engine exists) |
+| `assessments` | product, checks (list), owner email, verdict (set by `policy.py` with each report; cleared when a run starts) |
+| `reports` | assessment, version, status, fingerprint of the results it was built from, verdict, reasons, HTML/PDF files with SHA-256, `stopped` (Finish now) |
 | `sandboxes` | one per product: status, recipe, URL, container, started/expires |
 | `test_runs` | product, assessment, capability (`api`/`performance`), status, options, tool + version, summary, metrics, artifacts |
 | `test_results` | one normalised result: name, status, severity, expected/actual, reproduction, evidence |

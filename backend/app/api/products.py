@@ -8,11 +8,11 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, explain, product_settings, workspace
+from .. import assessments, audit, explain, product_settings, reports, workspace
 from ..config import settings
 from ..db import get_db
 from ..jobs import enqueue
-from ..models import Job, Product, TestRun, utcnow
+from ..models import Assessment, Job, Product, TestRun, utcnow
 from ..testing import evidence
 from ..products.intake import IntakeError, parse_github_url
 from ..products.service import APP_TYPE_LABELS, capabilities, validate_target_url
@@ -365,6 +365,7 @@ def delete_product(product_id: str, request: Request, db: Session = Depends(get_
     if any(r.status in ("queued", "running") for r in runs):
         raise HTTPException(status.HTTP_409_CONFLICT, "Cancel running tests first.")
     run_ids = [r.id for r in runs]
+    assessment_ids = list(db.scalars(select(Assessment.id).where(Assessment.product_id == product.id)))
     sandbox.stop(db, product)
     for job in db.scalars(select(Job).where(Job.product_id == product.id)):
         db.delete(job)
@@ -374,4 +375,6 @@ def delete_product(product_id: str, request: Request, db: Session = Depends(get_
     sandbox.destroy(product_id)
     for run_id in run_ids:
         evidence.remove_run(run_id)
+    for assessment_id in assessment_ids:
+        reports.remove_assessment(assessment_id)
     audit.record(db, user.id, "product.delete", "product", product_id, {"name": product.name}, request)

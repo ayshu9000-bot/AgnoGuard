@@ -59,7 +59,10 @@ Details: [testing-agent.md](testing-agent.md).
 | Rule | How |
 |---|---|
 | Nothing passes by default | Blocked, skipped, unsupported, errored and "no requests" all stay non-passing |
-| AI never decides the verdict | The verdict field is reserved for fixed policy rules (Phase 11). AI failure explanations are advisory and never change a status. |
+| AI never decides the verdict | PASS / FAIL / INCONCLUSIVE come from fixed rules in `policy.py` only ([reports.md](reports.md)). AI explanations and plans are advisory and never change a status. Unknown severities count as high. |
+| Reports can't run app text | HTML-escaped; own CSP `default-src 'none'`; served with a CSP including `sandbox`, `nosniff`, `no-store`. Redacted again before storing (patterns + the product's secrets and test-login values) |
+| PDF printing is contained | Chromium in the browser image with `--network none`, JavaScript off, every request aborted, capabilities dropped, non-root, resource caps, removed after. HTML in on stdin, PDF out on stdout; no shared folders |
+| No check runs forever | Backstop `AGNOGUARD_CHECK_TIMEOUT_MINUTES` (90): the run is stopped and ends cancelled, never passed |
 | What goes to the AI provider is limited | Failure explanations send only discovery facts, the generated Dockerfile and the redacted end of the logs; can be turned off (`AGNOGUARD_AI_EXPLAIN_FAILURES=false`) |
 | Evidence is tamper-evident | Every artifact stored with size and SHA-256 |
 

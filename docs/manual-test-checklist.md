@@ -109,6 +109,18 @@ Prerequisites: Docker Desktop running, backend and frontend started ([developmen
 - [ ] Failed rows expand and show plain text only (no HTML rendering of tool output)
 - [ ] Run again creates a new run and keeps the old one
 
+## 12b. Verdict and report
+
+- [ ] When the last check finishes, the Report step shows PASS, FAIL or INCONCLUSIVE and the report row has HTML and PDF links
+- [ ] A run with a high or critical finding gives FAIL; a blocked or errored check never gives PASS
+- [ ] The HTML opens in a new tab, has no scripts, and lists every evidence file with its SHA-256
+- [ ] The PDF opens and matches the HTML
+- [ ] No secret (App settings value, test-login header) appears in either file
+- [ ] Finish now during a run: the run is cancelled, nothing else starts, and the report lists the rest as not tested
+- [ ] Run again after a report: the verdict clears, then a new version (v2) appears
+- [ ] Docker stopped: the HTML report is still built and the card says why there's no PDF
+- [ ] A viewer can open reports but sees no Finish now or Rebuild
+
 ## 13. Restarts and failure handling
 
 - [ ] Restart the backend while a run is running: the sandbox is cleaned up; plans stay "running" until you press Stop
@@ -122,4 +134,4 @@ Prerequisites: Docker Desktop running, backend and frontend started ([developmen
 
 ## Not covered yet (don't expect these to work)
 
-PASS/FAIL verdict and report, email to the owner, compose apps, cookie or form logins for tests, Linux server deployment, SSO.
+Email to the owner, compose apps, cookie or form logins for tests, Linux server deployment, SSO.

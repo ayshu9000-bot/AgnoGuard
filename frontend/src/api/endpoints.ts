@@ -42,6 +42,9 @@ export const endpoints = {
   config: '/settings/config',
   assessments: '/assessments',
   assessment: (id: string) => `/assessments/${seg(id)}`,
+  assessmentFinish: (id: string) => `/assessments/${seg(id)}/finish`,
+  assessmentReport: (id: string) => `/assessments/${seg(id)}/report`,
+  reportFile: (id: string, kind: 'html' | 'pdf') => `/reports/${seg(id)}/${kind}`,
   /** Server-Sent Events stream of execution events for one assessment. */
   assessmentEvents: (id: string) => `/assessments/${seg(id)}/events`,
   agents: '/agents',

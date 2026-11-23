@@ -96,7 +96,29 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
     return ("ready", None) if product.source_root else ("blocked", "No source")
 
 
-def describe(db: Session, product: Product, assessment: Assessment) -> dict[str, Any]:
+def _report_info(db: Session, assessment: Assessment) -> tuple[dict[str, Any] | None, bool]:
+    """The latest report (or None) and whether a person ended the assessment with "Finish now"."""
+    from . import reports  # late import: reports builds on this module
+
+    r = reports.latest(db, assessment.id)
+    if r is None:
+        return None, False
+    info = {
+        "id": r.id,
+        "version": r.version,
+        "status": r.status,
+        "verdict": r.verdict,
+        "reasons": (r.data or {}).get("reasons", []),
+        "files": [{k: f.get(k) for k in ("kind", "label", "bytes", "sha256")} for f in r.files],
+        "pdf_error": r.pdf_error,
+        "error": r.error,
+        "created_at": _utc(r.created_at),
+        "current": r.status == "done" and assessment.verdict is not None,
+    }
+    return info, reports.is_stopped(db, assessment.id)
+
+
+def describe(db: Session, product: Product, assessment: Assessment, with_report: bool = True) -> dict[str, Any]:
     runs = db.scalars(
         select(TestRun).where(TestRun.assessment_id == assessment.id).order_by(TestRun.created_at.desc())
     ).all()
@@ -112,16 +134,23 @@ def describe(db: Session, product: Product, assessment: Assessment) -> dict[str,
         checks.append({"key": key, "label": label, "group": group, "status": status, "reason": reason, "run_id": run.id if run else None})
 
     states = [c["status"] for c in checks]
+    report, stopped = _report_info(db, assessment) if with_report else (None, False)
     if product.status in ("queued", "processing"):
         overall = "preparing"
     elif "running" in states:
         overall = "running"
-    elif all(s in _FINISHED for s in states):
+    elif all(s in _FINISHED for s in states) or stopped:
         overall = "complete"
     else:
         overall = "needs-action"
 
-    steps = _steps(product, states, needs_app=any(c["key"] in _RUNTIME and c["status"] != "skipped" for c in checks))
+    steps = _steps(product, states, needs_app=any(c["key"] in _RUNTIME and c["status"] != "skipped" for c in checks), report=report, stopped=stopped)
+    nxt = _next(product, checks, steps, _ai_title(db, product)) if with_report else {"message": "", "tone": "info"}
+    # The verdict becomes the message once there's nothing more useful to say. A failed build keeps
+    # its own message (what to fix, the AI explanation); the report row still shows the verdict.
+    build_failed = any(s["key"] == "build" and s["status"] == "failed" for s in steps)
+    if with_report and "running" not in states and product.status == "ready" and not build_failed and not all(s == "skipped" for s in states):
+        nxt = _report_next(report, assessment.verdict) or nxt
     return {
         "id": assessment.id,
         "status": overall,
@@ -130,8 +159,26 @@ def describe(db: Session, product: Product, assessment: Assessment) -> dict[str,
         "created_at": _utc(assessment.created_at),
         "checks": checks,
         "steps": steps,
-        "next": _next(product, checks, steps, _ai_title(db, product)),
+        "next": nxt,
+        "report": report,
+        "stopped": stopped,
     }
+
+
+_VERDICT_TONE = {"pass": "success", "fail": "danger", "inconclusive": "warning"}
+
+
+def _report_next(report: dict[str, Any] | None, verdict: str | None) -> dict[str, str] | None:
+    if report is None:
+        return None
+    if report["status"] in ("waiting", "queued", "building"):
+        return {"message": "Building the report…", "tone": "info"}
+    if report["status"] == "failed":
+        return {"message": "The report couldn't be built. Click Rebuild.", "tone": "danger"}
+    if verdict is None:
+        return None  # out of date: a run started after it
+    why = report["reasons"][0] if report["reasons"] else ""
+    return {"message": f"{verdict.upper()}. {why}".strip(), "tone": _VERDICT_TONE.get(verdict, "info")}
 
 
 def _ai_title(db: Session, product: Product) -> str | None:
@@ -195,7 +242,22 @@ def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, 
 _RUNTIME = {"ui", "api", "performance", "deployment"}  # checks that need the app running
 
 
-def _steps(product: Product, states: list[str], needs_app: bool = True) -> list[dict[str, Any]]:
+def _report_step(report: dict[str, Any] | None, states: list[str]) -> dict[str, Any]:
+    def step(status: str, detail: str | None) -> dict[str, Any]:
+        return {"key": "report", "label": "Report", "status": status, "detail": detail}
+
+    if report is None:
+        return step("pending", "After the checks")
+    if report["status"] in ("waiting", "queued", "building"):
+        return step("active", "Building")
+    if report["status"] == "failed":
+        return step("failed", "Couldn't build")
+    if "running" in states or not report["current"]:
+        return step("pending", "Out of date")
+    return step("done", (report["verdict"] or "").upper())
+
+
+def _steps(product: Product, states: list[str], needs_app: bool = True, report: dict[str, Any] | None = None, stopped: bool = False) -> list[dict[str, Any]]:
     detail = product.status_detail or ""
     fetched = bool(product.source_root)
 
@@ -242,6 +304,8 @@ def _steps(product: Product, states: list[str], needs_app: bool = True) -> list[
         test = step("test", "Run checks", "active")
     elif all(s in _FINISHED for s in states):
         test = step("test", "Run checks", "done")
+    elif stopped:
+        test = step("test", "Run checks", "done", "Finished early")
     elif "ready" in states:
         test = step("test", "Run checks", "pending", "Ready to run")
     else:
@@ -252,7 +316,7 @@ def _steps(product: Product, states: list[str], needs_app: bool = True) -> list[
         analyse,
         build,
         test,
-        step("report", "Report", "pending", _NOT_BUILT),
+        _report_step(report, states) if ready else step("report", "Report", "pending"),
         step("email", "Email", "pending", _NOT_BUILT),
     ]
 

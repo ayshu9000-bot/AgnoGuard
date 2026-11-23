@@ -124,6 +124,29 @@ class NextOut(Camel):
     tone: Literal["info", "success", "warning", "danger"]
 
 
+class ReportFileOut(Camel):
+    kind: Literal["html", "pdf"]
+    label: str
+    bytes: int
+    sha256: str
+
+
+class ReportOut(Camel):
+    """The latest report. The verdict comes from fixed policy rules, never from AI."""
+
+    id: str
+    version: int
+    status: Literal["waiting", "queued", "building", "done", "failed"]
+    verdict: Literal["pass", "fail", "inconclusive"] | None
+    reasons: list[str]
+    files: list[ReportFileOut]
+    pdf_error: str | None
+    error: str | None
+    created_at: datetime
+    current: bool
+    """False when a run started after this report was built."""
+
+
 class AssessmentOut(Camel):
     id: str
     status: Literal["preparing", "running", "needs-action", "complete"]
@@ -133,6 +156,9 @@ class AssessmentOut(Camel):
     checks: list[CheckOut]
     steps: list[StepOut]
     next: NextOut
+    report: ReportOut | None = None
+    stopped: bool = False
+    """Ended with "Finish now": nothing more starts by itself."""
 
 
 class AssessmentIn(Camel):

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ChevronRight, Circle, ClipboardCheck, Loader2, Lock, Mail, Minus, Play, Plus, X, type LucideIcon } from 'lucide-react';
-import { useNewAssessment } from '@/api/queries';
+import { Check, ChevronRight, Circle, ClipboardCheck, Loader2, Lock, Mail, Minus, Play, Plus, Square, X, type LucideIcon } from 'lucide-react';
+import { useFinishAssessment, useNewAssessment } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { EditOnly } from '@/components/shared/EditOnly';
@@ -13,6 +13,7 @@ import { Field, Input } from '@/components/ui/form';
 import type { AssessmentCheck, AssessmentStep, CheckKey, CheckStatus, Product, RunnableCheck, StepStatus } from '@/types/domain';
 import { cn } from '@/lib/utils';
 import { AssessmentKindPicker, EMAIL_PATTERN, KIND_CHECKS, kindFromChecks, type AssessmentKind } from './ChecksPicker';
+import { ReportPanel } from './ReportPanel';
 
 const CHECK_META: Record<CheckStatus, { label: string; tone: BadgeTone }> = {
   waiting: { label: 'Waiting', tone: 'neutral' },
@@ -42,7 +43,14 @@ const isRunnable = (key: CheckKey): key is RunnableCheck => key in RUNNABLE;
 
 export function AssessmentCard({ product, onRun }: { product: Product; onRun: (check: RunnableCheck) => void }) {
   const [creating, setCreating] = useState(false);
+  const finish = useFinishAssessment();
   const a = product.assessment;
+  const canFinish = a && product.status === 'ready' && !a.stopped && (a.status === 'running' || a.status === 'needs-action');
+  const onFinish = () => {
+    if (!a) return;
+    if (a.status === 'running' && !window.confirm('Stop the running check and build the report now?')) return;
+    finish.mutate(a.id);
+  };
   const canStart = (key: RunnableCheck) =>
     product.capabilities.some((c) => c.key === key && RUNNABLE[key].includes(c.status)) && (key === 'security' || product.target?.environment !== 'production');
 
@@ -58,6 +66,11 @@ export function AssessmentCard({ product, onRun }: { product: Product; onRun: (c
               </span>
             )}
             <EditOnly>
+              {canFinish && (
+                <Button variant="outline" size="sm" disabled={finish.isPending} onClick={onFinish} title="Stop and build the report">
+                  {finish.isPending ? <Loader2 className="animate-spin" /> : <Square />} Finish now
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
                 <Plus /> New
               </Button>
@@ -68,7 +81,9 @@ export function AssessmentCard({ product, onRun }: { product: Product; onRun: (c
       {a ? (
         <>
           <Notice tone={a.next.tone} title={a.next.message} className="mx-4 mt-4" />
+          {finish.isError && <Notice tone="danger" title={describeError(finish.error).message} className="mx-4 mt-2" />}
           <StepTrack steps={a.steps} />
+          <ReportPanel assessment={a} />
           <ul className="divide-y border-t">
             {a.checks.map((c, i) => (
               <CheckRow

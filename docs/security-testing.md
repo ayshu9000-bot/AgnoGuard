@@ -49,7 +49,7 @@ Severity: Semgrep ERROR = high, WARNING = medium; Gitleaks = high; OSV/Trivy use
 - Pattern-based code scanning finds known bad patterns, not every flaw. No findings is not "secure".
 - Dependency scans need dependency files (lockfiles give the best results). Packages guessed from imports aren't scanned.
 - Passive web scanning doesn't test logins, forms or business logic.
-- No fix suggestions from AI yet, and no verdict: findings don't produce PASS/FAIL until Phase 11.
+- No fix suggestions from AI yet. Findings at high or above make the assessment FAIL ([reports.md](reports.md)).
 - Scans of a large repo can take several minutes. The whole check stops at 15 minutes (`maxSeconds`, 2–30 min).
 
 ## Options (API)

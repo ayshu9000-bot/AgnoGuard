@@ -62,10 +62,10 @@ Skip rules:
 |---|---|
 | `preparing` | Source still being fetched or analysed |
 | `running` | Any check is running |
-| `complete` | Every check is done, errored, cancelled or skipped |
+| `complete` | Every check is done, errored, cancelled or skipped, or the assessment was ended with **Finish now** |
 | `needs-action` | Anything else (something is ready to run, or blocked) |
 
-`verdict` stays empty until the policy engine exists (Phase 11). It will be set by fixed rules only; blocked, skipped or errored checks will never count as a pass.
+`verdict` (`pass`, `fail`, `inconclusive`) is set by the policy engine when a report is built, and cleared when a new run starts. Fixed rules only; blocked, skipped or errored checks never count as a pass. `report` is the latest report and `stopped` is true after **Finish now**. See [reports.md](reports.md).
 
 ## Progress steps
 
@@ -76,8 +76,9 @@ The card shows six steps: **Fetch → Analyse → Build → Run checks → Repor
 | Fetch | source extracted | downloading/extracting | failed with the reason | – |
 | Analyse | discovery finished | analysing | failed | – |
 | Build | sandbox running | building/starting | build failed; blocked when Docker isn't available | live URL used; "Not needed" when every check that needs a running app is skipped |
-| Run checks | all checks finished or skipped | a check is running | blocked when nothing can run | "Nothing applies" when every check is skipped |
-| Report, Email | – | – | pending · "Not available yet" | – |
+| Run checks | all checks finished or skipped; "Finished early" after Finish now | a check is running | blocked when nothing can run | "Nothing applies" when every check is skipped |
+| Report | the verdict (PASS / FAIL / INCONCLUSIVE) | "Building" | "Couldn't build" | – (pending: "After the checks", or "Out of date" while a new run goes) |
+| Email | – | – | pending · "Not available yet" | – |
 
 ## Automatic runs
 
@@ -85,14 +86,16 @@ The card shows six steps: **Fetch → Analyse → Build → Run checks → Repor
 
 | Rule | Why |
 |---|---|
-| Order: API, then Performance | Load tests shouldn't disturb API tests |
+| Order: API, UI, Performance, Deployment, Security | Load tests shouldn't disturb API tests; the source scan needs no app, so it never delays them |
 | One run at a time per product | Same |
 | Default options only: API read-only, max 2 min; performance 10 users, 1 min | Choosing the assessment type is consent for safe checks, not for state changes or heavy load |
 | Never anything that needs approval | Approvals are given by a person, in the Run dialog |
 | Each check once per assessment | "Run again" is manual |
 | Off with `AGNOGUARD_AUTO_RUN_CHECKS=false` | Tests and debugging |
+| Nothing after **Finish now** | The person ended it |
+| Any run over `AGNOGUARD_CHECK_TIMEOUT_MINUTES` (90) is stopped | A stuck tool can't hold the assessment forever |
 
-Each automatic start is audited as `testing.run.auto`.
+Each automatic start is audited as `testing.run.auto`. When nothing more starts and every check has ended, the report is built ([reports.md](reports.md#when-a-report-is-built)).
 
 ## Next-step message
 

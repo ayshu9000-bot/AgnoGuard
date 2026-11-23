@@ -89,6 +89,10 @@ export const productService = {
     }),
   newAssessment: (id: string, input: AssessmentInput) =>
     live(() => apiRequest<Product>(endpoints.productAssessments(id), { method: 'POST', body: input })),
+  /** Stop running checks, start nothing more, build the report now. */
+  finishAssessment: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentFinish(assessmentId), { method: 'POST' })),
+  rebuildReport: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentReport(assessmentId), { method: 'POST' })),
+  reportUrl: (reportId: string, kind: 'html' | 'pdf') => apiUrl(endpoints.reportFile(reportId, kind)),
   startSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'POST' })),
   settings: (id: string, signal?: AbortSignal) => live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { signal })),
   putSetting: (id: string, input: { scope: 'app' | 'test'; name: string; value: string; secret: boolean }) =>

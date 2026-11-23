@@ -58,7 +58,11 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
     "id": "asm_…", "status": "needs-action", "verdict": null, "ownerEmail": "…", "createdAt": "…",
     "checks": [{ "key": "api", "label": "API", "group": "testing", "status": "ready", "reason": null, "runId": null }],
     "steps":  [{ "key": "build", "label": "Build", "status": "done", "detail": "Running" }],
-    "next":   { "message": "Running the API check. This page updates by itself.", "tone": "info" }
+    "next":   { "message": "Running the API check. This page updates by itself.", "tone": "info" },
+    "report": { "id": "rep_…", "version": 1, "status": "done", "verdict": "fail", "reasons": ["…"],
+                "files": [{ "kind": "html", "label": "Report (HTML)", "bytes": 18234, "sha256": "…" }],
+                "pdfError": null, "error": null, "createdAt": "…", "current": true } | null,
+    "stopped": false
   } | null,
   "sandbox": { "available": true, "needed": true, "status": "running", "detail": null, "recipe": "python",
                "url": "http://127.0.0.1:55165", "startedAt": "…", "expiresAt": "…" }
@@ -95,6 +99,17 @@ Environment variables for the app (`scope: "app"`) and headers sent with every t
 Options: API → see [api-testing.md](api-testing.md); performance → see [performance-testing.md](performance-testing.md); security → see [security-testing.md](security-testing.md#options-api); deployment → see [deployment-readiness.md](deployment-readiness.md#options-api).
 
 `TestRun.status`: `queued`, `running`, `completed`, `error`, `blocked`, `cancelled`. `TestResult.status`: `passed`, `failed`, `error`, `blocked`, `unsupported`, `inconclusive`, `skipped`.
+
+## Verdict and reports
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `POST /assessments/{id}/finish` | – | `Product`. Cancels running checks, starts nothing more, builds the report. 409 if already finished |
+| `POST /assessments/{id}/report` | – | `Product`. Builds a new version. 409 while a report is building or a check runs |
+| `GET /reports/{id}/html` | – | The HTML report (inline, `Content-Security-Policy` with `sandbox`) |
+| `GET /reports/{id}/pdf` | – | The PDF report (404 if it couldn't be printed: see `pdfError`) |
+
+`report.status`: `waiting` (Finish now, a check still stopping), `queued`, `building`, `done`, `failed`. `current` is false once a run starts after the report. Rules: [reports.md](reports.md).
 
 ## Settings
 

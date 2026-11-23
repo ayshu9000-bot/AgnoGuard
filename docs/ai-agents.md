@@ -9,7 +9,7 @@ These come from how AgnoGuard already works ([security-model.md](security-model.
 | Rule | Why |
 |---|---|
 | **The repo is hostile input.** Code, comments, READMEs and scanner output can contain instructions aimed at the agent (prompt injection) | A scanned repo is written by someone we don't trust |
-| **Agents suggest; fixed rules decide.** The PASS/FAIL verdict stays policy code (Phase 11). An agent never changes a status or a severity of record | Keeps results explainable and auditable |
+| **Agents suggest; fixed rules decide.** The PASS/FAIL verdict stays policy code (`policy.py`, [reports.md](reports.md)). An agent never changes a status or a severity of record | Keeps results explainable and auditable |
 | **Structured output only.** The model returns JSON that is validated against a schema (Pydantic) before anything uses it. Invalid output is dropped, never repaired by guessing | No free text reaches a decision or a command |
 | **Tool allowlist, least privilege.** Each agent gets only the tools it needs. No shell, no network, no credentials unless the job requires it and a human approved | A tricked agent can't do much |
 | **Human approval for anything that changes something:** a pull request, a ticket, a state-changing request, a rotated key | Same approval rule as state-changing tests |
@@ -48,12 +48,12 @@ Priority: **1** = build next, **2** = after the 13 phases, **3** = when running 
 
 | # | Agent | What it does | Priority |
 |---|---|---|---|
-| D1 | **Report writer** (Phase 11) | Writes the report from the structured results and the policy verdict. It can't change either; every sentence links to a result | **1** |
+| D1 | **Report writer** | Adds a plain-language summary on top of the fixed report ([reports.md](reports.md)), from the structured results and the policy verdict. It can't change either; every sentence links to a result | **1** |
 | D2 | **Deployment reviewer** (Phase 9) | Reviews the Dockerfile, Kubernetes and Terraform files, health checks, config and rollback plan, and lists what's missing for production | 2 |
 | D3 | **Compliance mapper** | Maps findings and evidence to OWASP ASVS, SOC 2 or ISO 27001 controls and shows the gaps | 2 |
 | D4 | **Alert triage** | For a deployed product: reads alerts and logs, groups them, finds the likely cause, suggests the runbook step | 3 |
 | D5 | **Incident assistant** | During an incident: timeline, status update drafts, postmortem draft | 3 |
-| D6 | **Orchestrator** (Phase 11) | Runs the checks in order, retries, and decides what to do when one is blocked, within fixed policy | 2 |
+| D6 | **Orchestrator helper** | The fixed orchestrator runs the checks in order today (Phase 11). An agent could suggest retries and what to do when one is blocked, within fixed policy | 2 |
 
 ### For AgnoGuard itself
 
@@ -75,7 +75,7 @@ Priority: **1** = build next, **2** = after the 13 phases, **3** = when running 
 ## Order
 
 1. **S1 Finding triage.** Highest value and lowest risk: it only reads and explains. Builds on the existing AI client and the scan results.
-2. **D1 Report writer** (Phase 11), with the fixed policy verdict. (T1, the Testing Agent, is built.)
+2. **D1 Report writer**, on top of the fixed report and verdict (built in Phase 11). (T1, the Testing Agent, is built.)
 3. **S2 Fix proposer**, after the "Update source" button and a repository write path exist.
 4. **S3 Exploit verifier** and **D2 Deployment reviewer**.
 5. The rest, as the product moves to a server ([production-readiness.md](production-readiness.md)).

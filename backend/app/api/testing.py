@@ -7,7 +7,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, reports
 from ..db import get_db
 from ..models import TestResult, TestRun
 from ..schemas import Camel, ListResponse
@@ -124,6 +124,8 @@ def cancel(run_id: str, request: Request, db: Session = Depends(get_db), user: U
     except RunRequestError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     audit.record(db, user.id, "testing.run.cancel", "test_run", run.id, request=request)
+    if run.status == "cancelled":  # a queued run ends right away; a running one reports when it stops
+        reports.maybe_build_safely(db, run.product_id, user.id)
     return run_out(run)
 
 

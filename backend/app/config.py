@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     # Source security scan (Semgrep, Gitleaks, OSV, Trivy) in automatic runs. Needs Docker; first run downloads the scanners.
     auto_security_scan: bool = True
 
+    # Backstop time limit for any one check (each tool has its own, shorter limits too).
+    check_timeout_minutes: int = 90
+
+    # Policy verdict: a failed result at this severity or above makes the verdict FAIL.
+    policy_fail_severity: Literal["critical", "high", "medium", "low"] = "high"
+    # Print each report as PDF too (in the browser container; needs Docker).
+    report_pdf: bool = True
+
     worker_threads: int = 2
 
     # Sign-in. Sessions end after this many idle hours, and always after session_max_days.

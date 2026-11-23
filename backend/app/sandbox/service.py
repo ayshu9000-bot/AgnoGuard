@@ -300,6 +300,20 @@ def bring_up(db: Session, job: Job) -> None:
                 pass
             _set(db, sb, "failed", "Something went wrong while starting · try again")
         raise
+    finally:
+        _report_if_failed(db, job)
+
+
+def _report_if_failed(db: Session, job: Job) -> None:
+    """A failed build ends the checks that need the app: the assessment may now have settled."""
+    try:
+        sb = db.get(Sandbox, job.product_id)
+        if sb is not None and sb.status == "failed":
+            from ..reports import maybe_build_safely  # late import: reports read assessment state
+
+            maybe_build_safely(db, job.product_id, job.owner_id)
+    except Exception:
+        log.exception("Couldn't check for a report after the sandbox failed")
 
 
 def _bring_up(db: Session, job: Job) -> None:
@@ -488,6 +502,12 @@ class Reaper:
                 _expire_once()
             except Exception:
                 log.exception("Sandbox expiry check failed")
+            try:
+                from ..testing.service import stop_overdue_runs  # late import: testing depends on sandbox state
+
+                stop_overdue_runs()
+            except Exception:
+                log.exception("Check time limit failed")
 
 
 reaper = Reaper()

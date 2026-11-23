@@ -11,8 +11,8 @@ flowchart TD
   E --> F{"Live URL set?"}
   F -- yes --> H
   F -- no --> G["Build sandbox<br/>Docker image + container"]
-  G --> H["Run checks<br/>API (Schemathesis) · Performance (Locust)"]
-  H --> I["Report<br/>planned · Phase 11"]
+  G --> H["Run checks<br/>API · UI · Performance · Deployment · Security"]
+  H --> I["Verdict + report<br/>fixed rules · HTML + PDF"]
   I --> J["Email owner<br/>planned · Phase 12"]
 ```
 
@@ -27,7 +27,8 @@ flowchart TD
 | 5 | Analyse | Languages, frameworks, start commands, API specs, test configs, containers. No code runs. | Badge "Analysing"; step **Analyse**; Stack and Detected cards |
 | 6 | Build | If the type needs a running app and no live URL is set, the sandbox starts by itself. | Sandbox card; step **Build** |
 | 7 | Run checks | **Automatic:** as soon as the app can be reached (sandbox running or a live URL saved), checks start one at a time, API first, then Performance, with safe defaults (API read-only for 2 min; performance 10 users for 1 min). Each check runs automatically once per assessment. "Run again" on a row opens its settings for a manual run (that's where approvals for state-changing requests or high load are given). | Assessment card rows; run page |
-| 8 | Report, Email | Not built yet. Shown as pending. | Steps **Report**, **Email** |
+| 8 | Report | When every check has finished (or the build failed), fixed rules give **PASS**, **FAIL** or **INCONCLUSIVE** and an HTML + PDF report is built. **Finish now** ends early; unrun checks are "not tested". See [reports.md](reports.md). | Step **Report**; report row on the Assessment card |
+| 9 | Email | Not built yet (Phase 12). Shown as pending. | Step **Email** |
 
 ## Using an app that is already running
 
@@ -42,6 +43,9 @@ The Assessment card always starts with one sentence saying what is happening or 
 | Source being prepared | "Downloading the source…" (info) |
 | Source failed | "Couldn't get the source: … Fix the repository or link, then add the product again." (danger) |
 | A check running | "Running the API check. This page updates by itself." (info) |
+| Report being built | "Building the report…" (info) |
+| Report built | The verdict and its first reason, e.g. "FAIL. API failed: 2 findings at high or above." (danger / warning / success). Replaces the rows below once a current report exists, except a failed build, which keeps its own message (the report row still shows the verdict) |
+| Report failed | "The report couldn't be built. Click Rebuild." (danger) |
 | Sandbox building | "Building and starting the app in the sandbox. Checks start by themselves when it's ready." (info) |
 | Checks ready but not started | "Ready: click Run on …" (info) |
 | Build failed | "The app couldn't be started: … Open Logs on the Sandbox card, or add a Live URL." (danger) |
@@ -100,4 +104,5 @@ A check is never shown as passed because it couldn't run. Blocked, skipped and e
 | Whether a check can run | The backend (capabilities, target, environment) |
 | State-changing API requests, high load | The user, through an explicit approval tick; the backend refuses without it |
 | Pass or fail per result | The tool's findings against fixed thresholds |
-| Overall verdict | Fixed policy rules (Phase 11). AI never decides it. |
+| Overall verdict | Fixed policy rules ([reports.md](reports.md)). AI never decides it. |
+| Ending an assessment early | The user, with **Finish now** |

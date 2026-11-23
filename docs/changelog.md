@@ -4,6 +4,25 @@ Newest first. Every change adds a line here and updates the matching doc.
 
 ## 2026-11-23
 
+### Verdict and report (Phase 11)
+- Each assessment now ends with a **verdict**: **PASS**, **FAIL** or **INCONCLUSIVE**, from fixed rules (`policy.py`), never AI. → [reports.md](reports.md)
+  - FAIL: a finding at high or above (`AGNOGUARD_POLICY_FAIL_SEVERITY`). A finding without a severity counts as high.
+  - INCONCLUSIVE: any check blocked, errored, cancelled, undecided or never run. These never count as passed.
+  - Findings below the fail level are listed but don't fail.
+- A **report** is built by itself when every check has ended (or the app's build failed): HTML and PDF, with verdict and reasons, each check, findings by severity, what wasn't covered, and every evidence file with SHA-256. Each version is kept.
+- **Finish now** on the Assessment card: stops the running check, starts nothing more, builds the report (unrun checks are "not tested"). **Rebuild** makes a new version.
+- The Report step and the message line show the verdict. A new run clears it until the next report.
+- Backstop time limit per check: `AGNOGUARD_CHECK_TIMEOUT_MINUTES` (90). Over it, the run is stopped and ends cancelled.
+- Safety:
+  - every text in the report is redacted before it's escaped into HTML;
+  - the page forbids scripts and network, and is served with a sandboxing CSP;
+  - the PDF is printed by Chromium in the browser container with no network and no JavaScript.
+- New `.env` settings: `AGNOGUARD_POLICY_FAIL_SEVERITY`, `AGNOGUARD_REPORT_PDF`, `AGNOGUARD_CHECK_TIMEOUT_MINUTES`. New table `reports` (created on start; existing databases keep working).
+- Fix, found in a live run: redacting the finished HTML let an `Authorization:` pattern run past an escaped quote and swallow the rest of the page (the **Not covered** section was missing). Fields are now redacted as plain text before escaping; the page only gets exact secret values removed. Test added.
+- Verified:
+  - 16 tests, including a real Schemathesis run giving FAIL and a real PDF from the browser container;
+  - live on this machine: a failed QwenPaw build gave INCONCLUSIVE automatically; vuln-bank's report gave FAIL (15 critical, 3 high, 30 medium from the API check; UI incomplete because the AI account had no credit; performance passed), with HTML and PDF.
+
 ### Deployment readiness (Phase 9)
 - The **Deployment** check now runs: the app answers, has a health endpoint, and the repository has a Dockerfile (linted with Hadolint), .dockerignore, pinned dependencies, documented environment variables, CI, tests and a README. Each gap says what to do. -> [deployment-readiness.md](deployment-readiness.md)
 - Needs a running app; starts by itself after Performance. Refused on Production targets. Read-only requests. Nothing is deployed.

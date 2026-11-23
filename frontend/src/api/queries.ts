@@ -200,6 +200,8 @@ function useProductMutation<TArgs>(fn: (args: TArgs) => Promise<Product | void>)
 export const useRegisterZip = () => useProductMutation((input: RegisterZipInput) => productService.registerZip(input));
 export const useNewAssessment = (id: string) =>
   useProductMutation((input: AssessmentInput) => productService.newAssessment(id, input));
+export const useFinishAssessment = () => useProductMutation((assessmentId: string) => productService.finishAssessment(assessmentId));
+export const useRebuildReport = () => useProductMutation((assessmentId: string) => productService.rebuildReport(assessmentId));
 export const useRegisterGithub = () => useProductMutation((input: RegisterGithubRequest) => productService.registerGithub(input));
 export const useStartSandbox = (id: string) => useProductMutation(() => productService.startSandbox(id));
 export const useProductSettings = (id: string) =>

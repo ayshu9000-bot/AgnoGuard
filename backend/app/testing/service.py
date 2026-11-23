@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, product_settings, workspace
+from .. import assessments, audit, product_settings, reports, workspace
 from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
@@ -90,6 +90,8 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
         status="queued",
     )
     db.add(run)
+    if run.assessment_id and current is not None:
+        current.verdict = None  # results are changing; the next report sets it again
     db.commit()
     job = enqueue(db, "testing.run", user.id, product.id, {"runId": run.id})
     run.job_id = job.id
@@ -131,6 +133,8 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
         return None
     if db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.status.in_(ACTIVE))).first():
         return None
+    if reports.is_stopped(db, current.id):  # ended with "Finish now"
+        return None
     info = assessments.describe(db, product, current)
     for key in AUTO_ORDER:
         check = next((c for c in info["checks"] if c["key"] == key), None)
@@ -150,13 +154,15 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
 
 
 def autorun_safely(db: Session, product_id: str, user_id: str) -> None:
-    """For hooks in other jobs: never let auto-run break the caller."""
+    """For hooks in other jobs: never let auto-run break the caller. When nothing more starts,
+    the assessment has settled and its report is built."""
     try:
         product = db.get(Product, product_id)
         if product is not None:
             autorun(db, product, user_id)
     except Exception:
         log.exception("Auto-run failed for %s", product_id)
+    reports.maybe_build_safely(db, product_id, user_id)
 
 
 def cancel_run(db: Session, run: TestRun) -> None:
@@ -170,6 +176,26 @@ def cancel_run(db: Session, run: TestRun) -> None:
         if job and job.status == "queued":
             job.status, job.finished_at = "cancelled", utcnow()
     db.commit()
+
+
+def stop_overdue_runs() -> int:
+    """Backstop for every check: a run still going after AGNOGUARD_CHECK_TIMEOUT_MINUTES is told to
+    stop (each tool also has its own, shorter limits). It ends as cancelled, never as passed."""
+    from datetime import UTC, datetime, timedelta
+
+    limit = datetime.now(UTC) - timedelta(minutes=settings.check_timeout_minutes)
+    stopped = 0
+    with SessionLocal() as db:
+        for run in db.scalars(select(TestRun).where(TestRun.status == "running")):
+            started = run.started_at.replace(tzinfo=UTC) if run.started_at and run.started_at.tzinfo is None else run.started_at
+            job = db.get(Job, run.job_id) if run.job_id else None
+            if started and started < limit and job is not None and not job.cancel_requested:
+                job.cancel_requested = True
+                run.status_detail = "Over the time limit · stopping"
+                db.commit()
+                audit.record(db, "system", "testing.run.timeout", "test_run", run.id, {"minutes": settings.check_timeout_minutes})
+                stopped += 1
+    return stopped
 
 
 def _cancel_requested(job_id: str) -> bool:
@@ -252,6 +278,7 @@ def execute(db: Session, job: Job) -> None:
         run.status, run.status_detail, run.error, run.finished_at = "error", "Tool error", "The testing tool failed unexpectedly.", utcnow()
         db.commit()
         _plan_hook(db, run)
+        reports.maybe_build_safely(db, product.id, run.owner_id)
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -291,5 +318,6 @@ def execute(db: Session, job: Job) -> None:
     audit.record(db, run.owner_id, "testing.run.finished", "test_run", run.id, {"status": run.status, "capability": run.capability})
     _plan_hook(db, run)  # a testing plan, if one is running: record the result and start its next item
     if outcome.status == "cancelled":
+        reports.maybe_build_safely(db, product.id, run.owner_id)
         raise JobCancelled()
     autorun_safely(db, product.id, run.owner_id)  # next check in line, if any

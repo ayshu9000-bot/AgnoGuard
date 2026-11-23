@@ -46,7 +46,18 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 | `AGNOGUARD_AUTO_UI_JOURNEY_COUNT` | 3 | 1–5 | AI journeys in the automatic UI test |
 | `AGNOGUARD_AUTO_SECURITY_SCAN` | true | | Run the source security scan automatically (needs Docker; first run downloads about 3.2 GB of scanners) |
 
+| `AGNOGUARD_CHECK_TIMEOUT_MINUTES` | 90 | | Backstop limit for any one check; over it, the run is stopped (cancelled, never passed). Each tool has its own, shorter limits too |
+
 Automatic runs never carry an approval. Values above the no-approval limits (20 users, 120 s) are refused, not run: heavier tests are started by hand from the Run dialog with the approval tick.
+
+## Verdict and report
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| `AGNOGUARD_POLICY_FAIL_SEVERITY` | high | critical, high, medium, low | A failed result at this severity or above makes the verdict FAIL |
+| `AGNOGUARD_REPORT_PDF` | true | | Print each report as PDF too (browser container; needs Docker) |
+
+See [reports.md](reports.md).
 
 ## Sign-in
 

@@ -16,7 +16,7 @@ For anyone using AgnoGuard. How to add a product, what you'll see on screen, and
 |---|---|---|
 | Source | A GitHub link, or a ZIP file (max 200 MB) | Public repos only. Any link form works: `github.com/owner/repo`, a branch link, or a folder link (only that folder is checked). |
 | Type | Full assessment · Testing · Security · Deployment readiness | Testing = UI, API and performance. Not sure? Pick Full assessment. |
-| Owner | The email that gets the report, environment, risk | The report email is coming in a later update. |
+| Owner | The email that gets the report, environment, risk | The report is built today; emailing it is coming in a later update. |
 
 Click **Add product**. You land on the product page.
 
@@ -34,7 +34,8 @@ Everything from here happens by itself. The **Assessment** card shows:
 | Analyse | Reads the code: languages, frameworks, how to start it, API specs | seconds |
 | Build | Builds the app into a container and starts it (the **Sandbox** card on the right shows progress and the app's local address) | 10 s – 3 min (first build of a stack is slowest) |
 | Run checks | Starts the checks one after another: API, then UI, then Performance | API up to 2 min, UI up to 3 min (first UI run also downloads the browser, ~2 GB), Performance 1 min |
-| Report, Email | Coming in a later update | – |
+| Report | When every check has finished: the verdict (**PASS**, **FAIL** or **INCONCLUSIVE**, from fixed rules) and a report in HTML and PDF | seconds (first PDF downloads the browser if no UI run did) |
+| Email | Coming in a later update | – |
 
 Automatic runs only use safe settings: API tests send read-only requests, performance tests use normal load (10 users, 1 minute). Anything stronger (sending POST/DELETE requests, heavy load) only runs when **you** click **Run** and tick the approval box.
 
@@ -46,7 +47,15 @@ The page refreshes by itself while something is running.
 - A run page shows the numbers at the top, then **Issues** (only problems) or **All**. Click a row for what happened, what was expected, what came back, and how to reproduce it.
 - A UI run has a screenshot inside each page's row.
 - **Evidence** at the bottom: the tool's raw reports, with a fingerprint (SHA-256) so they can't be changed unnoticed.
-- **Run again** on a check row repeats it, with your own settings.
+- **Run again** on a check row repeats it, with your own settings. The report is built again afterwards.
+
+### The report
+
+- The **Report** row on the Assessment card shows the verdict, why, and **HTML** / **PDF** links.
+- **FAIL**: a problem at high severity or above was found. **INCONCLUSIVE**: something couldn't be tested (blocked, tool error, never ran). **PASS**: every check that applies passed.
+- Don't want to wait for a check? **Finish now** stops it and builds the report; what didn't run is listed as not tested.
+- **Rebuild** makes a new version from the current results.
+- Rules in detail: [reports.md](reports.md).
 
 ## When it doesn't move: what to do
 

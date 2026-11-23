@@ -29,6 +29,7 @@ These docs describe what is built today. They are updated together with every ch
 | [manual-test-checklist.md](manual-test-checklist.md) | What to test by hand, step by step |
 | [security-testing.md](security-testing.md) | Security scans: secrets, code, dependencies, configuration, running app |
 | [testing-agent.md](testing-agent.md) | Describe what to test in plain language; the AI plans, you approve, it runs |
+| [reports.md](reports.md) | The verdict (fixed rules), the HTML/PDF report, Finish now |
 | [ai-agents.md](ai-agents.md) | Which AI agents to add, in what order, and the rules they follow |
 | [users-and-roles.md](users-and-roles.md) | Sign-in, admin / tester / viewer, managing users |
 | [security-model.md](security-model.md) | Every safety control and why it exists |

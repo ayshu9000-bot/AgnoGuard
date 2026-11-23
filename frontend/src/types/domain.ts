@@ -136,6 +136,24 @@ export interface ProductAssessment {
   steps: AssessmentStep[];
   /** What is happening now, or what the user should do next. */
   next: { message: string; tone: 'info' | 'success' | 'warning' | 'danger' };
+  /** Latest report. The verdict comes from fixed policy rules, never from AI. */
+  report: AssessmentReport | null;
+  /** Ended with "Finish now": nothing more starts by itself. */
+  stopped: boolean;
+}
+
+export interface AssessmentReport {
+  id: string;
+  version: number;
+  status: 'waiting' | 'queued' | 'building' | 'done' | 'failed';
+  verdict: Verdict | null;
+  reasons: string[];
+  files: { kind: 'html' | 'pdf'; label: string; bytes: number; sha256: string }[];
+  pdfError: string | null;
+  error: string | null;
+  createdAt: string;
+  /** False when a run started after this report was built. */
+  current: boolean;
 }
 
 export interface AssessmentInput {

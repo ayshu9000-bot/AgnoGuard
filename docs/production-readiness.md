@@ -1,6 +1,6 @@
 # Production readiness
 
-Status on 2026-11-22. Updated whenever a gap is closed.
+Status on 2026-11-23. Updated whenever a gap is closed.
 
 ## Summary
 
@@ -8,9 +8,9 @@ Status on 2026-11-22. Updated whenever a gap is closed.
 |---|---|
 | Internal tool, one person, one Windows machine | **Usable now** for API and performance checks on Node, Python, PHP and static apps |
 | Team tool on a shared server | **Not ready.** Sign-in and roles are done (2026-11-20). Still needs a real database, a server deployment with HTTPS, monitoring |
-| Product sold to customers | **Far.** Needs everything above, plus the remaining checks, reports, email, multi-tenant isolation and a security review |
+| Product sold to customers | **Far.** Needs everything above, plus email, multi-tenant isolation and a security review |
 
-More than half of the planned features are built (phases 1–10 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **breadth** (more checks, reports, email) and **platform** (users, deployment, operations).
+Most planned features are built (phases 1–11 of 13). The parts that are built work end to end and are tested against real tools. What's missing is mostly **email** (Phase 12) and **platform** (deployment, operations).
 
 ## What is solid today
 
@@ -20,7 +20,8 @@ More than half of the planned features are built (phases 1–10 of 13). The part
 - API testing (Schemathesis), performance testing (Locust), UI testing (Playwright) and security scans (Semgrep, Gitleaks, OSV-Scanner, Trivy, optional ZAP), all with safe defaults, approvals and hard caps.
 - Security scans read the source only and run in locked-down containers; reports are scrubbed so secrets don't reach the evidence.
 - Checks start by themselves; every state has a plain next-step message.
-- 196 backend tests, including real Docker, Schemathesis, Locust, browser and security scanner runs.
+- 221 backend tests, including real Docker, Schemathesis, Locust, browser, security scanner and PDF runs.
+- Each assessment ends with a fixed-rule verdict and an HTML + PDF report with evidence hashes.
 - Secrets are encrypted at rest and redacted from logs and evidence. There is an audit log.
 
 ## Limitations
@@ -32,7 +33,7 @@ More than half of the planned features are built (phases 1–10 of 13). The part
 | ~~Security checks~~ | Built (2026-11-22). Still missing: AI triage and fixes ([ai-agents.md](ai-agents.md)), SAST of compiled languages without rules, authenticated web scans | 8 |
 | ~~Deployment readiness~~ | Built (2026-11-23, [deployment-readiness.md](deployment-readiness.md)). No restart, shutdown or load-resilience proof | 9 |
 | ~~Testing Agent~~ | Built (2026-11-22, [testing-agent.md](testing-agent.md)). Needs a try with a live model; not wired into the automatic assessment | 10 |
-| Policy verdict + report | No PASS/FAIL/INCONCLUSIVE, no report document | 11 |
+| ~~Policy verdict + report~~ | Built (2026-11-23, [reports.md](reports.md)). Old versions not listed in the UI; no screenshots inside the report | 11 |
 | Email to the owner | The owner email is stored but nothing is sent | 12 |
 
 ### Which apps can be tested
@@ -84,7 +85,7 @@ More than half of the planned features are built (phases 1–10 of 13). The part
 
 ### 2. Finish the product (large)
 
-Phases 8–12: security checks, deployment readiness, the Testing Agent, the policy verdict and report, and email. After these, the "Full assessment" promise is kept end to end.
+~~Phases 8–11~~ (done: security checks, deployment readiness, the Testing Agent, the policy verdict and report). Remaining: Phase 12, email. After it, the "Full assessment" promise is kept end to end.
 
 ### 3. Make it a server product (large)
 
@@ -103,17 +104,17 @@ Phases 8–12: security checks, deployment readiness, the Testing Agent, the pol
 
 | Item | Done |
 |---|---|
-| Core flow works end to end | Yes (testing checks) |
-| Automated tests | Yes (196 backend, 27 frontend) |
+| Core flow works end to end | Yes, up to the report (email not built) |
+| Automated tests | Yes (221 backend, 27 frontend) |
 | Tools and base images pinned | Yes |
 | Secrets encrypted and redacted | Yes |
 | Audit log | Yes |
 | Source control and CI | Partly (Git + CI workflow; not on GitHub yet) |
-| Authentication and authorisation | No |
+| Authentication and authorisation | Yes (email + password, admin/tester/viewer); no SSO or two-factor |
 | Production database and migrations | No |
 | Separate workers | No |
 | Isolated sandbox hosts, no egress | No |
 | HTTPS and network hardening | No |
 | Monitoring, alerting, backups | No |
-| All planned checks, verdict, report, email | No (10 of 13 phases) |
+| All planned checks, verdict, report, email | Partly (11 of 13 phases; email missing) |
 | Security review | No |

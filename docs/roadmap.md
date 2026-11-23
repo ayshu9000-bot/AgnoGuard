@@ -14,7 +14,7 @@ Each phase ends with a real run; nothing is marked done from mocks. The shared p
 | 8 | Security checks (Semgrep, Gitleaks, OSV-Scanner, Trivy, ZAP baseline) | Done | [security-testing.md](security-testing.md) |
 | 9 | Deployment readiness (build, start, health, Hadolint) | Done | [deployment-readiness.md](deployment-readiness.md) |
 | 10 | Testing Agent: plain-language request to a validated plan | Done (v1, not yet tried with a live model) | [testing-agent.md](testing-agent.md) |
-| 11 | Orchestrator, policy verdict, report | Planned | – |
+| 11 | Orchestrator, policy verdict, report (HTML + PDF) | Done | [reports.md](reports.md) |
 | 12 | Email the report to the owner | Planned | – |
 | 13 | Hardening, end-to-end tests, docs | Planned | – |
 

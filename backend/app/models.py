@@ -159,10 +159,40 @@ class Assessment(Base):
     product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
     checks: Mapped[list[str]] = mapped_column(JSON, default=list)
     owner_email: Mapped[str] = mapped_column(String(254))
-    # Set by the policy engine (Phase 11). Never set by AI.
+    # Set by the policy engine (policy.py) when a report is built; cleared when a new run starts. Never set by AI.
     verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
     owner_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Report(Base):
+    """A report for an assessment: the policy verdict, findings, per-check summary and evidence
+    list, stored as HTML and PDF. Built again whenever the assessment's results change; every
+    version is kept. The verdict comes from fixed rules (policy.py), never from AI."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("rep"))
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[str] = mapped_column(String(32), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # waiting (Finish now, a check still stopping) | queued | building | done | failed
+    status: Mapped[str] = mapped_column(String(10), default="queued")
+    # What the report was built from (latest runs and their end times): same input -> no new report.
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    # Set when a person ended the assessment with "Finish now": no more automatic runs for it.
+    stopped: Mapped[bool] = mapped_column(Boolean, default=False)
+    verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # {reasons, failAt, checks: [...], findings: {severity: n}}
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # [{name, kind, label, bytes, sha256}] for report.html and report.pdf
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    pdf_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Job(Base):
