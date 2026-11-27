@@ -1,10 +1,4 @@
-/**
- * PROPOSED API CONTRACT — every backend path the UI uses lives here.
- *
- * No AgnoGuard backend was available when this frontend was created, so these paths
- * are a proposal (see docs/api-contract.md). When the real backend is connected,
- * reconcile the paths here; components never hard-code URLs.
- */
+﻿/** Every backend path the UI uses. Components never hard-code URLs (see docs/api-contract.md). */
 const seg = (value: string) => encodeURIComponent(value);
 
 export const endpoints = {
@@ -29,11 +23,30 @@ export const endpoints = {
   productSetting: (id: string, scope: string, name: string) => `/products/${seg(id)}/settings/${seg(scope)}/${seg(name)}`,
   productSandbox: (id: string) => `/products/${seg(id)}/sandbox`,
   productSandboxLogs: (id: string) => `/products/${seg(id)}/sandbox/logs`,
+  agent: (id: string) => `/agents/${seg(id)}`,
+  agentRuns: (id: string) => `/agents/${seg(id)}/runs`,
+  agentVersions: (id: string) => `/agents/${seg(id)}/versions`,
+  agentVersion: (id: string, version: number) => `/agents/${seg(id)}/versions/${version}`,
+  assessmentAgents: (assessmentId: string) => `/assessments/${seg(assessmentId)}/agents`,
+  agentRunList: (q: { agentId?: string; productId?: string; status?: string; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (q.agentId) p.set('agent_id', q.agentId);
+    if (q.productId) p.set('product_id', q.productId);
+    if (q.status) p.set('status', q.status);
+    if (q.limit) p.set('limit', String(q.limit));
+    return p.size ? `/agent-runs?${p}` : '/agent-runs';
+  },
+  agentRun: (id: string) => `/agent-runs/${seg(id)}`,
+  agentRunTools: (id: string) => `/agent-runs/${seg(id)}/tools`,
+  agentRunCancel: (id: string) => `/agent-runs/${seg(id)}/cancel`,
+  agentConfig: (id: string, productId?: string | null) => `/agents/${seg(id)}/config${productId ? `?product_id=${seg(productId)}` : ''}`,
+  productSandboxActivity: (id: string) => `/products/${seg(id)}/sandbox/activity`,
   productSandboxExplain: (id: string) => `/products/${seg(id)}/sandbox/explain`,
   productPlans: (id: string) => `/products/${seg(id)}/plans`,
   plan: (id: string) => `/plans/${seg(id)}`,
   planRun: (id: string) => `/plans/${seg(id)}/run`,
   planCancel: (id: string) => `/plans/${seg(id)}/cancel`,
+  testRuns: (capability?: string) => (capability ? `/test-runs?capability=${seg(capability)}` : '/test-runs'),
   testRun: (id: string) => `/test-runs/${seg(id)}`,
   testRunCancel: (id: string) => `/test-runs/${seg(id)}/cancel`,
   testRunArtifact: (id: string, name: string) => `/test-runs/${seg(id)}/artifacts/${seg(name)}`,
@@ -41,7 +54,6 @@ export const endpoints = {
   aiSettingsTest: '/settings/ai/test',
   config: '/settings/config',
   assessments: '/assessments',
-  assessment: (id: string) => `/assessments/${seg(id)}`,
   assessmentWorkflow: (id: string) => `/assessments/${seg(id)}/workflow`,
   assessmentFinish: (id: string) => `/assessments/${seg(id)}/finish`,
   assessmentReport: (id: string) => `/assessments/${seg(id)}/report`,
@@ -49,12 +61,36 @@ export const endpoints = {
   /** Server-Sent Events stream of execution events for one assessment. */
   assessmentEvents: (id: string) => `/assessments/${seg(id)}/events`,
   agents: '/agents',
-  findings: (params: { status?: string; limit?: number }) => {
+  agentCommandCenterOverview: '/agent-command-center/overview',
+  agentTemplates: '/agent-templates',
+  credentialRefs: '/credential-refs',
+  toolsCatalog: '/tools',
+  customAgents: '/custom-agents',
+  customAgent: (id: string) => `/custom-agents/${seg(id)}`,
+  customAgentPublish: (id: string) => `/custom-agents/${seg(id)}/publish`,
+  customAgentVersions: (id: string) => `/custom-agents/${seg(id)}/versions`,
+  customAgentRollback: (id: string, version: number) => `/custom-agents/${seg(id)}/rollback/${version}`,
+  customAgentPlayground: (id: string) => `/custom-agents/${seg(id)}/playground`,
+  auditLogs: (params?: { action?: string; targetId?: string; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.action) p.set('action', params.action);
+    if (params?.targetId) p.set('target_id', params.targetId);
+    if (params?.limit) p.set('limit', String(params.limit));
+    return p.size ? `/audit-logs?${p}` : '/audit-logs';
+  },
+  deploymentPlan: '/deployments/plan',
+  deploymentApprove: '/deployments/approve',
+  deploymentExecute: '/deployments/execute',
+  deployment: (id: string) => `/deployments/${seg(id)}`,
+  productDeployments: (productId: string) => `/deployments/product/${seg(productId)}`,
+  deploymentRollback: (id: string) => `/deployments/${seg(id)}/rollback`,
+  deploymentHealth: (id: string) => `/deployments/${seg(id)}/health`,
+  findings: (params: { status?: string; limit?: number; productId?: string }) => {
     const query = new URLSearchParams();
+    if (params.productId) query.set('productId', params.productId);
     if (params.status) query.set('status', params.status);
     if (params.limit) query.set('limit', String(params.limit));
     const qs = query.toString();
     return qs ? `/findings?${qs}` : '/findings';
   },
-  workflow: (id: string) => `/workflows/${seg(id)}`,
 } as const;

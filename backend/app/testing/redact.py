@@ -4,9 +4,14 @@ import re
 
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # Header values: Authorization, Cookie, API keys, tokens
-    (re.compile(r"(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)(\s*[:=]\s*)([^\r\n'\"]+)"), r"\1\2[REDACTED]"),
+    (re.compile(r"(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|aws_secret_access_key|aws_access_key_id|secret_key|private_key)(\s*[:=]\s*)([^\r\n'\"]+)"), r"\1\2[REDACTED]"),
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [REDACTED]"),
     (re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}"), "sk-ant-[REDACTED]"),
+    # Other provider keys: OpenRouter (sk-or-v1-…), OpenAI (sk-…, sk-proj-…), Langfuse (sk-lf-…)
+    (re.compile(r"\bsk-(?!ant-)(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{16,}"), "sk-[REDACTED]"),
+    # JSON Web Tokens
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "[REDACTED_JWT]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL), "[REDACTED_PRIVATE_KEY]"),
     (re.compile(r"\b(ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{16,}"), "[REDACTED_GITHUB_TOKEN]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
     # JSON-ish secrets: "password": "x", "token": "x", "secret": "x"

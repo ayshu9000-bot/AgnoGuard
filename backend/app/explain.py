@@ -111,6 +111,102 @@ def ask_model(prompt: str) -> tuple[str, str]:
     return ai_client.chat(SYSTEM, prompt, max_tokens=1024, timeout_s=TIMEOUT_S)
 
 
+# ── Built-in log reader (no AI) ──────────────────────────────────────────────
+# Used when the AI model can't answer (no key, no credit, provider down). Known failure patterns,
+# matched against the log; the evidence is the real log line. Labelled "Built-in rules" in the UI.
+_RULES: list[tuple[re.Pattern[str], dict[str, Any]]] = [
+    (re.compile(r"ERESOLVE|could not resolve dependency|conflicting peer dependency", re.I), {
+        "title": "npm can't resolve package versions",
+        "cause": "Two packages in package.json need incompatible versions of a shared package (a peer dependency conflict), so npm install stopped.",
+        "fix": ["Run npm install locally to see which packages conflict, then align their versions in package.json.", "Commit a package-lock.json that installs cleanly.", "Last resort: add legacy-peer-deps=true to a .npmrc file in the repository."],
+        "owner": "repo",
+    }),
+    (re.compile(r"ETARGET|No matching version found|npm error 404|E404", re.I), {
+        "title": "A package version doesn't exist",
+        "cause": "package.json asks for a package or version that the npm registry doesn't have.",
+        "fix": ["Check the package name and version in package.json.", "Use a published version (npm view <package> versions)."],
+        "owner": "repo",
+    }),
+    (re.compile(r"EBADENGINE|Unsupported engine|requires a different Node", re.I), {
+        "title": "Wrong Node.js version",
+        "cause": "A package needs a different Node.js version than the one used for the build.",
+        "fix": ['Set "engines": {"node": "<version>"} in package.json, or a Node base image of that version in your Dockerfile.'],
+        "owner": "both",
+    }),
+    (re.compile(r'Missing script: "?(build|start)', re.I), {
+        "title": "Missing npm script",
+        "cause": "The build runs an npm script that package.json doesn't define.",
+        "fix": ['Add the script to "scripts" in package.json, or a Dockerfile with the right start command.'],
+        "owner": "repo",
+    }),
+    (re.compile(r"Could not read package\.json|ENOENT.*package\.json", re.I), {
+        "title": "package.json not found",
+        "cause": "The build looked for package.json where it isn't. The app may live in a subfolder.",
+        "fix": ["Put package.json at the repository root, or add a Dockerfile that builds from the right folder."],
+        "owner": "both",
+    }),
+    (re.compile(r"EAI_AGAIN|getaddrinfo|ENOTFOUND|Could not resolve host|Temporary failure in name resolution|Network is unreachable", re.I), {
+        "title": "The build couldn't reach the internet",
+        "cause": "Downloading packages failed because a server name couldn't be resolved or reached.",
+        "fix": ["Check this PC's internet connection and Docker Desktop's network, then build again."],
+        "owner": "agnoguard",
+    }),
+    (re.compile(r"JavaScript heap out of memory|exit code: 137|Killed|OOMKilled", re.I), {
+        "title": "The build ran out of memory",
+        "cause": "The build process used more memory than the sandbox allows and was stopped.",
+        "fix": ["Raise AGNOGUARD_SANDBOX_MEMORY in backend/.env (e.g. 2g), then build again.", "Or reduce the build's memory use (e.g. NODE_OPTIONS=--max-old-space-size)."],
+        "owner": "both",
+    }),
+    (re.compile(r"No matching distribution found|Could not find a version that satisfies", re.I), {
+        "title": "A Python package version isn't available",
+        "cause": "requirements ask for a package version that doesn't exist for this Python version.",
+        "fix": ["Check the version in requirements.txt, or use a Python base image the package supports."],
+        "owner": "repo",
+    }),
+    (re.compile(r"Failed building wheel|subprocess-exited-with-error", re.I), {
+        "title": "A Python package failed to compile",
+        "cause": "A package with native code couldn't be built: system build tools or headers are missing in the image.",
+        "fix": ["Pin a version that ships a prebuilt wheel, or add a Dockerfile that installs the build tools (e.g. build-essential)."],
+        "owner": "both",
+    }),
+    (re.compile(r"ModuleNotFoundError: No module named", re.I), {
+        "title": "A Python module is missing",
+        "cause": "The app imports a module that isn't listed in its requirements, so it isn't installed.",
+        "fix": ["Add the module to requirements.txt (or pyproject.toml)."],
+        "owner": "repo",
+    }),
+    (re.compile(r"EADDRINUSE|address already in use", re.I), {
+        "title": "The port is already in use",
+        "cause": "The app tried to listen on a port another process already uses.",
+        "fix": ["Make the app listen on the PORT environment variable instead of a fixed port."],
+        "owner": "repo",
+    }),
+    (re.compile(r'failed to compute cache key|COPY failed|"/[^"]+": not found', re.I), {
+        "title": "A file the Dockerfile copies is missing",
+        "cause": "The Dockerfile copies a file or folder that isn't in the repository.",
+        "fix": ["Check the COPY lines of the Dockerfile against the files in the repository and .dockerignore."],
+        "owner": "repo",
+    }),
+]
+
+
+def explain_from_rules(log_text: str) -> ExplanationContent:
+    """A plain explanation from known log patterns. Never invents: unknown failures point at the first error line."""
+    lines = [ln.strip() for ln in log_text.splitlines() if ln.strip()]
+    for pattern, info in _RULES:
+        hit = next((ln for ln in lines if pattern.search(ln)), None)
+        if hit:
+            return ExplanationContent(evidence=hit[:600], **info)
+    first = next((ln for ln in lines if re.search(r"\berror\b|ERROR:|failed", ln, re.I)), None)
+    return ExplanationContent(
+        title="The build stopped with an error",
+        cause="No known failure pattern matched. The first error line from the log is shown below.",
+        evidence=first[:600] if first else None,
+        fix=["Open Logs and read the lines just before this one."],
+        owner="both",
+    )
+
+
 # ── Lifecycle ────────────────────────────────────────────────────────────────
 def latest(db: Session, product_id: str, subject: str = "sandbox") -> Explanation | None:
     return db.scalars(
@@ -119,9 +215,12 @@ def latest(db: Session, product_id: str, subject: str = "sandbox") -> Explanatio
 
 
 def request(db: Session, product: Product, user_id: str, force: bool = False) -> Explanation | None:
-    """Queue an explanation of the current sandbox failure. Reuses a stored one for the same input."""
-    if not ai_settings.get_api_key() or (not settings.ai_explain_failures and not force):
+    """Queue an explanation of the current sandbox failure. Reuses a stored one for the same input.
+    Without a working AI model the built-in rules answer, so a click always gives an explanation."""
+    if not settings.ai_explain_failures and not force:
         return None
+    if not force and not ai_settings.get_api_key():
+        return None  # automatic explanations are for the AI; the rules answer when asked
     if not product.sandbox or product.sandbox.status != "failed":
         return None
     fingerprint = hashlib.sha256(build_input(product).encode()).hexdigest()
@@ -141,14 +240,19 @@ def run(db: Session, job: Job) -> None:
     product = db.get(Product, job.product_id) if job.product_id else None
     if exp is None or product is None:
         return
+    why: str | None = None
     try:
+        if not ai_settings.get_api_key():
+            raise RuntimeError("No AI key in backend/.env")
         reply, model = ask_model(build_input(product))
-        exp.content, exp.model, exp.status = _parse(reply).model_dump(), model, "done"
+        exp.content, exp.model, exp.status, exp.error = _parse(reply).model_dump(), model, "done", None
     except anthropic.NotFoundError:
-        exp.status, exp.error = "failed", f"Model '{ai_settings.get_model()}' isn't available. Change AGNOGUARD_AI_MODEL in backend/.env"
+        why = f"Model '{ai_settings.get_model()}' isn't available. Change AGNOGUARD_AI_MODEL in backend/.env"
     except (ValueError, ValidationError, RuntimeError, httpx.HTTPError, anthropic.APIError, KeyError, IndexError) as exc:
-        log.warning("Explanation failed for %s: %s", product.id, exc)
-        exp.status, exp.error = "failed", str(exc)[:300]
+        log.warning("AI explanation failed for %s: %s", product.id, exc)
+        why = str(exc)[:300]
+    if why is not None:  # the AI couldn't answer: the built-in rules read the same log
+        exp.content, exp.model, exp.status, exp.error = explain_from_rules(_log_tail(product)).model_dump(), "Built-in rules", "done", why
     db.commit()
 
 

@@ -56,8 +56,22 @@ def _wait_explained(client, pid, timeout=15):
     raise AssertionError("no explanation")
 
 
+def test_no_explanation_without_asking_by_default(client, fake_docker, monkeypatch):  # noqa: F811
+    """Automatic explanations are off: a failed build makes no AI call until the owner clicks Explain."""
+    _fail_build(fake_docker, monkeypatch)
+    calls = []
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("sk-or-v1-test-key-0000"))
+    monkeypatch.setattr(explain, "ask_model", lambda prompt: calls.append(prompt) or ("{}", "m"))
+    pid = _register(client)
+    wait_ready(client, pid)
+    assert _wait_sandbox(client, pid)["sandbox"]["status"] == "failed"
+    assert calls == []
+    assert client.get(f"/api/v1/products/{pid}").json()["sandbox"]["explanation"] is None
+
+
 def test_build_failure_is_explained_for_the_owner(client, fake_docker, monkeypatch, ai):  # noqa: F811
     _fail_build(fake_docker, monkeypatch)
+    monkeypatch.setattr(settings, "ai_explain_failures", True)  # the automatic path (off by default)
     pid = _register(client)
     wait_ready(client, pid)
     assert _wait_sandbox(client, pid)["sandbox"]["status"] == "failed"
@@ -85,29 +99,61 @@ def test_build_failure_is_explained_for_the_owner(client, fake_docker, monkeypat
     client.delete(f"/api/v1/products/{pid}")
 
 
-def test_no_key_means_no_explanation_and_a_clear_message(client, fake_docker, monkeypatch):  # noqa: F811
+def test_no_key_still_explains_with_the_built_in_rules(client, fake_docker, monkeypatch):  # noqa: F811
     _fail_build(fake_docker, monkeypatch)
     monkeypatch.setattr(settings, "ai_api_key", None)
     pid = _register(client)
     wait_ready(client, pid)
     product = _wait_sandbox(client, pid)
-    assert product["sandbox"]["status"] == "failed" and product["sandbox"]["explanation"] is None
-    r = client.post(f"/api/v1/products/{pid}/sandbox/explain")
-    assert r.status_code == 409 and "AGNOGUARD_AI_API_KEY" in r.json()["detail"]
+    assert product["sandbox"]["status"] == "failed" and product["sandbox"]["explanation"] is None  # nothing until asked
+    assert client.post(f"/api/v1/products/{pid}/sandbox/explain").status_code == 200
+    e = _wait_explained(client, pid)
+    assert e["status"] == "done" and e["model"] == "Built-in rules" and e["content"]["title"]
+    assert "No AI key" in e["error"]  # why the AI wasn't used
     client.delete(f"/api/v1/products/{pid}")
 
 
-def test_bad_ai_reply_is_a_failed_explanation_not_a_crash(client, fake_docker, monkeypatch):  # noqa: F811
+def test_bad_ai_reply_falls_back_to_the_rules_not_a_crash(client, fake_docker, monkeypatch):  # noqa: F811
     _fail_build(fake_docker, monkeypatch)
+    monkeypatch.setattr(settings, "ai_explain_failures", True)  # the automatic path (off by default)
     monkeypatch.setattr(settings, "ai_api_key", SecretStr("sk-or-v1-test-key-0000"))
     monkeypatch.setattr(explain, "ask_model", lambda prompt: ("I think it's broken.", "m"))
     pid = _register(client)
     wait_ready(client, pid)
     _wait_sandbox(client, pid)
     e = _wait_explained(client, pid)
-    assert e["status"] == "failed" and e["content"] is None
+    assert e["status"] == "done" and e["model"] == "Built-in rules" and "JSON" in e["error"]
     assert client.get(f"/api/v1/products/{pid}").json()["sandbox"]["status"] == "failed"  # status untouched
     client.delete(f"/api/v1/products/{pid}")
+
+
+NPM_ERESOLVE = """#9 3.105 npm error code ERESOLVE
+#9 3.106 npm error ERESOLVE unable to resolve dependency tree
+#9 3.211 npm error For a full report see:
+ERROR: failed to build: failed to solve: process "/bin/sh -c npm install --no-audit --no-fund" did not complete successfully: exit code: 1"""
+
+
+def test_rules_read_the_npm_peer_dependency_failure():
+    c = explain.explain_from_rules(NPM_ERESOLVE)
+    assert c.title == "npm can't resolve package versions" and c.owner == "repo"
+    assert c.evidence == "#9 3.105 npm error code ERESOLVE"  # a real line from the log, never invented
+    assert any("legacy-peer-deps" in step for step in c.fix)
+
+
+def test_rules_never_invent_a_cause_for_an_unknown_failure():
+    c = explain.explain_from_rules("step 1\nsomething odd\nERROR: the thing failed\nmore")
+    assert c.title == "The build stopped with an error" and c.evidence == "ERROR: the thing failed"
+
+
+def test_ollama_no_credit_says_where_to_add_it(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("0123456789abcdef0123456789abcdef.abcdefghijklmnopqrstuvwx"))
+    monkeypatch.setattr(settings, "ai_provider", "ollama")
+    monkeypatch.setattr(settings, "ollama_base_url", "https://ollama.com")
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(402, text="{}"))
+    with pytest.raises(RuntimeError, match="ollama.com/plans"):
+        explain.ask_model("x")
 
 
 @pytest.mark.parametrize(

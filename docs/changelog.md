@@ -1,8 +1,91 @@
-# Changelog
+﻿# Changelog
 
 Newest first. Every change adds a line here and updates the matching doc.
 
+## 2026-11-27
+
+### Gaps and limitations
+- New [gaps-and-limitations.md](gaps-and-limitations.md): every known gap, checked against the code. Found: the QA, Security, DevOps Lead and Orchestrator agents return fixed output (the model's reply is ignored); deployment strategies and system health are simulated; OIDC, S3 storage and project memory exist but aren't connected.
+
+### Ollama Cloud provider
+- `AGNOGUARD_AI_PROVIDER=ollama`: Ollama Cloud works on every model path: explainer, planner and UI testing; the agent runtime (QA, Security, DevOps, Orchestrator, custom agents); the reasoning agents; the Browser Use relay. Also a per-agent provider choice and **Test key** in Settings. → [configuration.md](configuration.md)
+- Security: the address must be `https://` (`http://` only for `localhost`); otherwise every path refuses before any key is sent. Provider errors never echo the key or the request. Ollama is subscription-billed, so no per-token cost is estimated.
+- Fixed: `.env` had provider `openrouter` with an Ollama key and model `Ollama`, so the key was refused. Now `ollama` / `gpt-oss:120b`. The key is valid on Ollama Cloud, but its account returns HTTP 402 (no credit or plan) for every model.
+
+### Log explanation on demand
+- The failure explainer no longer runs by itself (`AGNOGUARD_AI_EXPLAIN_FAILURES` now defaults to false). **Explain** sits next to the logs, in the sandbox logs dialog and in the assessment's Sandbox Logs tab, when the sandbox has failed. No key: it says so. → [ai-explanations.md](ai-explanations.md)
+
+### Agent registry and assessment agents
+- Agent Studio registry is a table of every agent, built-in and custom (`GET /agents?scope=all`), with organization tabs and filters. → [agent-studio.md](agent-studio.md#registry)
+- Product page, Agents tab: the whole registry with real per-assessment status (`GET /assessments/{id}/agents`) and a configuration drawer showing the exact version used. Fixed: only two agents were visible (the table was clipped by a fixed-height card).
+- Configuration versions for built-in agents too (`GET /agents/{id}/versions`). Each plan records the version and prompt hash of every agent it selects.
+- The Orchestrator runs only the organizations the request asks for (whole-word matching; "complete QA testing" is QA, "complete product assessment" is everything). Others are recorded as `agent.skipped`; the verdict lists what was not assessed.
+- New live events: `agent.started`, `agent.failed`, `tool.started`, `tool.executed`, `model.invoked` (metadata only, never prompts or replies; marked `simulated` without an AI key).
+- Fixed: the evidence audit was reported as the Policy Engine, the sandbox check as the DevOps Lead, and discovery as the Testing Agent (which never ran).
+- Fixed: a security scan that could not run (no Docker) was recorded as passed and could give PASS. It is now "not run", and the verdict is INCONCLUSIVE.
+
+### Sandbox runtime choice (Part 2, increment 4)
+- `AGNOGUARD_SANDBOX_RUNTIME` = `docker` (default, no change), `auto` (gVisor where installed and compatible) or `gvisor` (required, no fallback). Benchmark script `backend/scripts/benchmark_sandbox.py`. gVisor itself is not tested: it isn't installed on this PC. → [sandbox.md](sandbox.md#sandbox-runtime-docker-or-gvisor-increment-4)
+
+## 2026-11-24
+
+### Reverted to yesterday's design
+- All styling tokens, components, layouts, and palettes have been reverted back to yesterday's design (2026-11-23).
+- Restored original tailwind.config.ts, index.css, buttons, cards, dialogs, forms, navigation bar, top bar, logo, and metrics.
+- Removed experimental Scan screens and choice cards. The navigation keeps only the clean working pages from yesterday: Overview, Products, Testing, Security, Deployment, Reports, Agent Studio, Users, Settings.
+
 ## 2026-11-23
+
+### Browser verification of the agent screens (real Chrome)
+- Registry, Configuration, Runs, permissions (admin, tester, viewer), phone and tablet layouts, loading and error states: 72 checks in a real Chrome against an isolated backend, 72 passed. Looking at the screens found 4 real defects, now fixed: `Saved 6 hours ago` after saving (the config endpoint sent a time without a timezone), a running run still showing `Detail: Queued`, agent names cut off while the side panel is open, and the Agent Studio tab bar clipped on a phone. The history list now refreshes the moment a run finishes.
+
+### Agent platform reliability pass
+- **No more invented plans.** The Testing Agent's reply is validated strictly; anything invalid fails the run as `AI_OUTPUT_INVALID` (problems by field, original reply kept and scrubbed, cost recorded). Provider errors have their own codes (`MODEL_*`). → [agent-studio.md](agent-studio.md#runs-execution-and-monitoring)
+- **Runs always end:** an error during setup now fails the run (`SETUP_ERROR`) instead of leaving it `running`; at startup, runs whose job ended or was lost are failed (`ORPHANED`).
+- **One global config per agent is now enforced** by the database (migration 0005, partial unique index); a save that loses a race updates the other row.
+- **Sandbox:** a Windows file lock on the temporary secrets file (`app.env`) no longer fails a build: it is retried, and blanked if it stays locked.
+- **Migrations 0003 to 0005 verified** on PostgreSQL: from 0002 with records, constraints, links, cascade, downgrade and upgrade; and on a copy of a real database (every existing table identical). `tests/test_agent_migrations.py` (5), `tests/test_agent_reliability.py` (29).
+- **Docs:** how to run a second backend safely and why not to set a variable to an empty string in PowerShell. → [database.md](database.md#migrations)
+
+### Agent Execution and Monitoring
+- **Runs tab:** start an available agent (input form from its own schema, duplicate-safe), watch history and a run's state, times, duration, output (advisory), error and every tool call. Viewers read only. → [agent-studio.md](agent-studio.md#runs-execution-and-monitoring)
+- **Backend, in the agent platform:** every state change is one conditional update, so a cancel is never overwritten by a late completion (or a timeout by a finish); a cancelled queued run never starts; a run left running by a restart ends Interrupted. Run time limit (600 s), active-run limit (5, then 429), input validated against the agent's schema, idempotency per person and agent (unique constraint, migration 0004, race-safe), disabled/planned/unimplemented agents refused, secrets (patterns and the product's own) removed from stored and shown output, start and cancel audited, agents can only report completed or failed.
+- **Fixed:** the runtime gave the filesystem tool a relative folder name instead of the product's real source folder. New: `GET /agents/{id}`, `GET /agent-runs` (history). 23 backend tests (`test_agent_runs.py`), 10 frontend tests.
+
+### Agent Configuration
+- **Configuration tab** (admins only) in an agent's details: Enabled, Provider, Model, Temperature, Max tokens, Timeout, for all products or one product. Shows Unsaved changes / Saved / Defaults; Save, Cancel, Defaults. → [agent-studio.md](agent-studio.md#configuration)
+- **Backend, in the agent platform:** saved settings are now really applied (before, only provider and model were read, and a global config was never matched). Disabled agents can't be started and show as Disabled in the registry. Config API validates values, 404s unknown agents and products, and is audited. 14 backend tests (`test_agent_config.py`), 6 frontend tests.
+
+### Agent Registry
+- **Agents tab is now a registry:** search, category and status filters with counts, Available / Disabled / Planned, Enabled / Disabled, and a details panel (address-linked, full screen on a phone). Real data from GET /agents only. → [agent-studio.md](agent-studio.md#registry)
+- Gaps documented, not invented: provider, model, tools, capabilities and unnable are not in the API. 8 tests (egistry.test.ts).
+
+### Live build view
+- **Build panel** on the right of the product page while the app builds or starts, and after a failure: each step with its time, the build output as it is written (refreshed every 1.5 s, follows the end), and a timer. → [sandbox.md](sandbox.md#live-view-of-a-build)
+- **GET /products/{id}/sandbox/activity** and a step trail written by the sandbox (ctivity.log). Secrets are redacted. Test added to 	ests/test_sandbox.py.
+
+### Workflow canvas (n8n style)
+- **One Workflow tab replaces Pipeline and Builder.** Start, a node per check, Verdict. Green dot: next step runs if it passed. Red dot: if it did not pass. Delete a line to make a step Always. Order comes from the connections, loops are refused. It edits the real workflow; Save writes to the engine.
+- Nodes show live state (Ready, Running, Done, Failed, Approval, Off); Verdict shows the report result. Side panel: On/Off and the condition as a list. Layout buttons kept.
+- Removed the draft Builder and its code. Tabs: Agents, Workflow, Live. 7 new tests (graph.test.ts).
+
+### Frontend: clear flow, working pages only
+- **Sidebar shows only working pages:** Overview, Products, Testing, Security, Deployment, Reports, Agent Studio, Users, Settings. Ten placeholder pages removed.
+- **New pages:** Testing, Security (with open findings), Deployment, Reports. Runs and reports across products; the top-bar product selector filters them.
+- **`GET /findings` is real** (failed results of the latest runs). **`GET /test-runs`** lists runs across products. → [api-contract.md](api-contract.md)
+- Overview: dead "New assessment" removed; "Add product" instead. Top-bar status is real. Notifications bell and email claims removed. Descriptions removed from cards, empty states and Live.
+- API test dialog: skip paths one per line, "Follow links" option. "Finish now" uses the app dialog. Each page has its own tab title.
+- 3 backend tests (`tests/test_findings.py`).
+
+### Frontend audit
+- Full audit of every screen: 5 of 15 sidebar items work, 10 are placeholders; 8 misleading items and 12 small ones listed. → [frontend-audit.md](frontend-audit.md)
+- Fixed: API test header counts now include the linked-call results.
+
+### Pipeline: layouts and plain labels
+- **Layout buttons** in Agent Studio → Pipeline: Standard, Quick (API and Security), Security first, Stop early (each check runs only if the one before passed). They only fill the editor; nothing changes until Save. Checks that already ran stay on. → [workflows.md](workflows.md#layouts)
+- Step status is in plain words ("Will run", "Finished", "Can't run yet") instead of internal names.
+- **API Action Agent built** (Bedrock-inspired). Part of the API check: from the OpenAPI spec it finds list and item pairs (`GET /products` and `GET /products/{id}`), takes a real id from the list, and requests the item. Fails if the item is not found or has another id. Empty list is Skipped, never Passed. GET only; sends no data; on by default (option `chainCalls`). Creating and deleting data is not built. → [api-testing.md](api-testing.md#linked-calls)
+- **Builder rebuilt, simpler.** Only real components (3 agents, 5 checks, Evidence, Policy Engine), a short guide per step, 3 starting templates, plain checks before saving. MCP, logic, approval and the unbuilt agents are gone. Still a draft: nothing runs it. The earlier builder code was lost when deleted (no git history); this is a new version. Tabs are now Agents, Pipeline, Builder, Live.
 
 ### Production plan; keeping it running (P1, part 1)
 - New plan to production on this PC: seven steps, with the workflow design (an editable pipeline of allowed step types). → [roadmap.md](roadmap.md#plan-production-ready-on-this-pc-set-2026-11-23)
@@ -206,3 +289,8 @@ Found with two real repos: a Flask chatbot in a subfolder without `requirements.
 
 ### Phase 3: API testing (Schemathesis)
 - Schemathesis 4.33.4 adapter, evidence store, run page. → [api-testing.md](api-testing.md)
+
+
+- Sandbox hardening audit (Part 2, increment 1): Postgres container gets CPU and pids limits; new baseline test covers every container builder. See `sandbox.md`.
+- Tool executor: agents can no longer self-approve, allowlist enforced in the executor, nested secrets redacted in audit records. See `security-model.md`.
+- Optional egress allowlist proxy for scanners (AGNOGUARD_SCANNER_EGRESS_PROXY, off by default). See sandbox.md.

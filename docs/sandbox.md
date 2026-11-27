@@ -1,4 +1,4 @@
-# Sandbox
+﻿# Sandbox
 
 The sandbox builds the product's app into a Docker image and runs it in a locked-down container, so API, performance and (later) UI and security checks have something real to test. It is the only place product code ever runs.
 
@@ -160,6 +160,15 @@ The instance id is a hash of the data folder, so a test run (with its own tempor
 
 "Logs" on the Sandbox card shows the build log and the app's output (last 300 lines), with secrets redacted, as plain text (`X-Content-Type-Options: nosniff`). Endpoint: `GET /products/{id}/sandbox/logs`.
 
+### Live view of a build
+
+While the sandbox is **Building** or **Starting** (and after it **Fails**), the product page shows a **Build** panel at the top of the right column:
+
+- **Steps** with the time of each: Queued, Recipe, Building, Image built, Downloading or Starting databases, Starting, Waiting for the app to answer, then Running or the failure. The current step spins.
+- **Output**: the build output and app output as they are written, refreshed every 1.5 s, following the end unless you scroll up (untick **Follow** to stop it).
+- A timer from the first step.
+
+Source: `GET /products/{id}/sandbox/activity`. The step trail is `data/sandbox/<product>/activity.log`, one `time<TAB>text` line per step, started again on every build. The log is the same text as **Logs**, secrets redacted. Plain text only, never HTML.
 ## Docker on Windows: what was needed
 
 Docker is called with a minimal environment (no secrets). Two variables had to be added for Docker itself: `ProgramFiles`/`ProgramData` (to find the `buildx` plugin) and the CLI's own folder on `PATH` (to find `docker-credential-desktop`). Without them builds fail with "buildx component is missing" or "docker-credential-desktop not found".
@@ -181,3 +190,57 @@ Docker is called with a minimal environment (no secrets). Two variables had to b
 | `DELETE /products/{id}/sandbox` | Stop |
 | `GET /products/{id}/sandbox/logs` | Build + app logs (plain text) |
 | `GET /products/{id}` → `sandbox` | `available`, `needed`, `status`, `detail`, `recipe` (`dockerfile`/`node`/`python`/`php`/`static`), `url`, `startedAt`, `expiresAt` |
+
+
+## Part 2 hardening audit (increment 1)
+
+Checked every `docker run/create` builder (app, database service, relay, UI browser, gateway, Browser Use, scanners, PDF printer, Postgres).
+
+| Control | Result |
+|---|---|
+| Capabilities dropped (`--cap-drop ALL`) | All containers. Extra caps only where entrypoints need them (app, DB services, Postgres). |
+| `no-new-privileges` | All containers. |
+| Memory / pids limits | All containers (Postgres gained CPU + pids limits in this increment). |
+| Host mounts, Docker socket, `--privileged`, host namespaces | None. Guarded by `tests/test_sandbox_baseline.py`. |
+| Network | Sandboxes use an `--internal` network; scanners `none` or the sandbox's network; Browser Use reaches only the gateway. |
+| Non-root | Relay, gateway, browser, Browser Use, PDF printer. **Gap:** app and DB containers run as the image's user (entrypoints need chown/setuid). |
+| Read-only root | Relay only. **Gap:** others need `docker cp` into the root filesystem, so a read-only root needs a tmpfs/volume redesign. |
+| Timeouts / cleanup | Labelled containers removed by `remove_all`; per-instance label prevents touching other installs. |
+
+Open items (next increments): read-only roots, egress allowlist for network-enabled scanners, secret handling and log redaction audit.
+
+### Scanner egress allowlist (increment 3)
+
+Semgrep, OSV-Scanner and Trivy need the internet for rules and vulnerability data; Gitleaks and the app code run offline. With `AGNOGUARD_SCANNER_EGRESS_PROXY=true`, each of those scanners runs on an `--internal` network whose only other member is an egress proxy (`app/sandbox/egress_proxy.py`):
+- HTTPS tunnels (CONNECT) to port 443 of hosts in `docker.SCANNER_EGRESS` only; plain HTTP and other ports refused.
+- Private, loopback and link-local addresses refused even when an allowed name resolves to one (cloud metadata, host, other containers).
+- If the proxy can't start, the scan fails closed instead of running with open internet.
+- **Off by default:** unit-tested (allowlist, address checks, refusals) but not yet proven end-to-end against real scanner runs. Turn on, run a security assessment, and check each scanner still downloads what it needs; adjust `SCANNER_EGRESS` if a host is missing.
+- ZAP (joins the sandbox network) is not covered by this proxy.
+
+### Sandbox runtime: Docker or gVisor (increment 4)
+
+Docker stays the interface. `AGNOGUARD_SANDBOX_RUNTIME` decides whether `--runtime runsc` is added (`app/sandbox/runtimes.py`).
+
+| Value | Behavior |
+|---|---|
+| `docker` (default) | Docker's default runtime for everything. Docker isn't asked about runtimes |
+| `auto` | gVisor where installed, for compatible containers only; otherwise the default runtime, without a warning |
+| `gvisor` | Required for every container that runs untrusted code. Without it the sandbox fails with "gVisor is required but not installed" before building. No fallback |
+
+| Container | Risk | In `auto` | In `gvisor` |
+|---|---|---|---|
+| App without a database | Runs untrusted code | gVisor | gVisor |
+| App with a database, and its databases (they load the repo's `.sql` files) | Runs untrusted code; shared network | default | gVisor |
+| UI test browser joined to the app's network | Runs untrusted pages; shared network | default | gVisor |
+| Browser Use agent | Runs model-written code; finds the gateway by name | default | gVisor |
+| Scanners | Read untrusted files, don't run them | default | default |
+| Relay, gateway, egress proxy, PDF printer, Postgres | AgnoGuard's own | default | default |
+
+- `auto` therefore protects only apps without a database. The others depend on Docker networking, which hasn't been proven under gVisor's own network stack. In `gvisor` mode an incompatible one fails to run.
+- **`docker build` is not covered:** it has no `--runtime` option, so build steps from the repo run on the default runtime.
+- **Not tested with real gVisor.** This PC's Docker Desktop offers `runc` and `nvidia` only. Selection and flags are unit-tested (`tests/test_sandbox_runtimes.py`). Don't assume gVisor is available on Windows.
+- gVisor is one more layer, not complete isolation. The container limits above still apply.
+- **Firecracker** (microVMs): a later option for stronger isolation. It needs Linux with KVM and doesn't plug into Docker as simply as `runsc`, so it isn't a dependency now.
+
+**Benchmark:** `python scripts/benchmark_sandbox.py` (from `backend/`) times startup, CPU, memory, file I/O, a compile step, Gitleaks and Semgrep on each installed runtime. It uses no network and reads a copy of `backend/app`.

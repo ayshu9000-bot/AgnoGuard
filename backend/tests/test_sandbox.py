@@ -1,4 +1,4 @@
-"""Sandbox: build recipes, Docker arguments, and the full lifecycle.
+﻿"""Sandbox: build recipes, Docker arguments, and the full lifecycle.
 
 The lifecycle test replaces only the Docker CLI calls with fakes and points the "container"
 at a real local HTTP app, so everything else (jobs, health check, targets, Schemathesis) is real.
@@ -387,6 +387,15 @@ def test_sandbox_lifecycle_and_api_test_against_it(client, fake_docker, buggy_ur
     assert logs.headers["x-content-type-options"] == "nosniff"
     assert "Step 1/6" in logs.text and "abcdefghijklmnop" not in logs.text  # redacted
 
+    # The live view: what the backend did, step by step, plus the log. Secrets are redacted here too.
+    act = client.get(f"/api/v1/products/{pid}/sandbox/activity")
+    assert act.status_code == 200 and act.headers["cache-control"] == "no-store"
+    body = act.json()
+    texts = [s["text"] for s in body["steps"]]
+    assert texts[0] == "Queued" and "Recipe: python" in texts and "Image built" in texts and "Waiting for the app to answer" in texts
+    assert body["status"] == "running" and body["recipe"] == "python" and all(s["at"] for s in body["steps"])
+    assert "Step 1/6" in body["log"] and "abcdefghijklmnop" not in body["log"]
+
     # The API test runs against the sandbox URL, read-only by default.
     r = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "api", "options": {"maxSeconds": 10, "seed": 7}})
     assert r.status_code == 201, r.text
@@ -654,3 +663,27 @@ def test_unexpected_error_never_leaves_the_sandbox_starting(client, fake_docker,
     sb = _wait_sandbox(client, pid)["sandbox"]
     assert (sb["status"], sb["detail"]) == ("failed", "Something went wrong while starting · try again")
     client.delete(f"/api/v1/products/{pid}")
+
+
+def test_a_briefly_locked_secrets_file_is_retried_and_never_fails_the_build(tmp: Path, monkeypatch):
+    path = tmp / "app.env"
+    path.write_text("TOKEN=s3cret\n", encoding="utf-8")
+    real = Path.unlink
+    calls = {"n": 0}
+
+    def locked_twice(self, missing_ok=False):
+        calls["n"] += 1
+        if self == path and calls["n"] <= 2:
+            raise PermissionError("[WinError 32] used by another process")
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked_twice)
+    assert docker.remove_secret_file(path, wait_s=0) is True and not path.exists() and calls["n"] == 3
+
+
+def test_a_secrets_file_that_stays_locked_is_blanked_so_nothing_secret_stays_on_disk(tmp: Path, monkeypatch):
+    path = tmp / "app.env"
+    path.write_text("TOKEN=s3cret\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("locked")))
+    assert docker.remove_secret_file(path, attempts=3, wait_s=0) is False  # it did not fail the caller ...
+    assert path.read_text(encoding="utf-8") == ""  # ... and the secret is gone from it

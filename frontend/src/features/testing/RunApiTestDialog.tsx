@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useStartRun } from '@/api/queries';
@@ -6,7 +6,7 @@ import { describeError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/feedback';
-import { CheckOption, Field, Input, Select } from '@/components/ui/form';
+import { CheckOption, Field, Select, Textarea } from '@/components/ui/form';
 import type { Product } from '@/types/domain';
 
 const DEPTHS = [
@@ -21,10 +21,11 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
   const [stateChanging, setStateChanging] = useState(false);
   const [approved, setApproved] = useState(false);
   const [exclude, setExclude] = useState('');
+  const [follow, setFollow] = useState(true);
   const start = useStartRun(product.id);
 
   const excludePaths = exclude
-    .split(',')
+    .split('\n')
     .map((s) => s.trim())
     .filter(Boolean);
   const blocked = stateChanging && !approved;
@@ -33,7 +34,7 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
     start.mutate(
       {
         capability: 'api',
-        options: { maxSeconds, allowStateChanging: stateChanging, excludePaths },
+        options: { maxSeconds, allowStateChanging: stateChanging, excludePaths, chainCalls: follow },
         approved: stateChanging && approved,
       },
       {
@@ -65,9 +66,10 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
               </Select>
             )}
           </Field>
-          <Field label="Skip paths (optional)" hint="Regex, comma separated. e.g. ^/admin">
-            {(id) => <Input id={id} value={exclude} onChange={(e) => setExclude(e.target.value)} className="font-mono text-xs" />}
+          <Field label="Skip paths" hint="One regex per line, e.g. ^/admin">
+            {(id) => <Textarea id={id} rows={2} value={exclude} onChange={(e) => setExclude(e.target.value)} className="font-mono text-xs" />}
           </Field>
+          <CheckOption checked={follow} onChange={setFollow} label="Follow links" />
           <CheckOption
             checked={stateChanging}
             onChange={(v) => {
@@ -75,7 +77,6 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
               if (!v) setApproved(false);
             }}
             label="Include POST, PUT, PATCH, DELETE"
-            description="Off: read-only requests only."
           />
           {stateChanging && (
             <div className="rounded-md border border-warning/40 bg-warning/5 p-3">

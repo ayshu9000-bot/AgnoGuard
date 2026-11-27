@@ -1,13 +1,11 @@
-import { useState, type FormEvent } from 'react';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Skeleton, Space } from 'antd';
+import { Plus, Trash2 } from 'lucide-react';
 import { describeError } from '@/api/errors';
 import { useCreateUser, useCurrentUser, useDeleteUser, useRole, useUpdateUser, useUsers } from '@/api/queries';
+import { DataTable } from '@/components/antd/medium';
+import { StatusTag } from '@/components/antd/small';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Button } from '@/components/ui/button';
-import { Card, CardHeader } from '@/components/ui/card';
-import { ConfirmDialog, Dialog, DialogContent } from '@/components/ui/dialog';
-import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
-import { Field, Input, Select } from '@/components/ui/form';
 import type { AppUser, Role } from '@/types/domain';
 
 const ROLES: { value: Role; label: string; hint: string }[] = [
@@ -19,202 +17,232 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
 export function UsersPage() {
   const role = useRole();
   const users = useUsers();
+  const me = useCurrentUser().data?.data;
+  const update = useUpdateUser();
+  const remove = useDeleteUser();
   const [adding, setAdding] = useState(false);
+  const [resetUser, setResetUser] = useState<AppUser | null>(null);
 
-  if (role !== null && role !== 'admin')
+  if (role !== null && role !== 'admin') {
     return (
-      <div className="mx-auto max-w-3xl p-6">
-        <Notice tone="info" title="Only admins can manage users." />
+      <div className="mx-auto max-w-4xl p-6">
+        <Alert type="info" message="Only admins can manage users." showIcon />
       </div>
     );
+  }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
+    <div className="mx-auto max-w-5xl space-y-5 p-6">
       <PageHeader
         title="Users"
         actions={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus /> Add user
+          <Button type="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
+            Add user
           </Button>
         }
       />
-      <p className="text-sm text-muted-foreground">
-        {ROLES.map((r) => `${r.label}: ${r.hint.toLowerCase()}`).join(' · ')}
-      </p>
+
       {users.isPending ? (
-        <Skeleton className="h-40 w-full" />
-      ) : users.isError ? (
-        <ErrorState error={users.error} onRetry={() => void users.refetch()} />
-      ) : (
         <Card>
-          <CardHeader title={`${users.data.length} ${users.data.length === 1 ? 'user' : 'users'}`} />
-          <ul className="divide-y">
-            {users.data.map((u) => (
-              <UserRow key={u.id} user={u} />
-            ))}
-          </ul>
+          <Skeleton active paragraph={{ rows: 4 }} />
+        </Card>
+      ) : users.isError ? (
+        <Alert
+          type="error"
+          message="Failed to load users"
+          description={describeError(users.error).message}
+          action={
+            <Button size="small" onClick={() => void users.refetch()}>
+              Retry
+            </Button>
+          }
+          showIcon
+        />
+      ) : (
+        <Card title={`${users.data.length} ${users.data.length === 1 ? 'user' : 'users'}`} size="small">
+          {(update.error || remove.error) && (
+            <Alert
+              type="error"
+              className="mb-3"
+              message={describeError((update.error ?? remove.error)!).message}
+              showIcon
+            />
+          )}
+          <DataTable<AppUser>
+            rowKey="id"
+            dataSource={users.data}
+            columns={[
+              {
+                title: 'User',
+                key: 'user',
+                render: (_, u) => (
+                  <div>
+                    <div className="font-medium">
+                      {u.name} {me?.id === u.id && <span className="text-xs text-muted-foreground">(you)</span>}
+                    </div>
+                    <div className="text-xs text-muted-foreground">{u.email}</div>
+                  </div>
+                ),
+              },
+              {
+                title: 'Status',
+                dataIndex: 'active',
+                render: (active: boolean) => <StatusTag status={active ? 'enabled' : 'disabled'} label={active ? 'Active' : 'Off'} />,
+              },
+              {
+                title: 'Last Sign-in',
+                dataIndex: 'lastLoginAt',
+                render: (ts) => (
+                  <span className="text-xs text-muted-foreground">
+                    {ts ? new Date(ts).toLocaleString() : 'Never'}
+                  </span>
+                ),
+              },
+              {
+                title: 'Role',
+                dataIndex: 'role',
+                render: (r: Role, u) => (
+                  <Select
+                    size="small"
+                    value={r}
+                    disabled={update.isPending}
+                    onChange={(next) => update.mutate({ id: u.id, role: next })}
+                    options={ROLES.map((opt) => ({ label: opt.label, value: opt.value }))}
+                    style={{ width: 110 }}
+                    aria-label={`Role of ${u.name}`}
+                  />
+                ),
+              },
+              {
+                title: 'Actions',
+                key: 'actions',
+                render: (_, u) => (
+                  <Space size="small">
+                    <Button size="small" onClick={() => setResetUser(u)}>
+                      New password
+                    </Button>
+                    {me?.id !== u.id && (
+                      <>
+                        <Button
+                          size="small"
+                          disabled={update.isPending}
+                          onClick={() => update.mutate({ id: u.id, active: !u.active })}
+                        >
+                          {u.active ? 'Turn off' : 'Turn on'}
+                        </Button>
+                        <Popconfirm
+                          title={`Delete ${u.name}?`}
+                          description="They are signed out and cannot sign in again."
+                          okText="Delete"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => remove.mutate(u.id)}
+                        >
+                          <Button type="text" danger size="small" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Delete ${u.name}`} />
+                        </Popconfirm>
+                      </>
+                    )}
+                  </Space>
+                ),
+              },
+            ]}
+          />
         </Card>
       )}
-      <AddUserDialog open={adding} onOpenChange={setAdding} />
+
+      <AddUserModal open={adding} onOpenChange={setAdding} />
+      {resetUser && <NewPasswordModal user={resetUser} open={!!resetUser} onOpenChange={(v) => !v && setResetUser(null)} />}
     </div>
   );
 }
 
-function UserRow({ user }: { user: AppUser }) {
-  const me = useCurrentUser().data?.data;
-  const update = useUpdateUser();
-  const remove = useDeleteUser();
-  const [confirm, setConfirm] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const isMe = me?.id === user.id;
-  const error = update.error ?? remove.error;
-
-  return (
-    <li className="space-y-2 px-4 py-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">
-            {user.name} {isMe && <span className="text-xs text-muted-foreground">(you)</span>}
-            {!user.active && <span className="ml-1 rounded border px-1.5 py-px text-[10px] uppercase text-muted-foreground">Off</span>}
-          </div>
-          <div className="truncate text-xs text-muted-foreground">
-            {user.email} · {user.lastLoginAt ? `last sign-in ${new Date(user.lastLoginAt).toLocaleString()}` : 'never signed in'}
-          </div>
-        </div>
-        <Select
-          aria-label={`Role of ${user.name}`}
-          className="w-28"
-          value={user.role}
-          disabled={update.isPending}
-          onChange={(e) => update.mutate({ id: user.id, role: e.target.value as Role })}
-        >
-          {ROLES.map((r) => (
-            <option key={r.value} value={r.value}>
-              {r.label}
-            </option>
-          ))}
-        </Select>
-        <Button variant="outline" size="sm" onClick={() => setResetting(true)}>
-          New password
-        </Button>
-        {!isMe && (
-          <>
-            <Button variant="outline" size="sm" disabled={update.isPending} onClick={() => update.mutate({ id: user.id, active: !user.active })}>
-              {user.active ? 'Turn off' : 'Turn on'}
-            </Button>
-            <Button variant="ghost" size="icon" aria-label={`Delete ${user.name}`} onClick={() => setConfirm(true)}>
-              <Trash2 />
-            </Button>
-          </>
-        )}
-      </div>
-      {error && <Notice tone="danger" title={describeError(error).message} />}
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title={`Delete ${user.name}?`}
-        description="They are signed out and can't sign in again. Their past actions stay in the audit log."
-        confirmLabel="Delete"
-        onConfirm={() => remove.mutate(user.id)}
-      />
-      <NewPasswordDialog user={user} open={resetting} onOpenChange={setResetting} />
-    </li>
-  );
-}
-
-function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function AddUserModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateUser();
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Role>('tester');
-  const [password, setPassword] = useState('');
-  const short = password.length > 0 && password.length < 10;
+  const [form] = Form.useForm<{ name: string; email: string; role: Role; password: string }>();
 
-  const close = (next: boolean) => {
-    if (!next) {
-      setName('');
-      setEmail('');
-      setRole('tester');
-      setPassword('');
-      create.reset();
-    }
-    onOpenChange(next);
-  };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!short) create.mutate({ name, email, role, password }, { onSuccess: () => close(false) });
+  const close = () => {
+    form.resetFields();
+    create.reset();
+    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent title="Add user" description="Give them the email and password to sign in.">
-        <form onSubmit={submit} className="space-y-4">
-          <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required autoFocus />}</Field>
-          <Field label="Email">{(id) => <Input id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}</Field>
-          <Field label="Role" hint={ROLES.find((r) => r.value === role)?.hint}>
-            {(id) => (
-              <Select id={id} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                {ROLES.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label="Password" hint="At least 10 characters." error={short ? 'At least 10 characters.' : null}>
-            {(id) => <Input id={id} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />}
-          </Field>
-          {create.isError && <Notice tone="danger" title={describeError(create.error).message} />}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => close(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={create.isPending || short}>
-              {create.isPending && <Loader2 className="animate-spin" />}
-              Add
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Modal
+      open={open}
+      title="Add user"
+      onCancel={close}
+      onOk={() => form.submit()}
+      okText="Add"
+      confirmLoading={create.isPending}
+      destroyOnClose
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ role: 'tester' }}
+        onFinish={(values) => {
+          create.mutate(values, { onSuccess: close });
+        }}
+      >
+        <Form.Item name="name" label="Name" rules={[{ required: true, message: 'Name is required' }]}>
+          <Input autoFocus />
+        </Form.Item>
+        <Form.Item name="email" label="Email" rules={[{ required: true, type: 'email', message: 'Valid email required' }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="role" label="Role" rules={[{ required: true }]}>
+          <Select options={ROLES.map((r) => ({ label: `${r.label} — ${r.hint}`, value: r.value }))} />
+        </Form.Item>
+        <Form.Item
+          name="password"
+          label="Password"
+          extra="At least 10 characters."
+          rules={[{ required: true, min: 10, message: 'At least 10 characters.' }]}
+        >
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        {create.isError && <Alert type="error" message={describeError(create.error).message} showIcon />}
+      </Form>
+    </Modal>
   );
 }
 
-function NewPasswordDialog({ user, open, onOpenChange }: { user: AppUser; open: boolean; onOpenChange: (open: boolean) => void }) {
+function NewPasswordModal({ user, open, onOpenChange }: { user: AppUser; open: boolean; onOpenChange: (open: boolean) => void }) {
   const update = useUpdateUser();
-  const [password, setPassword] = useState('');
-  const short = password.length > 0 && password.length < 10;
-  const close = (next: boolean) => {
-    if (!next) {
-      setPassword('');
-      update.reset();
-    }
-    onOpenChange(next);
+  const [form] = Form.useForm<{ password: string }>();
+
+  const close = () => {
+    form.resetFields();
+    update.reset();
+    onOpenChange(false);
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!short) update.mutate({ id: user.id, password }, { onSuccess: () => close(false) });
-  };
+
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent title={`New password for ${user.name}`} description="They are signed out everywhere.">
-        <form onSubmit={submit} className="space-y-4">
-          <Field label="Password" hint="At least 10 characters." error={short ? 'At least 10 characters.' : null}>
-            {(id) => <Input id={id} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />}
-          </Field>
-          {update.isError && <Notice tone="danger" title={describeError(update.error).message} />}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => close(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={update.isPending || short}>
-              {update.isPending && <Loader2 className="animate-spin" />}
-              Save
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Modal
+      open={open}
+      title={`New password for ${user.name}`}
+      onCancel={close}
+      onOk={() => form.submit()}
+      okText="Save"
+      confirmLoading={update.isPending}
+      destroyOnClose
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(values) => {
+          update.mutate({ id: user.id, password: values.password }, { onSuccess: close });
+        }}
+      >
+        <Form.Item
+          name="password"
+          label="Password"
+          extra="They are signed out everywhere. Minimum 10 characters."
+          rules={[{ required: true, min: 10, message: 'At least 10 characters.' }]}
+        >
+          <Input.Password autoComplete="new-password" autoFocus />
+        </Form.Item>
+        {update.isError && <Alert type="error" message={describeError(update.error).message} showIcon />}
+      </Form>
+    </Modal>
   );
 }

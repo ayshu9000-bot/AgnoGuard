@@ -1,9 +1,9 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
 import { RUN_STATUSES } from '@/types/domain';
 import { AGENT_ROLES, NODE_KINDS } from '../workflow/types';
 
 /*
- * PROPOSED execution event contract (Server-Sent Events, one JSON object per
+ * Execution event contract (Server-Sent Events, one JSON object per
  * `data:` line). Events come from the AgnoGuard orchestrator; the UI only renders
  * them and never infers activity that was not reported. Every event is validated
  * before use — malformed events are counted and dropped.

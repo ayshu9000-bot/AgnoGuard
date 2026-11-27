@@ -16,7 +16,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -27,12 +27,14 @@ from ...config import settings
 from ...sandbox import docker
 from .. import evidence
 from ..redact import redact
+from . import ui_browser_use
 from .base import AdapterOutcome, ResultData, RunContext
 from .ui_journeys import Ask, BrowserSession, Cancelled, Journey, journey_results, plan, run_journey
 
 # Tests set this to a scripted model; real runs use the AI key in backend/.env.
 ASK: Ask | None = None
 JOURNEY_SHOT = re.compile(r"^j\d{2}-\d{2}\.png$")
+BU_SHOT = ui_browser_use.SHOT_NAME
 MAX_JOURNEY_SHOTS = 80
 
 
@@ -65,6 +67,8 @@ class UiTestOptions(BaseModel):
     journey_seconds: int = Field(300, ge=60, le=900, alias="journeySeconds")
     goals: list[str] = Field(default_factory=list, max_length=5)
     allow_form_submit: bool = Field(False, alias="allowFormSubmit")
+    # Which AI agent runs the journeys; None = AGNOGUARD_UI_AGENT (Browser Use by default).
+    agent: Literal["browser-use", "agnoguard"] | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -133,6 +137,12 @@ class UiAdapter:
         # Journeys need the AI model; without a key they're reported as skipped, never as passed.
         ask = ASK or (_default_ask if ai_settings.get_api_key() else None)
         use_journeys = opts.journeys and ask is not None
+        # Browser Use runs the journeys in its own container after the crawl; AgnoGuard's own step loop
+        # is used when chosen, or for addresses Browser Use can't be guarded on (HTTPS).
+        engine = opts.agent or settings.ui_agent
+        bu_reason = ui_browser_use.supported(ctx.target_url) if use_journeys and engine == "browser-use" else None
+        use_bu = use_journeys and engine == "browser-use" and bu_reason is None
+        planned: list[Journey] = []
         config = {
             "baseUrl": base,
             "startPath": opts.start_path,
@@ -142,7 +152,7 @@ class UiAdapter:
             "pageTimeoutSeconds": opts.page_timeout_seconds,
             "outDir": "/tmp/agnoguard-out",
             "journeys": use_journeys,
-            "allowFormSubmit": use_journeys and opts.allow_form_submit,
+            "allowFormSubmit": use_journeys and opts.allow_form_submit and not use_bu,
         }
         (work / "config-public.json").write_text(json.dumps({**config, "headers": sorted(ctx.headers)}, indent=2), encoding="utf-8")
         config_path = work / "config.json"  # with header values; deleted with the work folder and the container
@@ -164,7 +174,10 @@ class UiAdapter:
             try:
                 ready = session.receive(opts.max_seconds + 120, ctx.should_cancel)  # the crawl; None = finished without journeys
                 if use_journeys and ready and ready.get("type") == "ready":
-                    records, journey_note = self._journeys(ctx, opts, session, ready, ask, hidden)
+                    if use_bu:
+                        planned, journey_note = self._plan(ctx, opts, session, ready, ask, hidden)
+                    else:
+                        records, journey_note = self._journeys(ctx, opts, session, ready, ask, hidden)
             except Cancelled:
                 cancelled = True
                 session.kill()
@@ -208,6 +221,20 @@ class UiAdapter:
             return outcome("error", "No pages opened", artifacts=artifacts, summary=summary, results=[ResultData("Crawl", "error", error="The browser opened no pages. Nothing was tested.")])
         summary["browser"] = data.get("browser")
 
+        bu_usage: dict[str, Any] = {}
+        if use_bu and planned:
+            try:
+                records, bu_note, bu_usage = ui_browser_use.run(ctx, planned, opts.max_steps, opts.journey_seconds, opts.allow_form_submit, hidden)
+            except Cancelled:
+                return outcome("cancelled", "Cancelled", artifacts=artifacts)
+            journey_note = journey_note or bu_note
+            artifacts += [a for a in (
+                evidence.store_file(ctx.run_id, work / "out" / "bu-gateway.json", "ui-gateway.json", "log", "Browser Use: every request it sent", secrets=hidden),
+                evidence.store_file(ctx.run_id, work / "browser-use.log", "browser-use.log", "log", "Browser Use output", secrets=hidden),
+            ) if a]  # fmt: skip
+        if bu_reason:
+            results.append(ResultData("Browser Use", "skipped", code="UI-AGENT", description=bu_reason + " AgnoGuard's own journey steps were used instead."))
+
         # Journeys: results, step screenshots and the step log as evidence.
         if opts.journeys and not use_journeys:
             results.append(ResultData("AI journeys", "skipped", code="UI-AI", description="No AI key in backend/.env, so no journeys were run. Add AGNOGUARD_AI_API_KEY to use them."))
@@ -227,29 +254,36 @@ class UiAdapter:
             "passed": sum(r.status == "passed" for r in results),
             "failed": sum(r.status == "failed" for r in results),
             "aiModel": ai_settings.get_model() if records else None,
-            "formSubmitsAllowed": bool(config["allowFormSubmit"]),
+            "aiAgent": ("browser-use" if use_bu else "agnoguard") if use_journeys else None,
+            "formSubmitsAllowed": bool(use_journeys and opts.allow_form_submit),
+            **bu_usage,
         })  # fmt: skip
         return outcome("completed", None, results=results, summary=summary, artifacts=artifacts)
 
-    def _journeys(self, ctx: RunContext, opts: UiTestOptions, session: BrowserSession, ready: dict[str, Any], ask: Ask, hidden: list[str]) -> tuple[list[dict[str, Any]], str | None]:
-        """Plan (or take the owner's goals), then run each journey within the time limit."""
+    def _plan(self, ctx: RunContext, opts: UiTestOptions, session: BrowserSession, ready: dict[str, Any], ask: Ask, hidden: list[str]) -> tuple[list[Journey], str | None]:
+        """The owner's goals, or journeys the AI plans from the crawl and the start page."""
         clean = lambda text: redact(_redact_known(text, hidden), limit=50_000) or ""  # noqa: E731
-        deadline = time.monotonic() + opts.journey_seconds
         ctx.progress("Planning AI journeys")
         if opts.goals:
-            journeys = [Journey(name=g[:60], goal=g, startPath=opts.start_path) for g in opts.goals[: opts.max_journeys]]
-        else:
-            home = session.send({"cmd": "open", "path": opts.start_path}, 60, ctx.should_cancel)
-            if not home or home.get("type") != "state":
-                return [], "The browser couldn't open the start page for planning."
-            try:
-                journeys = plan(ask, ctx.discovery, ready.get("pages") or [], home, opts.max_journeys, clean)
-            except RuntimeError as exc:
-                return [], f"The AI model couldn't be used: {exc}"
-            except (ValueError, ValidationError):
-                return [], "The AI didn't return a usable plan, so no journeys were run."
-            if not journeys:
-                return [], "The AI suggested no journeys."
+            return [Journey(name=g[:60], goal=g, startPath=opts.start_path) for g in opts.goals[: opts.max_journeys]], None
+        home = session.send({"cmd": "open", "path": opts.start_path}, 60, ctx.should_cancel)
+        if not home or home.get("type") != "state":
+            return [], "The browser couldn't open the start page for planning."
+        try:
+            journeys = plan(ask, ctx.discovery, ready.get("pages") or [], home, opts.max_journeys, clean)
+        except RuntimeError as exc:
+            return [], f"The AI model couldn't be used: {exc}"
+        except (ValueError, ValidationError):
+            return [], "The AI didn't return a usable plan, so no journeys were run."
+        return (journeys, None) if journeys else ([], "The AI suggested no journeys.")
+
+    def _journeys(self, ctx: RunContext, opts: UiTestOptions, session: BrowserSession, ready: dict[str, Any], ask: Ask, hidden: list[str]) -> tuple[list[dict[str, Any]], str | None]:
+        """AgnoGuard's own step loop: plan (or take the owner's goals), then run each journey within the time limit."""
+        clean = lambda text: redact(_redact_known(text, hidden), limit=50_000) or ""  # noqa: E731
+        deadline = time.monotonic() + opts.journey_seconds
+        journeys, note = self._plan(ctx, opts, session, ready, ask, hidden)
+        if not journeys:
+            return [], note
         records = []
         for i, journey in enumerate(journeys, start=1):
             if time.monotonic() > deadline:
@@ -280,17 +314,20 @@ def _store_screenshots(run_id: str, out: Path, pages: list[dict[str, Any]]) -> d
 
 
 def _store_journey_shots(run_id: str, out: Path, records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Journey step screenshots: real PNGs with our own names only."""
+    """Journey screenshots: real PNGs (our step loop) or JPEGs (Browser Use) with our own names only."""
     stored: dict[str, dict[str, Any]] = {}
     for rec in records:
         for name in rec.get("screenshots") or []:
-            if len(stored) >= MAX_JOURNEY_SHOTS or not isinstance(name, str) or not JOURNEY_SHOT.match(name) or name in stored:
+            if len(stored) >= MAX_JOURNEY_SHOTS or not isinstance(name, str) or name in stored:
+                continue
+            magic = PNG_MAGIC if JOURNEY_SHOT.match(name) else ui_browser_use.JPEG_MAGIC if BU_SHOT.match(name) else None
+            if magic is None:
                 continue
             src = out / name
             if not src.is_file() or src.stat().st_size > MAX_SHOT_BYTES:
                 continue
             with open(src, "rb") as fh:
-                if fh.read(8) != PNG_MAGIC:
+                if not fh.read(8).startswith(magic):
                     continue
             art = evidence.store_file(run_id, src, f"ui-{name}", "screenshot", f"Journey · {rec.get('name', '')}"[:120], sanitize=False)
             if art:

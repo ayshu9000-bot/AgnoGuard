@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -6,10 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import reports as _report_jobs  # noqa: F401  (registers the report job handler)
+from .agent_platform import runtime as agent_runtime
 from .api import router
 from .config import settings
-from .db import init_db
+from .db import SessionLocal, init_db
 from .jobs import runner
+from .orchestration import autonomous as _autonomous_jobs  # noqa: F401
+from .orchestration import service as orchestration
 from .products import service as _product_jobs  # noqa: F401  (registers job handlers)
 from .sandbox import service as sandbox
 from .testing import service as _testing_jobs  # noqa: F401
@@ -23,6 +26,9 @@ async def lifespan(_: FastAPI):
     init_db()
     sandbox.cleanup_on_start()
     runner.start()
+    agent_runtime.reconcile_runs()
+    with SessionLocal() as db:
+        orchestration.reconcile_workflows(db)
     sandbox.reaper.start()
     yield
     sandbox.reaper.stop()
@@ -50,7 +56,10 @@ async def require_client_header(request: Request, call_next):
     we only allow for the frontend's origins — this blocks drive-by form posts
     from other websites to the local API.
     """
-    if request.method not in _SAFE_METHODS and request.url.path.startswith("/api/") and not request.headers.get("x-agnoguard-client"):
+    # The model relay is called by AgnoGuard's own gateway container, with a one-time run token instead.
+    relay = request.url.path == "/api/v1/llm-proxy/v1/chat/completions"
+    if request.method not in _SAFE_METHODS and request.url.path.startswith("/api/") and not relay and not request.headers.get("x-agnoguard-client"):
+        _ = await request.body()
         return JSONResponse({"detail": "Missing X-AgnoGuard-Client header."}, status_code=403)
     return await call_next(request)
 

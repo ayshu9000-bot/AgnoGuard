@@ -1,7 +1,5 @@
-/**
- * Domain models consumed from the AgnoGuard backend.
- * These mirror the PROPOSED contract in docs/api-contract.md and must be reconciled
- * with the real backend models once they are available.
+﻿/**
+ * Domain models consumed from the AgnoGuard backend (see docs/api-contract.md).
  */
 
 export type RunStatus =
@@ -257,6 +255,20 @@ export interface TestRun {
   finishedAt: string | null;
 }
 
+/** The live view of a sandbox build. */
+export interface SandboxActivity {
+  status: ProductSandbox["status"];
+  detail: string | null;
+  recipe: string | null;
+  steps: { at: string; text: string }[];
+  log: string;
+}
+
+/** A run in a list across products. */
+export interface TestRunRow extends TestRun {
+  productName: string;
+}
+
 export interface TestResult {
   id: string;
   name: string;
@@ -319,7 +331,7 @@ export interface AppConfig {
 }
 
 export interface AiSettings {
-  provider: 'openrouter' | 'anthropic';
+  provider: 'openrouter' | 'anthropic' | 'ollama';
   providers?: Array<{ id: string; label: string }>;
   model: string;
   configured: boolean;
@@ -341,13 +353,28 @@ export interface Assessment {
 }
 
 export type AgentCategory = 'planning' | 'testing' | 'security' | 'deployment' | 'monitoring';
+export type AgentOrganization = 'qa' | 'security' | 'devops';
+export type AgentDevelopmentStatus = 'PLANNED' | 'IN_DEVELOPMENT' | 'IMPLEMENTED' | 'TESTING' | 'VERIFIED';
+export type AgentRuntimeBadgeStatus = 'ENABLED' | 'DISABLED' | 'RUNNING' | 'IDLE' | 'FAILED' | 'UNAVAILABLE' | 'UNKNOWN';
 export type AgentRuntimeState = 'idle' | 'running' | 'disabled' | 'unhealthy';
 
 export interface AgentSummary {
   id: string;
   name: string;
   category: AgentCategory;
+  organization?: AgentOrganization;
   state: AgentRuntimeState;
+  developmentStatus?: AgentDevelopmentStatus | string;
+  runtimeStatus?: AgentRuntimeBadgeStatus | string;
+  critical?: boolean;
+  role?: string;
+  provider?: string | null;
+  /** Built and switched on in its configuration (it may still need an AI key to run). */
+  enabled?: boolean;
+  /** Created in Agent Studio. */
+  custom?: boolean;
+  assignedModel?: string | null;
+  assignedTools?: string[];
   currentObjective: string | null;
   assessmentId: string | null;
   productName: string | null;
@@ -355,12 +382,88 @@ export interface AgentSummary {
   lastEvent: string | null;
   /** False: planned, nothing runs it yet. */
   built?: boolean;
+  /** False: it works inside checks but can't be started on its own (GET /agents/{id} agrees). */
+  runnable?: boolean;
   usesAi?: boolean;
   summary?: string;
   /** The one rule it always follows. */
   rule?: string;
+  systemPrompt?: string;
+  defaultSystemPrompt?: string;
   /** The AWS service the pattern comes from. */
   inspiredBy?: string | null;
+}
+
+/** Agent runs: what the backend reports (snake_case on the wire, mapped in services). Output is advisory. */
+export type AgentRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
+
+export interface AgentRunRow {
+  id: string;
+  agentId: string;
+  agentName: string;
+  productId: string | null;
+  productName: string | null;
+  status: AgentRunStatus;
+  statusDetail: string | null;
+  summary: string | null;
+  errorCode: string | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Only once it has finished. */
+  durationMs: number | null;
+}
+
+export interface AgentRunDetail extends AgentRunRow {
+  canCancel: boolean;
+  assessmentId: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  provider: string | null;
+  model: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  totalCostUsd: number;
+}
+
+export interface AgentToolCall {
+  id: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  status: string;
+  error: string | null;
+  durationMs: number;
+  executedAt: string;
+}
+
+/** One agent as GET /agents/{id} describes it, with the input it takes (a JSON schema). */
+export interface AgentInfo {
+  id: string;
+  name: string;
+  runnable: boolean;
+  usesAi: boolean;
+  inputSchema: Record<string, unknown> | null;
+}
+
+/** The saved configuration of one agent (admin only). `parameters` is kept as is: no agent reads it yet. */
+export type AgentProvider = 'anthropic' | 'openrouter' | 'ollama';
+export interface AgentConfig {
+  agentId: string;
+  productId: string | null;
+  /** False: nothing saved yet, these are the defaults. */
+  saved: boolean;
+  enabled: boolean;
+  providerOverride: AgentProvider | null;
+  modelOverride: string | null;
+  temperature: number | null;
+  maxTokens: number;
+  timeoutS: number;
+  systemPrompt?: string;
+  defaultSystemPrompt?: string;
+  parameters: Record<string, unknown>;
+  updatedAt: string | null;
 }
 
 export interface Finding {
@@ -373,6 +476,14 @@ export interface Finding {
   assessmentId: string;
   source: string;
   detectedAt: string;
+  /** Proof from the tool. Present on findings from real runs. */
+  runId?: string;
+  capability?: string;
+  code?: string | null;
+  description?: string | null;
+  expected?: string | null;
+  actual?: string | null;
+  reproduction?: string | null;
 }
 
 export interface FindingsPage {
@@ -421,12 +532,6 @@ export interface AppUser {
 export interface ListResponse<T> {
   items: T[];
   total?: number;
-}
-
-export interface CreateAssessmentRequest {
-  productId: string;
-  assessmentType: AssessmentType;
-  objectives: string[];
 }
 
 export type PlanStatus = 'drafting' | 'ready' | 'running' | 'done' | 'failed' | 'cancelled';

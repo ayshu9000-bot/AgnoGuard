@@ -28,10 +28,15 @@ def chat(system: str, prompt: str, max_tokens: int = 1024, timeout_s: float = 60
         except anthropic.APIError as exc:
             raise RuntimeError(f"AI provider error: {type(exc).__name__}") from exc
         return "".join(b.text for b in msg.content if b.type == "text"), model
+    provider = ai_settings.get_provider()
+    headers = {"Authorization": f"Bearer {key}"}
+    if provider == "openrouter":
+        headers["X-Title"] = "AgnoGuard"
+    url = ai_settings.chat_url(provider)  # https only (raises otherwise); the key goes nowhere else
     try:
         r = httpx.post(
-            OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {key}", "X-Title": "AgnoGuard"},
+            url,
+            headers=headers,
             json={"model": model, "max_tokens": max_tokens, "temperature": 0, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]},
             timeout=timeout_s,
         )
@@ -42,6 +47,8 @@ def chat(system: str, prompt: str, max_tokens: int = 1024, timeout_s: float = 60
     if r.status_code in (401, 403):
         raise RuntimeError("The AI key was refused. Check AGNOGUARD_AI_API_KEY in backend/.env")
     if r.status_code == 402:
+        if provider == "ollama":
+            raise RuntimeError("Ollama Cloud has no usage credit. Add credit or a plan at ollama.com/plans")
         raise RuntimeError("No credit left on the AI account")
     if r.status_code != 200:
         raise RuntimeError(f"AI provider returned {r.status_code}")

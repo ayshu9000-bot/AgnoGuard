@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, FileText, Loader2, Lock, Play, RotateCw, Sparkles, Square } from 'lucide-react';
+import { Box, FileText, Loader2, Lock, Play, RotateCw, Settings2, Sparkles, Square } from 'lucide-react';
 import { useExplainSandbox, useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
@@ -21,7 +21,7 @@ const STATUS: Record<ProductSandbox['status'], { label: string; tone: BadgeTone 
 };
 
 /** The product's app, built and run in an isolated container. */
-export function SandboxCard({ product }: { product: Product }) {
+export function SandboxCard({ product, onOpenSettings }: { product: Product; onOpenSettings?: () => void }) {
   const sb = product.sandbox;
   const start = useStartSandbox(product.id);
   const stop = useStopSandbox(product.id);
@@ -99,9 +99,20 @@ export function SandboxCard({ product }: { product: Product }) {
               <FileText /> Logs
             </Button>
           )}
+          {onOpenSettings && (
+            <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+              <Settings2 /> Environment &amp; Secrets
+            </Button>
+          )}
         </div>
       </div>
-      <LogsDialog productId={product.id} open={showLogs} onOpenChange={setShowLogs} />
+      <LogsDialog
+        productId={product.id}
+        failed={sb?.status === 'failed'}
+        explanation={sb?.explanation ?? null}
+        open={showLogs}
+        onOpenChange={setShowLogs}
+      />
     </Card>
   );
 }
@@ -109,7 +120,7 @@ export function SandboxCard({ product }: { product: Product }) {
 const OWNER_LABEL = { repo: 'Fix in your repository', agnoguard: 'AgnoGuard limitation', both: 'Fix in repo or AgnoGuard' } as const;
 
 /** AI-written explanation of the failure. Advisory: it never changes any status. */
-function ExplanationBox({ productId, explanation: e }: { productId: string; explanation: FailureExplanation | null }) {
+export function ExplanationBox({ productId, explanation: e }: { productId: string; explanation: FailureExplanation | null }) {
   const again = useExplainSandbox(productId);
   const retry = (
     <EditOnly>
@@ -136,11 +147,12 @@ function ExplanationBox({ productId, explanation: e }: { productId: string; expl
     );
 
   const c = e.content;
+  const rules = e.model === 'Built-in rules';
   return (
     <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-          <Sparkles className="h-3 w-3" aria-hidden /> AI explanation
+          <Sparkles className="h-3 w-3" aria-hidden /> {rules ? 'Log check' : 'AI explanation'}
         </span>
         <Badge tone={c.owner === 'agnoguard' ? 'info' : 'warning'}>{OWNER_LABEL[c.owner]}</Badge>
       </div>
@@ -156,18 +168,37 @@ function ExplanationBox({ productId, explanation: e }: { productId: string; expl
         </ol>
       )}
       <div className="flex items-center justify-between">
-        <span className="text-[11px] text-muted-foreground">{e.model} · may be wrong, check the logs</span>
+        <span className="text-[11px] text-muted-foreground">
+          {rules ? `Built-in rules · AI unavailable: ${e.error ?? 'unknown'}` : `${e.model} · may be wrong, check the logs`}
+        </span>
         {retry}
       </div>
     </div>
   );
 }
 
-function LogsDialog({ productId, open, onOpenChange }: { productId: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function LogsDialog({
+  productId,
+  failed,
+  explanation,
+  open,
+  onOpenChange,
+}: {
+  productId: string;
+  failed: boolean;
+  explanation: FailureExplanation | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+}) {
   const logs = useSandboxLogs(productId, open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="Sandbox logs" description="Build and app output. Secrets are hidden." className="max-w-3xl">
+        {failed && (
+          <div className="mb-3">
+            <ExplanationBox productId={productId} explanation={explanation} />
+          </div>
+        )}
         {logs.isPending ? (
           <Skeleton className="h-64 w-full" />
         ) : logs.isError ? (

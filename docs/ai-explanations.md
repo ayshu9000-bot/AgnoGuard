@@ -21,7 +21,7 @@ Explanations can be slightly wrong in detail (here: `use_2to3` was removed by se
 ## How it works
 
 1. The sandbox fails (build error, crash at start, no answer).
-2. If `AGNOGUARD_AI_API_KEY` is set and `AGNOGUARD_AI_EXPLAIN_FAILURES=true`, a background job is queued.
+2. Nothing is sent by itself (`AGNOGUARD_AI_EXPLAIN_FAILURES=false`, the default). The owner clicks **Explain**, shown with the logs: in the sandbox logs dialog and in the assessment's Sandbox Logs tab, only when the sandbox has failed. With `AGNOGUARD_AI_EXPLAIN_FAILURES=true`, and a key set, a background job is queued automatically instead.
 3. Input sent to the model: facts from discovery (app type, languages, frameworks, start commands, whether the repo has a Dockerfile, the build recipe, the failure status), the Dockerfile AgnoGuard generated, and the last ~8,000 characters of the build and app logs.
 4. The model replies with JSON: `title`, `cause`, `evidence`, `fix` (max 4 steps), `owner` (`repo` / `agnoguard` / `both`). It is validated; anything else becomes a failed explanation.
 5. The result is stored in the `explanations` table and shown on the Sandbox card.

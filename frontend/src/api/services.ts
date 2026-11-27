@@ -1,4 +1,4 @@
-import { env } from '@/config/env';
+﻿import { env } from '@/config/env';
 import {
   SAMPLE_AGENTS,
   SAMPLE_ASSESSMENTS,
@@ -15,7 +15,14 @@ import type {
   Role,
   AssessmentInput,
   StartRunRequest,
+  AgentConfig,
+  AgentInfo,
+  AgentRunDetail,
+  AgentRunRow,
+  AgentToolCall,
+  SandboxActivity,
   TestRun,
+  TestRunRow,
   TestRunDetail,
   TestPlan,
   RegisterGithubRequest,
@@ -24,7 +31,6 @@ import type {
   TargetEnvironment,
   AgentSummary,
   Assessment,
-  CreateAssessmentRequest,
   CurrentUser,
   FindingsPage,
   Finding,
@@ -34,6 +40,17 @@ import type {
   ProductSettings,
   WorkflowStepInput,
 } from '@/types/domain';
+import type { CommandCenterOverviewResponse } from '@/types/command-center';
+import type { AgentConfigVersion, AssessmentAgents } from '@/types/autonomous';
+import type {
+  AgentTemplate,
+  AgentVersionItem,
+  AuditLogItem,
+  CredentialRef,
+  CustomAgent,
+  CustomAgentInput,
+  PlaygroundRunResult,
+} from '@/types/agent-management';
 import { apiRequest, apiUrl } from './client';
 import { endpoints } from './endpoints';
 import { BackendNotConfiguredError } from './errors';
@@ -107,6 +124,7 @@ export const productService = {
   stopSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'DELETE' })),
   sandboxLogs: (id: string, signal?: AbortSignal) =>
     live(() => apiRequest<string>(endpoints.productSandboxLogs(id), { signal, responseType: 'text' })),
+  sandboxActivity: (id: string, signal?: AbortSignal) => live(() => apiRequest<SandboxActivity>(endpoints.productSandboxActivity(id), { signal })),
   registerGithub: (input: RegisterGithubRequest) =>
     live(() => apiRequest<Product>(endpoints.productGithub, { method: 'POST', body: input })),
   setTarget: (id: string, input: SetTargetRequest) =>
@@ -119,6 +137,8 @@ export const productService = {
 export const testRunService = {
   list: (productId: string, signal?: AbortSignal) =>
     live(() => apiRequest<ListResponse<TestRun>>(endpoints.productRuns(productId), { signal }).then((r) => r.items)),
+  listAll: (capability: string | undefined, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<TestRunRow>>(endpoints.testRuns(capability), { signal }).then((r) => r.items)),
   start: (productId: string, input: StartRunRequest) =>
     live(() => apiRequest<TestRun>(endpoints.productRuns(productId), { method: 'POST', body: input })),
   get: (runId: string, signal?: AbortSignal) => live(() => apiRequest<TestRunDetail>(endpoints.testRun(runId), { signal })),
@@ -151,19 +171,120 @@ export const assessmentService = {
       () => apiRequest<ListResponse<Assessment>>(endpoints.assessments, { signal }).then((r) => r.items),
       () => SAMPLE_ASSESSMENTS,
     ),
-  /** Creation always goes to the backend, which plans, approves and orchestrates the run. */
-  create: async (request: CreateAssessmentRequest) => {
-    if (!env.apiBaseUrl) throw new BackendNotConfiguredError();
-    return apiRequest<Assessment>(endpoints.assessments, { method: 'POST', body: request });
-  },
 };
 
 export const agentService = {
   list: (signal?: AbortSignal) =>
     resolve(
-      () => apiRequest<ListResponse<AgentSummary>>(endpoints.agents, { signal }).then((r) => r.items),
+      () => apiRequest<ListResponse<AgentSummary>>(`${endpoints.agents}?scope=all`, { signal }).then((r) => r.items),
       () => SAMPLE_AGENTS,
     ),
+  versions: (id: string, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<AgentConfigVersion>>(endpoints.agentVersions(id), { signal }).then((r) => r.items)),
+  version: (id: string, version: number, signal?: AbortSignal) =>
+    live(() => apiRequest<AgentConfigVersion>(endpoints.agentVersion(id, version), { signal })),
+  forAssessment: (assessmentId: string, signal?: AbortSignal) =>
+    live(() => apiRequest<AssessmentAgents>(endpoints.assessmentAgents(assessmentId), { signal })),
+};
+
+/** The backend sends snake_case here; the rest of the app uses camelCase. */
+interface AgentConfigWire {
+  agent_id: string;
+  product_id: string | null;
+  saved: boolean;
+  enabled: boolean;
+  provider_override: AgentConfig['providerOverride'];
+  model_override: string | null;
+  temperature: number | null;
+  max_tokens: number;
+  timeout_s: number;
+  parameters: Record<string, unknown>;
+  updated_at: string | null;
+}
+
+export const fromWire = (w: AgentConfigWire): AgentConfig => ({
+  agentId: w.agent_id,
+  productId: w.product_id,
+  saved: w.saved,
+  enabled: w.enabled,
+  providerOverride: w.provider_override,
+  modelOverride: w.model_override,
+  temperature: w.temperature,
+  maxTokens: w.max_tokens,
+  timeoutS: w.timeout_s,
+  parameters: w.parameters ?? {},
+  updatedAt: w.updated_at,
+});
+
+export type AgentConfigInput = Pick<AgentConfig, 'enabled' | 'providerOverride' | 'modelOverride' | 'temperature' | 'maxTokens' | 'timeoutS' | 'parameters'>;
+
+export const toWire = (c: AgentConfigInput) => ({
+  enabled: c.enabled,
+  provider_override: c.providerOverride,
+  model_override: c.modelOverride,
+  temperature: c.temperature,
+  max_tokens: c.maxTokens,
+  timeout_s: c.timeoutS,
+  parameters: c.parameters,
+});
+
+export const agentConfigService = {
+  get: (id: string, productId: string | null, signal?: AbortSignal) =>
+    live(() => apiRequest<AgentConfigWire>(endpoints.agentConfig(id, productId), { signal }).then(fromWire)),
+  save: (id: string, productId: string | null, input: AgentConfigInput) =>
+    live(() => apiRequest<AgentConfigWire>(endpoints.agentConfig(id, productId), { method: 'PUT', body: toWire(input) }).then(fromWire)),
+};
+
+// ── Agent runs: the backend sends snake_case here ──
+interface RunRowWire {
+  id: string; agent_id: string; agent_name: string; product_id: string | null; product_name: string | null; status: AgentRunRow['status'];
+  status_detail: string | null; summary: string | null; error_code: string | null; error: string | null;
+  created_at: string; started_at: string | null; finished_at: string | null; duration_ms: number | null;
+}
+interface RunDetailWire extends RunRowWire {
+  can_cancel: boolean; assessment_id: string | null; input: Record<string, unknown>; output: Record<string, unknown> | null;
+  provider: string | null; model: string | null; prompt_tokens: number; completion_tokens: number; total_cost_usd: number;
+}
+interface ToolCallWire {
+  id: string; tool_name: string; arguments: Record<string, unknown>; output: Record<string, unknown> | null;
+  status: string; error: string | null; duration_ms: number; executed_at: string;
+}
+interface AgentInfoWire { id: string; name: string; runnable: boolean; uses_ai: boolean; input_schema: Record<string, unknown> | null }
+
+export const runRow = (w: RunRowWire): AgentRunRow => ({
+  id: w.id, agentId: w.agent_id, agentName: w.agent_name, productId: w.product_id, productName: w.product_name, status: w.status,
+  statusDetail: w.status_detail, summary: w.summary, errorCode: w.error_code, error: w.error,
+  createdAt: w.created_at, startedAt: w.started_at, finishedAt: w.finished_at, durationMs: w.duration_ms,
+});
+export const runDetail = (w: RunDetailWire): AgentRunDetail => ({
+  ...runRow(w), canCancel: w.can_cancel, assessmentId: w.assessment_id, input: w.input ?? {}, output: w.output, provider: w.provider, model: w.model,
+  promptTokens: w.prompt_tokens, completionTokens: w.completion_tokens, totalCostUsd: w.total_cost_usd,
+});
+export const toolCall = (w: ToolCallWire): AgentToolCall => ({
+  id: w.id, toolName: w.tool_name, arguments: w.arguments ?? {}, output: w.output, status: w.status, error: w.error, durationMs: w.duration_ms, executedAt: w.executed_at,
+});
+
+export interface RunFilters { agentId?: string; productId?: string; status?: string; limit?: number }
+
+export const agentRunService = {
+  agent: (id: string, signal?: AbortSignal) =>
+    live(() =>
+      apiRequest<AgentInfoWire>(endpoints.agent(id), { signal }).then((w): AgentInfo => ({ id: w.id, name: w.name, runnable: w.runnable, usesAi: w.uses_ai, inputSchema: w.input_schema })),
+    ),
+  /** The Idempotency-Key makes a repeated send the same run, never a second one. */
+  start: (agentId: string, input: { productId: string | null; params: Record<string, unknown> }, key: string) =>
+    live(() =>
+      apiRequest<{ run_id: string; status: AgentRunRow['status']; idempotent?: boolean }>(endpoints.agentRuns(agentId), {
+        method: 'POST',
+        body: { product_id: input.productId, params: input.params },
+        headers: { 'Idempotency-Key': key },
+      }).then((w) => ({ runId: w.run_id, status: w.status, idempotent: Boolean(w.idempotent) })),
+    ),
+  list: (filters: RunFilters, signal?: AbortSignal) =>
+    live(() => apiRequest<{ items: RunRowWire[]; total: number }>(endpoints.agentRunList(filters), { signal }).then((r) => ({ items: r.items.map(runRow), total: r.total }))),
+  get: (id: string, signal?: AbortSignal) => live(() => apiRequest<RunDetailWire>(endpoints.agentRun(id), { signal }).then(runDetail)),
+  tools: (id: string, signal?: AbortSignal) => live(() => apiRequest<{ items: ToolCallWire[] }>(endpoints.agentRunTools(id), { signal }).then((r) => r.items.map(toolCall))),
+  cancel: (id: string) => live(() => apiRequest<{ status: string; message?: string }>(endpoints.agentRunCancel(id), { method: 'POST' })),
 };
 
 export const findingService = {
@@ -176,6 +297,8 @@ export const findingService = {
         })),
       () => ({ items: SAMPLE_FINDINGS, total: SAMPLE_FINDINGS.length }),
     ),
+  forProduct: (productId: string, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<Finding>>(endpoints.findings({ productId }), { signal }).then((r) => r.items)),
 };
 
 export const platformService = {
@@ -214,4 +337,32 @@ export const usersService = {
   update: (id: string, input: { name?: string; role?: Role; active?: boolean; password?: string }) =>
     live(() => apiRequest<AppUser>(endpoints.user(id), { method: 'PUT', body: input })),
   remove: (id: string) => live(() => apiRequest<void>(endpoints.user(id), { method: 'DELETE' })),
+};
+
+export const commandCenterService = {
+  getOverview: (signal?: AbortSignal) =>
+    live(() => apiRequest<CommandCenterOverviewResponse>(endpoints.agentCommandCenterOverview, { signal })),
+};
+
+export const agentManagementService = {
+  templates: (signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<AgentTemplate>>(endpoints.agentTemplates, { signal }).then((r) => r.items)),
+  credentialRefs: (signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<CredentialRef>>(endpoints.credentialRefs, { signal }).then((r) => r.items)),
+  listCustom: (signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<CustomAgent>>(endpoints.customAgents, { signal }).then((r) => r.items)),
+  createCustom: (input: CustomAgentInput) =>
+    live(() => apiRequest<CustomAgent>(endpoints.customAgents, { method: 'POST', body: input })),
+  updateCustom: (id: string, input: CustomAgentInput) =>
+    live(() => apiRequest<CustomAgent>(endpoints.customAgent(id), { method: 'PUT', body: input })),
+  publishCustom: (id: string) =>
+    live(() => apiRequest<CustomAgent>(endpoints.customAgentPublish(id), { method: 'POST' })),
+  versions: (id: string, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<AgentVersionItem>>(endpoints.customAgentVersions(id), { signal }).then((r) => r.items)),
+  rollbackCustom: (id: string, version: number) =>
+    live(() => apiRequest<CustomAgent>(endpoints.customAgentRollback(id, version), { method: 'POST' })),
+  playground: (id: string, input: { prompt: string; product_id?: string | null; context?: Record<string, unknown> }) =>
+    live(() => apiRequest<PlaygroundRunResult>(endpoints.customAgentPlayground(id), { method: 'POST', body: input })),
+  auditLogs: (params?: { action?: string; targetId?: string; limit?: number }, signal?: AbortSignal) =>
+    live(() => apiRequest<ListResponse<AuditLogItem>>(endpoints.auditLogs(params), { signal }).then((r) => r.items)),
 };

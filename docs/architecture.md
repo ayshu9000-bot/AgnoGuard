@@ -1,4 +1,4 @@
-# Architecture
+﻿# Architecture
 
 AgnoGuard is two programs on one machine: a React web app and a FastAPI backend. The backend owns all state and does all work through a database-backed job queue. Product code only ever runs inside Docker containers.
 
@@ -104,6 +104,7 @@ Everything lives under `backend/data/` (change with `AGNOGUARD_DATA_DIR`):
 | `src/features/products/` | Products list, add-product dialog, product page, assessment card, sandbox card, live-URL card |
 | `src/features/testing/` | Run dialogs (API, performance), run page, runs list |
 | `src/features/settings/` | AI key and model |
-| `src/features/overview/`, `agent-studio/` | Overview dashboard, workflow builder |
+| `src/features/overview/`, `agent-studio/` | Overview dashboard, Agent Studio |
 
 Polling: a product page refreshes every 1.5 s while the source is being prepared, the sandbox is building or a check is running; a run page every 2 s while the run is active. Otherwise nothing polls.
+

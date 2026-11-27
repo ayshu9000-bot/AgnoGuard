@@ -1,4 +1,4 @@
-import { Boxes } from 'lucide-react';
+﻿import { Boxes } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { Sourced } from '@/api/services';
 import { QueryState } from '@/components/shared/QueryState';
@@ -34,14 +34,12 @@ export function ProductHealth({ products, assessments, findings, productId }: Pr
     <Card>
       <CardHeader
         title="Product health"
-        description="Latest verdict, active work and open findings for each registered product."
-        info="Derived from reported assessments and findings. Open-finding counts reflect the most recent 50 open findings returned by the API."
       />
       <QueryState
         query={products}
         isEmpty={(items) => items.filter((p) => !productId || p.id === productId).length === 0}
         empty={
-          <EmptyState icon={Boxes} title="No products registered" description="Products registered in AgnoGuard will appear here with their latest verdict." />
+          <EmptyState icon={Boxes} title="No products registered" />
         }
       >
         {(items) => (

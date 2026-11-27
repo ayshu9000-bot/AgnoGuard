@@ -4,8 +4,8 @@ from app import agents, ai_settings
 
 from .conftest import signed_in
 
-BUILT = {"testing-agent", "ui-journeys", "failure-explainer", "orchestrator", "policy-engine"}
-PLANNED = {"remediation", "upgrade", "developer", "reachability", "api-actions", "ops"}
+BUILT = {"testing-agent", "ui-journeys", "failure-explainer", "api-actions", "orchestrator", "policy-engine"}
+PLANNED = {"remediation", "upgrade", "developer", "reachability", "ops"}
 
 
 def _by_id(client):

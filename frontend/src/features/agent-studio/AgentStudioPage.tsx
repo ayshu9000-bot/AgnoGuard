@@ -1,59 +1,116 @@
+﻿import { Tabs } from 'antd';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, ListOrdered, Radio, Workflow } from 'lucide-react';
-import { SegmentedControl } from '@/components/ui/segmented-control';
-import { InfoTip } from '@/components/ui/tooltip';
+import { Bot, History, PlusCircle, Radio, ScrollText, Workflow } from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
 import { AgentsPanel } from './AgentsPanel';
-import { WorkflowBuilder } from './builder/WorkflowBuilder';
+import { AuditLogsPanel } from './AuditLogsPanel';
+import { PromptEditorPanel } from './agents/PromptEditorPanel';
 import { LiveExecutionView } from './live/LiveExecutionView';
-import { PipelinePanel } from './PipelinePanel';
+import { RunsView } from './runs/RunsView';
+import { WorkflowAssignmentsPanel } from './WorkflowAssignmentsPanel';
+import { CreateAgentWizard } from './wizard/CreateAgentWizard';
 
-type Mode = 'agents' | 'pipeline' | 'builder' | 'live';
+type Mode = 'agents' | 'create' | 'prompts' | 'workflow' | 'runs' | 'audit' | 'live';
 
-const MODES = [
-  { value: 'agents', label: 'Agents', icon: Bot },
-  { value: 'pipeline', label: 'Pipeline', icon: ListOrdered },
-  { value: 'builder', label: 'Workflow Builder', icon: Workflow },
-  { value: 'live', label: 'Live Execution', icon: Radio },
-] as const;
-
-const PANELS: Record<Mode, () => JSX.Element> = {
-  agents: AgentsPanel,
-  pipeline: PipelinePanel,
-  builder: WorkflowBuilder,
-  live: LiveExecutionView,
-};
+function parseMode(requested: string | null): Mode {
+  if (requested === 'create') return 'create';
+  if (requested === 'prompts') return 'prompts';
+  if (requested === 'workflow' || requested === 'pipeline' || requested === 'builder') return 'workflow';
+  if (requested === 'runs') return 'runs';
+  if (requested === 'audit') return 'audit';
+  if (requested === 'live') return 'live';
+  return 'agents';
+}
 
 export function AgentStudioPage() {
   const [params, setParams] = useSearchParams();
-  const requested = params.get('mode');
-  const mode: Mode = requested === 'live' || requested === 'builder' || requested === 'pipeline' ? requested : 'agents';
+  const mode = parseMode(params.get('tab'));
 
-  const setMode = (next: Mode) =>
+  const setMode = (next: string) => {
     setParams(
       (p) => {
-        if (next === 'agents') p.delete('mode');
-        else p.set('mode', next);
-        if (next !== 'live') p.delete('assessment');
+        if (next === 'agents') p.delete('tab');
+        else p.set('tab', next);
         return p;
       },
       { replace: true },
     );
+  };
 
-  const Panel = PANELS[mode];
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-3 border-b bg-background px-4 py-2.5">
-        <div className="flex items-center gap-1.5">
-          <h1 className="text-base font-semibold tracking-tight">Agent Studio</h1>
-          <InfoTip label="Agent Studio">
-            Agents propose. Fixed code checks and decides. Nothing runs from the browser: the orchestrator runs approved workflows only.
-          </InfoTip>
-        </div>
-        <SegmentedControl ariaLabel="Agent Studio mode" value={mode} onChange={setMode} options={MODES} />
-      </div>
-      <div className="min-h-0 flex-1">
-        <Panel />
-      </div>
+    <div className="mx-auto max-w-[1440px] space-y-4 p-6">
+      <PageHeader title="Agent Studio" />
+
+      <Tabs
+        activeKey={mode}
+        onChange={setMode}
+        size="small"
+        items={[
+          {
+            key: 'agents',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <Bot className="h-3.5 w-3.5" /> Agent Registry
+              </span>
+            ),
+            children: <AgentsPanel />,
+          },
+          {
+            key: 'create',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <PlusCircle className="h-3.5 w-3.5" /> Create Agent
+              </span>
+            ),
+            children: <CreateAgentWizard />,
+          },
+          {
+            key: 'prompts',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <ScrollText className="h-3.5 w-3.5" /> Prompt Editor
+              </span>
+            ),
+            children: <PromptEditorPanel />,
+          },
+          {
+            key: 'workflow',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <Workflow className="h-3.5 w-3.5" /> Workflows
+              </span>
+            ),
+            children: <WorkflowAssignmentsPanel />,
+          },
+          {
+            key: 'runs',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <History className="h-3.5 w-3.5" /> Execution History
+              </span>
+            ),
+            children: <RunsView />,
+          },
+          {
+            key: 'audit',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <ScrollText className="h-3.5 w-3.5" /> Audit Logs
+              </span>
+            ),
+            children: <AuditLogsPanel />,
+          },
+          {
+            key: 'live',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <Radio className="h-3.5 w-3.5" /> Live
+              </span>
+            ),
+            children: <LiveExecutionView />,
+          },
+        ]}
+      />
     </div>
   );
 }

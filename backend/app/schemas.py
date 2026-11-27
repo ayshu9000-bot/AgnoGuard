@@ -264,10 +264,11 @@ class TargetIn(Camel):
 
 # ── AI settings ──────────────────────────────────────────────────────────────
 class AiSettingsOut(Camel):
-    provider: Literal["openrouter", "anthropic"] = "openrouter"
+    provider: Literal["openrouter", "anthropic", "ollama"] = "openrouter"
     providers: list[dict[str, str]] = [
         {"id": "openrouter", "label": "OpenRouter"},
         {"id": "anthropic", "label": "Anthropic"},
+        {"id": "ollama", "label": "Ollama Cloud"},
     ]
     model: str
     configured: bool

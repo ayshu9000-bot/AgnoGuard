@@ -1,4 +1,4 @@
-import { Bot } from 'lucide-react';
+﻿import { Bot } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { Sourced } from '@/api/services';
 import { QueryState } from '@/components/shared/QueryState';
@@ -18,8 +18,6 @@ export function AgentActivity({ query }: { query: UseQueryResult<Sourced<AgentSu
     <Card className="flex flex-col">
       <CardHeader
         title="Agent activity"
-        description="Registered agents and what they are working on now."
-        info="Agent states are reported by the AgnoGuard orchestrator. The interface never infers or animates activity on its own."
       />
       <QueryState
         query={query}
@@ -28,7 +26,6 @@ export function AgentActivity({ query }: { query: UseQueryResult<Sourced<AgentSu
           <EmptyState
             icon={Bot}
             title="No agents registered"
-            description="Agents defined in the AgnoGuard backend will appear here with their current objective."
           />
         }
       >

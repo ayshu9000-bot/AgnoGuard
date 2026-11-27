@@ -4,7 +4,7 @@ from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -107,16 +107,23 @@ def _assessment_out(db: Session, p: Product) -> AssessmentOut | None:
 
 
 def get_owned(db: Session, product_id: str, user: User) -> Product:
-    """All signed-in users share one workspace; what they may change is decided by their role."""
+    """Enforces tenant isolation and access checks."""
+    from ..iam.dependencies import verify_tenant_boundary
     product = db.get(Product, product_id)
     if product is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
+    verify_tenant_boundary(user, getattr(product, "organization_id", None))
     return product
 
 
 @router.get("", response_model=ListResponse[ProductOut])
 def list_products(db: Session = Depends(get_db), user: User = Depends(current_user)) -> ListResponse[ProductOut]:
-    rows = db.scalars(select(Product).order_by(Product.registered_at.desc())).all()
+    from ..iam.roles import EnterpriseRole
+    stmt = select(Product)
+    if user.role not in (EnterpriseRole.PLATFORM_ADMIN.value, "admin"):
+        user_org = getattr(user, "organization_id", None) or "org_default"
+        stmt = stmt.where(Product.organization_id == user_org)
+    rows = db.scalars(stmt.order_by(Product.registered_at.desc())).all()
     return ListResponse(items=[to_out(db, p) for p in rows], total=len(rows))
 
 
@@ -296,8 +303,7 @@ def explain_sandbox(product_id: str, request: Request, db: Session = Depends(get
     product = get_owned(db, product_id, user)
     if not product.sandbox or product.sandbox.status != "failed":
         raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to explain: the sandbox hasn't failed.")
-    if explain.request(db, product, user.id, force=True) is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Set AGNOGUARD_AI_API_KEY in backend/.env to get explanations.")
+    explain.request(db, product, user.id, force=True)  # AI when it works, built-in rules otherwise
     audit.record(db, user.id, "sandbox.explain", "product", product.id, request=request)
     return to_out(db, product)
 
@@ -307,6 +313,13 @@ def sandbox_logs(product_id: str, db: Session = Depends(get_db), user: User = De
     product = get_owned(db, product_id, user)
     # Plain text with nosniff: app output is never rendered as HTML.
     return PlainTextResponse(sandbox.logs(product), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{product_id}/sandbox/activity")
+def sandbox_activity(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> JSONResponse:
+    """The live view of a build: status, step trail and log. Polled while a build runs."""
+    product = get_owned(db, product_id, user)
+    return JSONResponse(sandbox.activity(product), headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.post("/{product_id}/rediscover", response_model=ProductOut)

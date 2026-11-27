@@ -83,11 +83,36 @@ def alembic_config(connection=None):
     return cfg
 
 
+def _sync_sqlite_columns() -> None:
+    """Safely adds missing columns to existing SQLite tables when models evolve."""
+    with engine.begin() as conn:
+        for table_name, table in Base.metadata.tables.items():
+            res = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            existing_cols = {row[1] for row in res}
+            if not existing_cols:
+                continue
+            for col in table.columns:
+                if col.name not in existing_cols:
+                    col_type = col.type.compile(engine.dialect)
+                    default_clause = ""
+                    if col.server_default is not None:
+                        arg = getattr(col.server_default, "arg", None)
+                        if isinstance(arg, str):
+                            default_clause = f" DEFAULT '{arg}'"
+                    elif col.default is not None and getattr(col.default, "arg", None) is not None:
+                        arg = getattr(col.default, "arg", None)
+                        if isinstance(arg, str):
+                            default_clause = f" DEFAULT '{arg}'"
+                    log.info("SQLite auto-migration: adding column %s.%s (%s)", table_name, col.name, col_type)
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type}{default_clause}"))
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
     if not settings.uses_postgres:  # SQLite (tests, or no database configured): tables from the models
         Base.metadata.create_all(engine)
+        _sync_sqlite_columns()
         return
     wait_for_database()
     from alembic import command

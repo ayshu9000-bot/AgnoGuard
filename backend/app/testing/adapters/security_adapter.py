@@ -9,6 +9,7 @@ A scanner that finds nothing is "passed" (no problem found in what it looked at,
 scanner that could not run is "error" or "blocked", never "passed".
 """
 
+import json
 import os
 import subprocess
 import time
@@ -29,6 +30,7 @@ from . import security_parsers as P
 from .base import AdapterOutcome, ResultData, RunContext, run_process
 from .ui_adapter import browser_url
 
+EGRESS_SCRIPT = Path(__file__).parents[2] / "sandbox" / "egress_proxy.py"
 TOOL = "security"
 TOOL_VERSION = "bundle-1"  # the scanner versions are in docker.SCANNER_IMAGES and in the run summary
 
@@ -151,6 +153,27 @@ def _ensure_image(image: str, ctx: RunContext, label: str) -> str | None:
         return str(exc)
 
 
+def _start_egress(ctx: RunContext, scan: Scan, scanner_name: str) -> str | None:
+    """Start the egress proxy for one scanner on a fresh internal network. Returns the network name,
+    or None when it couldn't start (the scan then does not run with open internet)."""
+    net, proxy = f"{scanner_name}-net", f"{scanner_name}-egress"
+    cfg = ctx.work_dir / f"{scan.key}-egress.json"
+    try:
+        docker.create_agent_network(net, ctx.product_id)
+        cfg.write_text(json.dumps({"hosts": docker.SCANNER_EGRESS[scan.key]}), encoding="utf-8")
+        if docker.run(docker.egress_proxy_args(proxy, ctx.product_id), timeout=120).returncode != 0:
+            return None
+        for src, dest in ((EGRESS_SCRIPT, "/tmp/egress_proxy.py"), (cfg, "/tmp/egress.json")):
+            docker.run(["cp", str(src), f"{proxy}:{dest}"], timeout=60)
+        if docker.run(["start", proxy], timeout=60).returncode != 0 or docker.run(["network", "connect", "--alias", "egress", net, proxy], timeout=60).returncode != 0:
+            return None
+        return net
+    except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        cfg.unlink(missing_ok=True)
+
+
 def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1) -> ScanRun:
     image = docker.SCANNER_IMAGES[scan.key]
     result = ScanRun(scan, "error")
@@ -167,10 +190,16 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
     if problem:
         result.status, result.detail = "error", f"Scanner image unavailable: {problem}"
         return result
+    egress_net: str | None = None
     try:
         network = None if scan.network == "default" else scan.network  # None = internet, "none", or the sandbox container ZAP joins
         user = "root" if scan.key == "zap" else None  # ZAP writes its report to /zap/wrk
-        args = docker.scanner_args(name, ctx.product_id, image, scan.command, network=network, volumes=scan.volumes, user=user, memory="3g" if scan.key == "zap" else "2g", cap_add=("DAC_OVERRIDE",) if scan.key == "zap" else ())
+        if settings.scanner_egress_proxy and network is None and scan.key in docker.SCANNER_EGRESS:
+            egress_net = _start_egress(ctx, scan, name)
+            if egress_net is None:
+                result.status, result.detail = "error", "The egress proxy couldn't start, so the scanner was not run with open internet."
+                return result
+        args = docker.scanner_args(name, ctx.product_id, image, scan.command, network=network, volumes=scan.volumes, user=user, memory="3g" if scan.key == "zap" else "2g", cap_add=("DAC_OVERRIDE",) if scan.key == "zap" else (), internal_network=egress_net, proxy_host="egress" if egress_net else None)
         created = docker.run(args, timeout=60)
         if created.returncode != 0:
             result.status, result.detail = "error", redact(created.stderr[-300:]) or "Container couldn't be created"
@@ -216,6 +245,9 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
     finally:
         try:
             docker.run(["rm", "--force", name], timeout=60)
+            if egress_net:
+                docker.run(["rm", "--force", f"{name}-egress"], timeout=60)
+                docker.run(["network", "rm", egress_net], timeout=30)
         except (docker.DockerError, OSError, subprocess.TimeoutExpired):
             pass
         result.seconds = round(time.monotonic() - started, 1)

@@ -95,3 +95,10 @@ Details: [testing-agent.md](testing-agent.md).
 ## Supply chain
 
 Testing tools are pinned exactly (`schemathesis==4.33.4`, `locust==2.47.0`); generated sandboxes use pinned base images (`node:22.12-alpine`, `python:3.12.8-slim`). Upgrades are deliberate.
+
+### Tool execution gaps fixed (increment 2)
+
+- **Self-approval:** `ToolExecutor` used to accept `"approved": true` from the agent's own arguments. Approval now comes only from the backend (`ExecutionContext.approved_tools`); the argument is ignored.
+- **Allowlist in the executor:** `ExecutionContext.allowed_tools` (set from a custom agent's assigned tools by the runtime) is enforced by the executor itself, not only by the agent code.
+- **Audit redaction:** tool arguments and outputs are now scrubbed at any depth (nested dicts/lists), not just top-level strings.
+- Still open: wiring `approved_tools` to the real approval records, argument/target allowlists per tool, retry and output-size limits.

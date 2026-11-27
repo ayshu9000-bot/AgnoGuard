@@ -10,10 +10,11 @@ All settings live in **`backend/.env`**. Edit the file, then restart AgnoGuard (
 
 | Setting | Default | What it does |
 |---|---|---|
-| `AGNOGUARD_AI_PROVIDER` | `openrouter` | `openrouter` or `anthropic` |
-| `AGNOGUARD_AI_MODEL` | provider default | e.g. `anthropic/claude-sonnet-4.5` (OpenRouter), `claude-opus-5-5` (Anthropic) |
+| `AGNOGUARD_AI_PROVIDER` | `openrouter` | `openrouter`, `anthropic` or `ollama` (Ollama Cloud) |
+| `AGNOGUARD_AI_MODEL` | provider default | e.g. `anthropic/claude-sonnet-4.5` (OpenRouter), `claude-opus-5-5` (Anthropic), `gpt-oss:120b` (Ollama Cloud). Use the provider's own model names |
+| `AGNOGUARD_OLLAMA_BASE_URL` | `https://ollama.com` | Where Ollama requests go. Must be `https://` (`http://` only for `localhost`); anything else is refused and no key is sent |
 | `AGNOGUARD_AI_API_KEY` | empty | The AI key. Used for failure explanations, UI testing and the Testing Agent. |
-| `AGNOGUARD_AI_EXPLAIN_FAILURES` | true | When the app can't be built or started, ask the AI to explain why (sends the redacted log end to the provider). See [ai-explanations.md](ai-explanations.md). |
+| `AGNOGUARD_AI_EXPLAIN_FAILURES` | false | Explain a failed build automatically. Off: the owner clicks **Explain** next to the logs (sends the redacted log end to the provider). See [ai-explanations.md](ai-explanations.md). |
 | `AGNOGUARD_GITHUB_TOKEN` | empty | Lets AgnoGuard read **private repos** and raises GitHub's limit from 60 to 5000 downloads an hour. Use a fine-grained token with read-only "Contents". |
 | `AGNOGUARD_MAX_UPLOAD_MB` | 200 | Largest ZIP upload or GitHub download. The Add product dialog shows the same limit. |
 | `AGNOGUARD_MAX_EXTRACTED_MB` | 1024 | Largest size after unzipping |

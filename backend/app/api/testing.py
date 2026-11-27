@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, reports
 from ..db import get_db
-from ..models import TestResult, TestRun
+from ..models import Product, TestResult, TestRun
 from ..schemas import Camel, ListResponse
 from ..security import User, current_user
 from ..testing import evidence
@@ -107,6 +107,25 @@ def list_runs(product_id: str, db: Session = Depends(get_db), user: User = Depen
     return ListResponse(items=[run_out(r) for r in runs], total=len(runs))
 
 
+class RunRowOut(RunOut):
+    product_name: str
+
+
+@router.get("/test-runs", response_model=ListResponse[RunRowOut])
+def list_all_runs(
+    capability: Literal["ui", "api", "performance", "security", "deployment"] | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(current_user),
+) -> ListResponse[RunRowOut]:
+    """Latest runs across all products, newest first. Optionally one check only."""
+    query = select(TestRun, Product.name).join(Product, Product.id == TestRun.product_id).order_by(TestRun.created_at.desc()).limit(100)
+    if capability:
+        query = query.where(TestRun.capability == capability)
+    rows = db.execute(query).all()
+    items = [RunRowOut(**run_out(r).model_dump(), product_name=name) for r, name in rows]
+    return ListResponse(items=items, total=len(items))
+
+
 @router.get("/test-runs/{run_id}", response_model=RunDetailOut)
 def get_run(run_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> RunDetailOut:
     run = get_owned_run(db, run_id, user)
@@ -138,5 +157,5 @@ def download_artifact(run_id: str, name: str, db: Session = Depends(get_db), use
     if path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     # Always download as plain data; never render tool output in the browser.
-    media = "image/png" if name.endswith(".png") else "application/octet-stream"
+    media = "image/png" if name.endswith(".png") else "image/jpeg" if name.endswith(".jpg") else "application/octet-stream"
     return FileResponse(path, media_type=media, filename=name, headers={"X-Content-Type-Options": "nosniff"})

@@ -1,6 +1,7 @@
-"""Thin, fixed-argument wrapper around the Docker CLI. No shell, no user-supplied flags."""
+﻿"""Thin, fixed-argument wrapper around the Docker CLI. No shell, no user-supplied flags."""
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from ..config import settings
 from ..testing.adapters.base import tool_env
+from . import runtimes
 
 LABEL = "agnoguard.sandbox"
 # Which AgnoGuard installation owns a container (by data dir), so cleanup never touches another one's.
@@ -84,6 +86,35 @@ def _exe() -> str:
 
 def run(args: list[str], timeout: float = 60) -> subprocess.CompletedProcess[str]:
     return subprocess.run([_exe(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env())
+
+
+_runtimes_cache: tuple[float, set[str]] = (0.0, set())
+
+
+def installed_runtimes() -> set[str]:
+    """Runtime names the Docker engine offers. Empty if it can't be asked. Cached for 60 s once known."""
+    global _runtimes_cache
+    checked, names = _runtimes_cache
+    if names and time.monotonic() - checked < 60:
+        return names
+    try:
+        out = run(["info", "--format", "{{json .Runtimes}}"], timeout=15)
+        found = set(json.loads(out.stdout)) if out.returncode == 0 else set()
+    except (DockerError, OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+        found = set()
+    _runtimes_cache = (time.monotonic(), found)
+    return found
+
+
+def runtime_flags(*, needs_docker_networking: bool = False) -> list[str]:
+    """Runtime flags for a container that runs untrusted code (see runtimes.select)."""
+    mode = settings.sandbox_runtime
+    if mode == "docker":
+        return []
+    try:
+        return runtimes.select(mode, installed_runtimes(), needs_docker_networking=needs_docker_networking)
+    except runtimes.RuntimeUnavailable as exc:
+        raise DockerError(str(exc)) from exc
 
 
 def build_args(context: Path, dockerfile: Path, image: str, product_id: str) -> list[str]:
@@ -180,6 +211,7 @@ def run_args(
         "--security-opt", "no-new-privileges",
         "--restart", "no",
     ]  # fmt: skip
+    args += runtime_flags(needs_docker_networking=network_of is not None)
     args += _network_flags(network, network_of, ports)
     for volume, target in (volumes or {}).items():  # Docker volumes (database sockets), never host folders
         args += ["--mount", f"type=volume,source={volume},target={target}"]
@@ -208,6 +240,7 @@ def service_args(
         "--security-opt", "no-new-privileges",
         "--restart", "no",
     ]  # fmt: skip
+    args += runtime_flags(needs_docker_networking=True)  # the app joins the first database's network
     args += _network_flags(network, network_of, publish)
     for volume, target in volumes.items():
         args += ["--mount", f"type=volume,source={volume},target={target}"]
@@ -233,6 +266,25 @@ def remove_all(product_id: str) -> None:
 
 def create_volume(name: str, product_id: str) -> None:
     run(["volume", "create", "--label", f"{LABEL}={product_id}", "--label", f"{INSTANCE_LABEL}={INSTANCE}", name])
+
+
+def remove_secret_file(path: Path, attempts: int = 6, wait_s: float = 0.25) -> bool:
+    """Delete a file that held secrets. On Windows it can be locked for a moment right after Docker read it
+    (antivirus, Docker Desktop), which must not fail the build: retry, and if it is still locked, blank it so
+    nothing secret stays on disk. True if the file is gone."""
+    import time  # noqa: PLC0415
+
+    for _ in range(attempts):
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            time.sleep(wait_s)
+    try:
+        path.write_text("", encoding="utf-8")
+    except OSError:
+        pass
+    return False
 
 
 def write_env_file(path: Path, values: dict[str, str]) -> Path:
@@ -312,9 +364,82 @@ def browser_args(name: str, product_id: str, network_of: str | None) -> list[str
         "--restart", "no",
         "--interactive",  # AI journey steps arrive on stdin
     ]  # fmt: skip
+    args += runtime_flags(needs_docker_networking=network_of is not None)
     if network_of:
         args += ["--network", f"container:{network_of}"]
     return [*args, BROWSER_IMAGE, "python", "/tmp/ui_crawler.py", "/tmp/agnoguard-ui.json"]
+
+
+# Browser Use (the AI browser agent for UI journeys). Its model writes Python that runs next to the
+# browser, so everything in this container is treated as untrusted: it gets no host folders, no AI
+# key (a one-time run token instead) and a network with only one other machine on it, the gateway.
+BROWSER_USE_VERSION = "1.0.8"
+PYTHON_BASE = "python:3.12.8-slim@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0"
+BROWSER_USE_IMAGE = f"agnoguard/browser-use:{BROWSER_USE_VERSION}"
+BROWSER_USE_DOCKERFILE = (
+    f"FROM {PYTHON_BASE}\n"
+    "ENV PIP_NO_CACHE_DIR=1 PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers ANONYMIZED_TELEMETRY=false BROWSER_USE_AUTO_LOGIN=false\n"
+    f"RUN pip install browser-use=={BROWSER_USE_VERSION} playwright=={PLAYWRIGHT_VERSION} "
+    "&& playwright install --with-deps chromium "
+    "&& python -c \"import browser_use, playwright.sync_api\" "
+    "&& useradd --create-home --uid 10002 agent\n"
+)
+GATEWAY_PORT, LLM_PORT = 3128, 3129  # the gateway's web proxy and model relay, on the agent's network
+
+
+def browser_use_build_args(context: Path) -> list[str]:
+    return ["build", "--tag", BROWSER_USE_IMAGE, "--progress", "plain", str(context)]
+
+
+def create_agent_network(name: str, product_id: str) -> None:
+    run(["network", "rm", name], timeout=30)
+    out = run(["network", "create", "--internal", "--label", f"{LABEL}={product_id}", "--label", f"{INSTANCE_LABEL}={INSTANCE}", name])
+    if out.returncode != 0:
+        raise DockerError("Couldn't create the agent network")
+
+
+def gateway_args(name: str, product_id: str) -> list[str]:
+    """`docker create` for the gateway: AgnoGuard's own proxy (stdlib Python), the agent's only way out.
+    Normal network (it reaches the app and the backend's model relay); joined to the agent's network after."""
+    return [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--user", "65534:65534",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--memory", "128m", "--memory-swap", "128m",
+        "--cpus", "0.5",
+        "--pids-limit", "64",
+        "--restart", "no",
+        "--add-host", "host.docker.internal:host-gateway",
+        PYTHON_BASE, "python", "-u", "/tmp/bu_gateway.py", "/tmp/agnoguard-gw.json",
+    ]  # fmt: skip
+
+
+def agent_args(name: str, product_id: str, network: str) -> list[str]:
+    """`docker create` for Browser Use: the agent network only (the gateway is all it can reach), non-root,
+    no capabilities, no host folders, memory/CPU/process caps."""
+    return [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--network", network,
+        *runtime_flags(needs_docker_networking=True),  # it finds the gateway by name
+        "--user", "10002:10002",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--memory", "2g", "--memory-swap", "2g",
+        "--cpus", "1.5",
+        "--pids-limit", "1024",
+        "--shm-size", "512m",
+        "--restart", "no",
+        "--env", "ANONYMIZED_TELEMETRY=false",
+        "--env", "BROWSER_USE_AUTO_LOGIN=false",
+        BROWSER_USE_IMAGE, "python", "-u", "/home/agent/bu_agent.py", "/home/agent/agnoguard-bu.json",
+    ]  # fmt: skip
 
 
 # Security scanners (Phase 8). Each runs in its own throwaway container; the product's source is
@@ -328,7 +453,42 @@ SCANNER_IMAGES = {
     "zap": "ghcr.io/zaproxy/zaproxy:2.15.0",
     "hadolint": "hadolint/hadolint:v2.12.0",  # Dockerfile lint (deployment readiness); prints JSON on stdout
 }
-TRIVY_CACHE_VOLUME = "agnoguard-trivy-cache"  # vulnerability database only; never any product data
+# Hosts each network-enabled scanner may reach (HTTPS, port 443), through the egress proxy.
+# Anything else is refused. Review when a scanner version changes.
+SCANNER_EGRESS = {
+    "semgrep": ["semgrep.dev", "*.semgrep.dev"],
+    "osv-scanner": ["api.osv.dev", "osv-vulnerabilities.storage.googleapis.com"],
+    "trivy": ["ghcr.io", "*.ghcr.io", "pkg-containers.githubusercontent.com", "mirror.gcr.io"],
+}
+EGRESS_PROXY_PORT = 3128
+
+
+def egress_proxy_args(name: str, product_id: str) -> list[str]:
+    """`docker create` for the egress proxy: normal network (it reaches the internet), joined to the
+    scanner's internal network afterwards. Non-root, read-only, no capabilities, small."""
+    return [
+        "create",
+        "--name", name,
+        "--label", f"{LABEL}={product_id}",
+        "--label", f"{INSTANCE_LABEL}={INSTANCE}",
+        "--user", "65534:65534",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--memory", "128m", "--memory-swap", "128m",
+        "--cpus", "0.5",
+        "--pids-limit", "64",
+        "--restart", "no",
+        PYTHON_BASE, "python", "-u", "/tmp/egress_proxy.py", "/tmp/egress.json",
+    ]  # fmt: skip
+
+
+def proxy_env(proxy_host: str) -> list[str]:
+    """`--env` flags that point a scanner at the proxy."""
+    url = f"http://{proxy_host}:{EGRESS_PROXY_PORT}"
+    return [arg for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy") for arg in ("--env", f"{key}={url}")]
+
+
+TRIVY_CACHE_VOLUME ="agnoguard-trivy-cache"  # vulnerability database only; never any product data
 
 
 def scanner_args(
@@ -342,6 +502,8 @@ def scanner_args(
     user: str | None = None,
     memory: str = "2g",
     cap_add: tuple[str, ...] = (),
+    internal_network: str | None = None,  # an --internal network whose only way out is the egress proxy
+    proxy_host: str | None = None,
 ) -> list[str]:
     """`docker create` for one scanner: no host folders, no Docker socket, all capabilities dropped,
     memory/CPU/process caps. The image's own entrypoint runs `command`."""
@@ -365,6 +527,8 @@ def scanner_args(
         args += ["--network", "none"]
     elif network:
         args += ["--network", f"container:{network}"]
+    elif internal_network and proxy_host:
+        args += ["--network", internal_network, *proxy_env(proxy_host)]
     for volume, target in (volumes or {}).items():  # Docker volumes only, never host folders
         args += ["--mount", f"type=volume,source={volume},target={target}"]
     return [*args, image, *command]

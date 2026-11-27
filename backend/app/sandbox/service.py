@@ -1,4 +1,4 @@
-"""Sandbox lifecycle: build the image, start the container, wait for it to answer, stop it.
+﻿"""Sandbox lifecycle: build the image, start the container, wait for it to answer, stop it.
 
 The product's code runs only inside the container (see docker.run_args for the limits).
 A sandbox stops by itself after `sandbox_ttl_minutes`.
@@ -54,6 +54,40 @@ def _dir(product_id: str):
     return d
 
 
+ACTIVITY_LOG = "activity.log"
+
+
+def _note(product_id: str, text: str, *, reset: bool = False) -> None:
+    """One line in the build's activity trail: what the backend is doing, with the time.
+    Never raises: the trail is for the owner to read, the build doesn't depend on it."""
+    try:
+        path = _dir(product_id) / ACTIVITY_LOG
+        line = f"{datetime.now(UTC).isoformat(timespec='seconds')}\t{text.replace(chr(10), ' ')[:300]}\n"
+        with path.open("w" if reset else "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        log.warning("Could not write the activity trail for %s", product_id)
+
+
+def activity(product: Product) -> dict:
+    """What the build is doing right now: status, the step trail, and the live log (secrets redacted)."""
+    steps: list[dict[str, str]] = []
+    path = settings.sandbox_dir / product.id / ACTIVITY_LOG
+    if path.exists():
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
+            at, _, text = raw.partition("\t")
+            if text and (not steps or steps[-1]["text"] != text):
+                steps.append({"at": at, "text": product_secrets_redacted(product.id, text)})
+    sb = product.sandbox
+    return {
+        "status": sb.status if sb else "none",
+        "detail": sb.detail if sb else None,
+        "recipe": sb.recipe if sb else None,
+        "steps": steps,
+        "log": logs(product),
+    }
+
+
 def running_url(product: Product) -> str | None:
     sb = product.sandbox
     return sb.url if sb and sb.status == "running" and sb.url else None
@@ -76,6 +110,7 @@ def start(db: Session, product: Product, user_id: str) -> Sandbox:
         db.add(sb)
     sb.status, sb.detail, sb.url, sb.container, sb.started_at, sb.expires_at = "building", "Queued", None, None, None, None
     db.commit()
+    _note(product.id, "Queued", reset=True)
     job = enqueue(db, "sandbox.up", user_id, product.id)
     sb.job_id = job.id
     db.commit()
@@ -236,6 +271,7 @@ def product_secrets_redacted(product_id: str, text: str) -> str:
 def _set(db: Session, sb: Sandbox, status: str, detail: str | None) -> None:
     sb.status, sb.detail = status, detail
     db.commit()
+    _note(sb.product_id, detail or status.capitalize())
     if status == "failed":
         _explain(db, sb)
 
@@ -338,6 +374,11 @@ def _bring_up(db: Session, job: Job) -> None:
     sb = product.sandbox if product else None
     if product is None or sb is None or sb.status not in ACTIVE:
         return
+    try:  # a required runtime that is missing must fail now, not after a long build
+        docker.runtime_flags()
+    except docker.DockerError as exc:
+        _set(db, sb, "failed", str(exc))
+        return
     work = _dir(product.id)
     root = workspace.product_dir(product.id) / (product.source_root or "")
 
@@ -351,6 +392,7 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", str(exc))
             return
         sb.recipe = recipe.kind
+        _note(product.id, f"Recipe: {recipe.kind}" + (f" · databases: {', '.join(SERVICE_LABELS[s.kind] for s in recipe.services)}" if recipe.services else ""))
         context = root / recipe.subdir if recipe.subdir else root  # the app's own folder
         if recipe.dockerfile is not None:
             dockerfile = work / "Dockerfile"
@@ -379,6 +421,7 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", "Build took too long")
             return
         if result.exit_code == 0:
+            _note(product.id, "Image built")
             break
         if legacy or recipe.kind != "python" or not _needs_legacy(work / "build.log"):
             _set(db, sb, "failed", "Build failed · see logs" + (" (also in compatibility mode)" if legacy else ""))
@@ -419,7 +462,7 @@ def _bring_up(db: Session, job: Job) -> None:
         out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file, network_of=holder, volumes=volumes, network=network))
     finally:
         if env_file:
-            env_file.unlink(missing_ok=True)  # the container has its copy; don't keep secrets on disk
+            docker.remove_secret_file(env_file)  # the container has its copy; don't keep secrets on disk (a brief lock is retried)
     if out.returncode != 0:
         (work / "app.log").write_text(out.stderr, encoding="utf-8")
         docker.remove_all(product.id)
@@ -438,6 +481,7 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", "Couldn't open the app's port")
             return
 
+    _note(product.id, "Waiting for the app to answer")
     url = _wait_healthy(name, recipe.ports, job.id, ports_of=relay or holder)
     if not _still_wanted(product.id):
         _abandon(product.id)

@@ -22,7 +22,7 @@ export function Skeleton({ className }: { className?: string }) {
 interface EmptyStateProps {
   icon: LucideIcon;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }
@@ -34,7 +34,7 @@ export function EmptyState({ icon: Icon, title, description, action, className }
         <Icon className="h-5 w-5 text-muted-foreground" aria-hidden />
       </span>
       <h3 className="text-sm font-semibold">{title}</h3>
-      <div className="mt-1 max-w-md text-sm text-muted-foreground">{description}</div>
+      {description ? <div className="mt-1 max-w-md text-sm text-muted-foreground">{description}</div> : null}
       {action ? <div className="mt-4">{action}</div> : null}
     </div>
   );

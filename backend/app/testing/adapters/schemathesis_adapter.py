@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import evidence
 from ..redact import redact
+from . import api_chain
 from .base import AdapterOutcome, ResultData, RunContext, run_process, tool_env, venv_executable
 
 TOOL = "schemathesis"
@@ -44,6 +45,8 @@ class ApiTestOptions(BaseModel):
     spec_path: str | None = Field(None, max_length=300, alias="specPath")
     spec_url: str | None = Field(None, max_length=500, alias="specUrl")
     seed: int | None = Field(None, ge=0, le=2**31)
+    # Read-only: follow an id from a list to its item (API Action Agent). Never sends data.
+    chain_calls: bool = Field(True, alias="chainCalls")
 
     model_config = {"populate_by_name": True}
 
@@ -168,6 +171,17 @@ class SchemathesisAdapter:
             return outcome("error", detail, artifacts=artifacts, summary=reproduce, results=[ResultData("Schemathesis run", "error", error=redact(tail))])
 
         results, summary = parse_reports(reports["json"], reports["junit"])
+        if opts.chain_calls:
+            spec_doc = api_chain.load_spec(location, is_file, opts.request_timeout, ctx.headers)
+            chains = api_chain.find_chains(spec_doc) if spec_doc else []
+            if chains:
+                with httpx.Client(headers=ctx.headers, timeout=min(opts.request_timeout, 10), follow_redirects=False) as client:
+                    linked = api_chain.run_chains(client, ctx.target_url.rstrip("/"), chains)
+                results += linked
+                for key, status in (("passed", "passed"), ("failed", "failed"), ("errors", "error")):
+                    summary[key] = sum(r.status == status for r in results)
+                summary["chainsTotal"] = len(linked)
+                summary["chainsFailed"] = sum(r.status == "failed" for r in linked)
         summary.update(reproduce)
         return outcome("completed", None, results=results, summary=summary, artifacts=artifacts)
 

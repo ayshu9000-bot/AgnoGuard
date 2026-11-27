@@ -1,8 +1,8 @@
-# Workflows
+﻿# Workflows
 
 A workflow sets the order of an assessment's checks, which are on, and simple conditions. The orchestrator follows it. The verdict is still fixed rules ([reports.md](reports.md)).
 
-Code: `backend/app/workflows.py`. Edited in Agent Studio → **Pipeline** ([agent-studio.md](agent-studio.md)). Stored on the assessment (`assessments.workflow`); empty means the default.
+Code: `backend/app/workflows.py`. Edited in Agent Studio → **Workflow** (a flow canvas) ([agent-studio.md](agent-studio.md)). Stored on the assessment (`assessments.workflow`); empty means the default.
 
 ## A step
 
@@ -18,6 +18,19 @@ Code: `backend/app/workflows.py`. Edited in Agent Studio → **Pipeline** ([agen
 | `runIf` | `after`: a check above it, and on. `result`: `passed`, or `not-passed` (failed, incomplete, errored or cancelled) |
 
 No other fields. No commands, no code. Unknown fields are refused.
+
+## Layouts
+
+Buttons above the steps in the Workflow tab fill the canvas with a ready-made layout. Nothing is saved until you press Save.
+
+| Layout | Result |
+|---|---|
+| Standard | Default order, all on, no conditions |
+| Quick | API and Security on; the rest off |
+| Security first | Security on top, then the default order |
+| Stop early | Each check runs only if the one before it passed |
+
+Checks that already ran stay on. Step options are kept. Code: `frontend/src/features/agent-studio/pipeline.ts` (`applyPreset`, 3 tests).
 
 ## Rules
 

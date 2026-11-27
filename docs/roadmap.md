@@ -1,4 +1,4 @@
-# Roadmap
+﻿# Roadmap
 
 Each phase ends with a real run; nothing is marked done from mocks. The shared planning doc with the full detail per phase: https://claude.ai/artifact/CtJn8mm5xGxyJdC77muJDz
 
@@ -27,7 +27,7 @@ Stay on this PC (no server, no cloud). Order matters: each step ends with a real
 | P1 | **Keep it running:** daily database backup (keep 7), a health check, logs to a file, free-disk warning, start with Windows | A PC app must survive restarts and a full disk. C: is at 3 GB | In progress |
 | P2 | **Email the report** (Phase 12) | The flow isn't finished until the owner gets the report | Needs your email service choice |
 | P3 | **Workflows:** define the pipeline as steps you can edit (see below), run by the orchestrator | The "n8n-like" part | Done: [workflows.md](workflows.md) |
-| P4 | **Agent Studio on real data:** agent list, Pipeline editor, real Live Execution | Usable by non-developers | Done: [agent-studio.md](agent-studio.md). Still a draft tool: the canvas Workflow Builder (can't run). Next: make the canvas produce a real workflow |
+| P4 | **Agent Studio on real data:** agent list, Pipeline editor, real Live Execution | Usable by non-developers | Done: [agent-studio.md](agent-studio.md). The canvas Workflow Builder was removed (it ran nothing) |
 | P5 | **Recurring runs + "Update source"** (fetch the latest commit; run weekly) | Production means continuous, not once | After P3 |
 | P6 | **Fix as a diff** (AI proposes a patch you review; the scanner must confirm it's gone) | Turns findings into action | After P5 |
 | P7 | **Final hardening:** end-to-end test, load test of AgnoGuard itself, security review, two-factor sign-in | Phase 13 | Last |
@@ -63,3 +63,4 @@ See [ai-agents.md](ai-agents.md) for the agents worth adding and the order.
 ## Known follow-ups
 
 - Compose-based apps (several services).
+

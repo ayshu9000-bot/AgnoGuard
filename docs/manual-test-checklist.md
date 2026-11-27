@@ -1,4 +1,4 @@
-# Manual test checklist
+﻿# Manual test checklist
 
 What to try by hand before relying on AgnoGuard. Tick each line. Anything that doesn't match, note the step and what you saw.
 
@@ -126,7 +126,9 @@ Prerequisites: Docker Desktop running, backend and frontend started ([developmen
 - [ ] **Agents** tab: 5 built agents and 6 planned ones ("Like Amazon Q Developer", …); planned cards are dashed and say Planned
 - [ ] Without an AI key the AI agents say "Needs an AI key"; Orchestrator and Policy Engine stay Idle
 - [ ] During a plan or a run the matching agent shows Running, with what it does and the product
-- [ ] **Pipeline** tab: pick a product; move a check, turn one off, add "If API passed"; Save; the Assessment card shows the change
+- [ ] **Agents** tab: search, category and status filters narrow the list and stay in the address; click a card: details open on the right (full screen on a phone, with Back); a planned agent says Planned; as admin, **Configuration**: edit shows Unsaved changes, Cancel discards, a bad value shows its limit and turns Save off, Save then reload keeps the values, turning an agent off shows Disabled / Turned off; as tester or viewer there is no Configuration tab
+- [ ] **Runs** tab: planned and disabled agents are listed but can't be picked; starting with an empty required field is refused; a double click on Start makes one run; the run shows Running, then Failed with its code if the model can't be reached (or Completed with a plan); Cancel stops it and it stays Cancelled; history filters by agent and status; a viewer sees history but no Start form
+- [ ] **Workflow** tab: pick a product; drag the green dot of API to Performance; turn Security off in the side panel; Save; the Assessment card shows the change; delete the line and Save again
 - [ ] A check that already ran can't be turned off; moving a check above its condition clears the condition
 - [ ] A check turned off or with an unmet condition shows Skipped with the reason; the report lists it as Not applicable
 - [ ] **Live** link: nodes and tool calls appear while a run goes; findings show with severity; the verdict at the end; the stream stops by itself

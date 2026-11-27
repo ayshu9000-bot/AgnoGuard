@@ -1,4 +1,4 @@
-# API contract
+﻿# API contract
 
 Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Interactive docs: `http://127.0.0.1:8000/docs`.
 
@@ -24,7 +24,7 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 | `GET /me` | Signed-in user: `id`, `displayName`, `email`, `roles` (`["admin"]`, `["tester"]` or `["viewer"]`) |
 | `GET /platform/status` | `items`: API, database, worker, AI model, sandbox (Docker) health |
 | `GET /assessments` | Recent assessments (Overview shape: `assessmentType`, `status`, `verdict`) |
-| `GET /findings` | Empty list until the findings page exists |
+| `GET /findings` | Optional `?productId=`. Open findings with proof fields (`description`, `expected`, `actual`, `reproduction`, `runId`): the failed results of each product's latest finished run of each check, worst first (max 50, with `total`). A newer clean run removes them |
 
 ## Products
 
@@ -41,6 +41,15 @@ Base URL: `/api/v1` (the frontend proxies it to `http://127.0.0.1:8000`). Intera
 | `POST /products/{id}/sandbox` | – | `Product` (409 if Docker unavailable, source not ready or already building) |
 | `DELETE /products/{id}/sandbox` | – | `Product` |
 | `GET /products/{id}/sandbox/logs` | – | plain text |
+| `GET /agents/{id}` | – | `{ id, name, category, summary, rule, built, runnable, uses_ai, inspired_by, supported_tools, input_schema }`. `runnable`: built and implemented. `input_schema`: JSON schema, or null |
+| `POST /agents/{id}/runs` | `{ product_id?, params }` + header `Idempotency-Key` (≤128) | `{ run_id, status: "queued" }` (202), or the same run with `idempotent: true`. 400 planned, 404 unknown, 409 no implementation or disabled, 422 invalid input (`detail: [{ field, message }]`), 429 too many active runs. Testers and admins |
+| `GET /agent-runs?agent_id=&product_id=&status=&limit=&offset=` | – | `{ items, total }`, newest first. Each: `id, agent_id, agent_name, product_id, product_name, status, status_detail, summary, error_code, error, created_at, started_at, finished_at, duration_ms` |
+| `GET /agent-runs/{id}` | – | the row plus `can_cancel, input, output, provider, model, prompt_tokens, completion_tokens, total_cost_usd, evaluation`. Secrets removed |
+| `GET /agent-runs/{id}/tools` | – | `{ items: [{ id, tool_name, arguments, output, status, error, duration_ms, executed_at }] }` |
+| `POST /agent-runs/{id}/cancel` | – | `{ status: "cancelled" }`, or the final state with a message if it had already finished. Testers and admins |
+| `GET /agents/{id}/config?product_id=` | – | **Admin only.** Saved config or the defaults with `saved: false`: `{ agent_id, product_id, saved, enabled, provider_override, model_override, temperature, max_tokens, timeout_s, parameters, updated_at }` (snake_case). 404 for an unknown agent or product |
+| `PUT /agents/{id}/config?product_id=` | `{ enabled, provider_override: "anthropic"\|"openrouter"\|null, model_override (≤150), temperature 0–2\|null, max_tokens 256–8192, timeout_s 10–900, parameters }` | **Admin only.** The saved config plus `status: "ok"`. 422 for a value out of range. Audited (`agent.config`) |
+| `GET /products/{id}/sandbox/activity` | – | `{ status, detail, recipe, steps: [{ at, text }], log }`. The live view of a build. Not cached |
 | `DELETE /products/{id}` | – | 204 (409 while processing or while a test runs) |
 
 `checks` values: `ui`, `api`, `performance`, `security`, `deployment`. `environment`: `development`, `staging`, `production`. `riskTier`: `tier_1`, `tier_2`, `tier_3`.
@@ -95,6 +104,7 @@ Environment variables for the app (`scope: "app"`) and headers sent with every t
 | `POST /plans/{id}/cancel` | | `Plan` (stops or discards) |
 | `POST /products/{id}/test-runs` | `{ capability: "ui" \| "api" \| "performance" \| "security" \| "deployment", options: {...}, approved: bool }` | `TestRun` (201) |
 | `GET /products/{id}/test-runs` | – | latest 50 |
+| `GET /test-runs?capability=` | – | latest 100 across products, each with `productName`. Optional one check |
 | `GET /test-runs/{id}` | – | `TestRun` + `results[]` |
 | `POST /test-runs/{id}/cancel` | – | `TestRun` |
 | `GET /test-runs/{id}/artifacts/{name}` | – | file download |

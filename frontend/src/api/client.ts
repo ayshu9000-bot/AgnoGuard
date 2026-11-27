@@ -1,4 +1,4 @@
-import { env } from '@/config/env';
+﻿import { env } from '@/config/env';
 import { ApiError, BackendNotConfiguredError, NetworkError } from './errors';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -10,6 +10,8 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** 'text' returns the body as a plain string (e.g. logs). */
   responseType?: 'json' | 'text';
+  /** Extra request headers, e.g. Idempotency-Key. */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -22,7 +24,8 @@ interface RequestOptions {
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const url = apiUrl(path);
   const isForm = options.body instanceof FormData;
-  const hasJson = options.body !== undefined && !isForm;
+  const isString = typeof options.body === 'string';
+  const hasBody = options.body !== undefined;
 
   let response: Response;
   try {
@@ -33,9 +36,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       headers: {
         Accept: 'application/json',
         'X-AgnoGuard-Client': 'web',
-        ...(hasJson ? { 'Content-Type': 'application/json' } : {}),
+        ...options.headers,
+        ...(hasBody && !isForm ? { 'Content-Type': 'application/json' } : {}),
       },
-      body: isForm ? (options.body as FormData) : hasJson ? JSON.stringify(options.body) : undefined,
+      body: isForm
+        ? (options.body as FormData)
+        : isString
+          ? (options.body as string)
+          : hasBody
+            ? JSON.stringify(options.body)
+            : undefined,
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;

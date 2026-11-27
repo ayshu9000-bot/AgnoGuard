@@ -387,8 +387,12 @@ def journey_results(records: list[dict[str, Any]], shots: dict[str, dict[str, An
             status=status,
             severity=severity,
             code=code,
-            description=f"Goal: {rec['goal']}\n{outcome}" + (f" {note}" if note and rec["end"] != "done" else ""),
-            expected="The goal is reached without HTTP errors, JavaScript errors or failed requests to the app",
+            description=f"Goal: {rec['goal']}\n{outcome}" + (f" {note}" if note and (rec["end"] != "done" or rec.get("engine") == "browser-use") else ""),
+            expected=(
+                "The goal is reached, and the app answers every request without a server error"
+                if rec.get("engine") == "browser-use"
+                else "The goal is reached without HTTP errors, JavaScript errors or failed requests to the app"
+            ),
             actual="; ".join(p["text"] for p in problems[:3]) if problems else outcome,
             reproduction=f"Start at {rec['startPath']}\n" + "\n".join(steps),
             error="\n".join(lines) or None,

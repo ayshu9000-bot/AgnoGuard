@@ -239,6 +239,9 @@ def _plan_hook(db: Session, run: TestRun) -> None:
     from .. import planner  # late import: the planner starts runs through this module
 
     planner.on_run_finished_safely(db, run)
+    from ..orchestration import resume as _orchestrator  # late import: avoid cycles
+
+    _orchestrator.on_test_run_finished_safely(db, run)
 
 
 @handler("testing.run")

@@ -63,7 +63,7 @@ Most planned features are built (phases 1–11 of 13). The parts that are built 
 | Semgrep, OSV-Scanner and Trivy containers need the internet (rules and databases) | Only package names and versions leave the machine, but egress is open |
 | Sandbox port is reachable by any program on the same machine | Fine on a personal PC, not on a shared server |
 | Polling every 1.5–2 s, no live push | Wasteful with many open pages |
-| No monitoring, metrics or alerting | Failures are only visible in the UI and logs |
+| Prometheus `/metrics` and OpenTelemetry tracing exist; no dashboards or alerting | Failures are only noticed in the UI and logs. Full list: [gaps-and-limitations.md](gaps-and-limitations.md) |
 | In Git with a CI workflow, but not pushed to GitHub yet | CI hasn't run on GitHub; no shared history or review |
 | Windows-focused start scripts and paths | Linux server deployment not tried |
 | Overview, Agent Studio and some menu items are partly placeholders ("Soon") | Unfinished screens are visible to users |

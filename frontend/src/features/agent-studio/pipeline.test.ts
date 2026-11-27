@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CheckKey, WorkflowStep } from '@/types/domain';
-import { clean, signature, toDraft, toInput } from './pipeline';
+import { applyPreset, clean, signature, toDraft, toInput } from './pipeline';
 
 const step = (capability: CheckKey, over: Partial<WorkflowStep> = {}): WorkflowStep => ({
   capability,
@@ -35,6 +35,28 @@ describe('pipeline editor rules', () => {
   it('locks checks that already ran, and only those', () => {
     const d = toDraft([step('api', { state: 'done' }), step('ui', { state: 'running' }), step('performance', { state: 'ready' }), step('security', { state: 'skipped' })]);
     expect(d.map((s) => s.locked)).toEqual([true, true, false, false]);
+  });
+
+  const all = () => toDraft((['performance', 'security', 'api', 'ui', 'deployment'] as CheckKey[]).map((c) => step(c)));
+
+  it('presets: standard restores the default order, all on, no conditions', () => {
+    const d = applyPreset(all(), 'default');
+    expect(d.map((s) => s.capability)).toEqual(['api', 'ui', 'performance', 'deployment', 'security']);
+    expect(d.every((s) => s.enabled && !s.runIf)).toBe(true);
+  });
+
+  it('presets: quick keeps only API and Security, but never turns off a check that ran', () => {
+    const base = toDraft([step('api'), step('ui', { state: 'done' }), step('performance'), step('deployment'), step('security')]);
+    const d = applyPreset(base, 'quick');
+    expect(d.filter((s) => s.enabled).map((s) => s.capability)).toEqual(['api', 'ui', 'security']);
+  });
+
+  it('presets: security first, and stop early chains each check to the one before', () => {
+    expect(applyPreset(all(), 'security-first')[0].capability).toBe('security');
+    const d = applyPreset(all(), 'stop-early');
+    expect(d[0].runIf).toBeNull();
+    expect(d[1].runIf).toEqual({ after: 'api', result: 'passed' });
+    expect(d[4].runIf).toEqual({ after: 'deployment', result: 'passed' });
   });
 
   it('sends only what the backend accepts', () => {

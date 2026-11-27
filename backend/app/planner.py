@@ -28,8 +28,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import ai_client, ai_settings, audit
+from .agent_platform import runtime as agent_runtime
+from .db import SessionLocal
 from .jobs import enqueue, handler
-from .models import Job, Product, TestPlan, TestRun
+from .models import AgentRun, Job, Product, TestPlan, TestRun
 from .products.service import capabilities
 from .security import User
 from .testing.redact import redact
@@ -179,6 +181,25 @@ def build_plan(raw: _PlanIn, product: Product) -> tuple[str, list[dict[str, Any]
     return raw.summary or "Testing plan", items, not_planned
 
 
+def plan_from_items(summary: str, items: list[dict[str, Any]], not_planned: list[dict[str, Any]], product: Product) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """build_plan() for proposal items a caller already checked (the Testing Agent's strict reply
+    schema). One implementation: the same allow-list, option models, limits and ordering."""
+    raw = _PlanIn(
+        summary=summary,
+        items=[
+            _ItemIn(
+                capability=str(i.get("capability") or ""),
+                title=str(i.get("title") or ""),
+                why=str(i.get("why") or ""),
+                settings=i.get("settings") if isinstance(i.get("settings"), dict) else {},
+            )
+            for i in items
+        ],
+        notPlanned=[_NotPlannedIn(what=str(n.get("what") or ""), why=str(n.get("why") or "")) for n in not_planned],
+    )
+    return build_plan(raw, product)
+
+
 # ── Lifecycle ────────────────────────────────────────────────────────────────
 def latest(db: Session, product_id: str) -> TestPlan | None:
     return db.scalars(select(TestPlan).where(TestPlan.product_id == product_id).order_by(TestPlan.created_at.desc()).limit(1)).first()
@@ -310,6 +331,38 @@ def cancel(db: Session, plan: TestPlan) -> None:
                 cancel_run(db, run)
     plan.items, plan.status = items, "cancelled"
     db.commit()
+
+
+def sync_agent_run(run_id: str) -> None:
+    """A completed Testing Agent run becomes a real plan — 'ready' to approve and run, or 'failed'
+    with the reason — in the same states plan.draft produces. Called by the agent runtime."""
+    with SessionLocal() as db:
+        run = db.get(AgentRun, run_id)
+        if run is None or run.agent_id != "testing-agent" or run.status != "completed" or not run.product_id:
+            return
+        product = db.get(Product, run.product_id)
+        if product is None or product.status != "ready":
+            return
+        out = run.output_payload or {}
+        items = [i for i in out.get("items") or [] if isinstance(i, dict)]
+        not_planned = [n for n in out.get("not_planned") or [] if isinstance(n, dict) and n.get("what")]
+        plan = TestPlan(
+            product_id=product.id,
+            request=((run.input_payload or {}).get("request") or "")[:1000],
+            status="ready" if items else "failed",
+            summary=(out.get("summary") or "")[:1000] or None,
+            items=items,
+            not_planned=not_planned,
+            error=None if items else "None of AgnoGuard's checks fit this request. See what can't be tested below.",
+            model=run.model,
+            owner_id=run.owner_id,
+        )
+        db.add(plan)
+        db.commit()
+
+
+# A finished Testing Agent run (agent_platform) becomes a plan through the normal lifecycle.
+agent_runtime.register_finished_hook("testing-agent", sync_agent_run)
 
 
 def out(plan: TestPlan | None) -> dict[str, Any] | None:

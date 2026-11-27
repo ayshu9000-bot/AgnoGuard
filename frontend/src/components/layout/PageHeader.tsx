@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Space, Typography } from 'antd';
 
 interface PageHeaderProps {
   title: string;
@@ -11,13 +12,19 @@ export function PageHeader({ title, description, badge, actions }: PageHeaderPro
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <Space align="center" wrap size="small">
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {title}
+          </Typography.Title>
           {badge}
-        </div>
-        {description ? <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
+        </Space>
+        {description ? (
+          <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', maxWidth: 672 }}>
+            {description}
+          </Typography.Paragraph>
+        ) : null}
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? <Space size="small">{actions}</Space> : null}
     </div>
   );
 }

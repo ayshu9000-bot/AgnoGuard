@@ -69,3 +69,8 @@ Evidence (redacted, with SHA-256): JSON report, JUnit XML, NDJSON request/respon
 ## Verified
 
 Against the deliberately buggy test API (`backend/tests/targets/buggy_api.py`) running in a real Docker sandbox: 526 requests over 4 operations, found the 500 crash on `GET /items/{item_id}` (critical) and the schema violation on `GET /users/{user_id}` (high).
+
+## Linked calls
+
+After Schemathesis, the API Action Agent (`backend/app/testing/adapters/api_chain.py`) follows links in the spec: `GET /x` then `GET /x/{id}` with a real id from the list. Failed: item not found, or the item has another id. Skipped: empty list. GET only, no body, at most 10 pairs. Fixed code, no AI. Turn off with option `chainCalls: false`. Results appear with the other API results; the summary adds `chainsTotal` and `chainsFailed`. 7 tests (`tests/test_api_chain.py`). Not built: create then delete chains (will need approval).
+

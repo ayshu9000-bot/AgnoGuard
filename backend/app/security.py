@@ -39,6 +39,7 @@ class User:
     roles: list[str] = field(default_factory=list)
     email: str | None = None
     organization_name: str | None = None
+    organization_id: str = "org_default"
 
     @property
     def role(self) -> str:
@@ -180,7 +181,15 @@ def session_user(db: Session, token: str | None):
 
 
 def to_identity(row) -> User:
-    return User(id=row.id, display_name=row.name, roles=[row.role], email=row.email, organization_name="AgnoGuard")
+    org_id = getattr(row, "organization_id", None) or "org_default"
+    return User(
+        id=row.id,
+        display_name=row.name,
+        roles=[row.role],
+        email=row.email,
+        organization_name=getattr(row, "organization_name", "AgnoGuard"),
+        organization_id=org_id,
+    )
 
 
 def signed_in_user(request: Request, db: Session = Depends(get_db)) -> User:

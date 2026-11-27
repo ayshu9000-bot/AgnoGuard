@@ -86,7 +86,7 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
     const done = (product: { id: string } | void) => {
       reset();
       onOpenChange(false);
-      if (product) navigate(`/products/${product.id}`);
+      if (product) navigate(`/products/${product.id}?ask=1`);
     };
     const assessment = { checks: KIND_CHECKS[kind], ownerEmail: ownerEmail.trim() };
     if (source === 'zip' && file) {

@@ -1,4 +1,4 @@
-import { ShieldCheck } from 'lucide-react';
+﻿import { ShieldCheck } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { Sourced } from '@/api/services';
 import { QueryState } from '@/components/shared/QueryState';
@@ -21,7 +21,7 @@ function visible(items: Finding[], productId: string | null) {
 export function RecentFindings({ query, productId }: { query: UseQueryResult<Sourced<FindingsPage>, Error>; productId: string | null }) {
   return (
     <Card className="flex flex-col">
-      <CardHeader title="Open findings" description="Highest-severity unresolved findings first." />
+      <CardHeader title="Open findings" />
       <QueryState
         query={query}
         isEmpty={(page) => visible(page.items, productId).length === 0}
@@ -29,7 +29,6 @@ export function RecentFindings({ query, productId }: { query: UseQueryResult<Sou
           <EmptyState
             icon={ShieldCheck}
             title="No open findings"
-            description="Findings from testing and security tools will be listed here, ordered by severity."
           />
         }
       >

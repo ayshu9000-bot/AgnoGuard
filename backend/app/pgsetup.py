@@ -73,6 +73,8 @@ def create_args(env_file: Path) -> list[str]:
         "--mount", f"type=volume,source={VOLUME},target=/var/lib/postgresql/data",
         "--env-file", str(env_file),
         "--memory", "1g", "--memory-swap", "1g",
+        "--cpus", "2.0",
+        "--pids-limit", "512",
         "--cap-drop", "ALL",
         "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
         "--security-opt", "no-new-privileges",
