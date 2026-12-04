@@ -33,7 +33,7 @@ from .testing.redact import redact
 log = logging.getLogger("agnoguard.explain")
 
 MAX_LOG_CHARS = 8000
-TIMEOUT_S = 60.0
+TIMEOUT_S = 20.0
 
 SYSTEM = """You help software owners understand why AgnoGuard could not build or start their app.
 AgnoGuard builds the owner's repository into a Docker image (using the repo's Dockerfile or one it generates) and runs it to test it.
@@ -71,6 +71,8 @@ def _log_tail(product: Product) -> str:
             parts.append(f"--- {name} ---\n" + path.read_text(encoding="utf-8", errors="replace")[-MAX_LOG_CHARS:])
     from .sandbox.service import product_secrets_redacted  # late import: sandbox imports this module
 
+    if product.sandbox and product.sandbox.detail:  # AgnoGuard's own verdict (e.g. "Build took too long") is not in the log
+        parts.append(f"--- status ---\n{product.sandbox.detail}")
     return product_secrets_redacted(product.id, redact("\n".join(parts), limit=MAX_LOG_CHARS * 2) or "")
 
 
@@ -106,15 +108,33 @@ def _parse(text: str) -> ExplanationContent:
     return ExplanationContent.model_validate(data)
 
 
-def ask_model(prompt: str) -> tuple[str, str]:
+def ask_model(prompt: str, system: str = SYSTEM) -> tuple[str, str]:
     """Returns (reply text, model used). Raises on any failure."""
-    return ai_client.chat(SYSTEM, prompt, max_tokens=1024, timeout_s=TIMEOUT_S)
+    return ai_client.chat(system, prompt, max_tokens=380, timeout_s=TIMEOUT_S)
 
 
 # ── Built-in log reader (no AI) ──────────────────────────────────────────────
 # Used when the AI model can't answer (no key, no credit, provider down). Known failure patterns,
 # matched against the log; the evidence is the real log line. Labelled "Built-in rules" in the UI.
 _RULES: list[tuple[re.Pattern[str], dict[str, Any]]] = [
+    (re.compile(r"Build took too long", re.I), {
+        "title": "The build ran out of time",
+        "cause": "The build did not finish within AgnoGuard's build time limit (AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S). Large package installs or slow file steps can take longer on this PC; this is not necessarily an error in the app.",
+        "fix": ["Raise AGNOGUARD_SANDBOX_BUILD_TIMEOUT_S in backend/.env (for example 1800) and restart AgnoGuard, then build again: downloaded layers are cached, so the retry is faster.", "Keep node_modules, build and dist folders out of the upload."],
+        "owner": "both",
+    }),
+    (re.compile(r"no space left on device", re.I), {
+        "title": "The disk is full",
+        "cause": "Docker ran out of disk space while building.",
+        "fix": ["Free disk space on the drive Docker uses (Docker Desktop > Troubleshoot > Clean / Purge data, or docker system prune).", "Then build again."],
+        "owner": "agnoguard",
+    }),
+    (re.compile(r"pull access denied|manifest unknown|failed to resolve source metadata", re.I), {
+        "title": "A base image couldn't be downloaded",
+        "cause": "Docker couldn't download an image the build needs: the name or tag may not exist, or the internet or Docker Hub isn't reachable.",
+        "fix": ["Check this PC's internet connection and that Docker Desktop is signed in if the image is private.", "If the project has its own Dockerfile, check the image name and tag in its FROM line."],
+        "owner": "both",
+    }),
     (re.compile(r"ERESOLVE|could not resolve dependency|conflicting peer dependency", re.I), {
         "title": "npm can't resolve package versions",
         "cause": "Two packages in package.json need incompatible versions of a shared package (a peer dependency conflict), so npm install stopped.",
@@ -260,3 +280,108 @@ def out(exp: Explanation | None) -> dict[str, Any] | None:
     if exp is None:
         return None
     return {"status": exp.status, "content": exp.content, "error": exp.error, "model": exp.model}
+
+
+# ── Upload problems (before any build) ───────────────────────────────────────
+# When the uploaded source can't be built or tested at all (empty, no code, nothing to run, a
+# damaged package), the AI model explains it from the facts the source check found.
+SYSTEM_INTAKE = """You help software owners understand why AgnoGuard can't build or test what they uploaded.
+AgnoGuard takes a .zip, a GitHub repository, or a mobile package (.apk, .aab, .ipa). It analyses the files, builds web apps
+into a Docker sandbox to test them, and tests mobile apps from their package or source.
+You get the problems AgnoGuard's source check found and what discovery saw (top-level files, languages, frameworks).
+Explain to the owner, who may not be technical, what is wrong with the upload and exactly what to upload instead.
+
+Reply with JSON only, no other text:
+{
+  "title": "the problem in under 12 words",
+  "cause": "1-3 plain sentences: what is wrong with the upload",
+  "evidence": "the file names or fact that show it",
+  "fix": ["concrete step", "..."],
+  "owner": "repo" or "agnoguard" or "both"
+}
+"owner": "repo" when the owner must upload something different or change their project; "agnoguard" when the upload is fine
+but AgnoGuard doesn't support it; "both" when either could solve it. Use only the facts given. Max 4 fix steps."""
+
+_INTAKE_FIX: dict[str, list[str]] = {
+    "empty": ["Zip the project folder itself (not an empty folder) and upload it again."],
+    "nested-archive": ["Upload the inner archive directly, or unzip it and zip the project folder.", "For a mobile app, upload the .apk / .aab / .ipa file itself."],
+    "no-source": ["Upload the app's source code (with its package.json, requirements.txt, pom.xml, build.gradle, pubspec.yaml ...).", "For a mobile app, upload the .apk / .aab / .ipa file itself or zip the project folder."],
+    "nothing-to-run": ["If this is a web app, add a Dockerfile or a start command (e.g. \"start\" in package.json).", "If it is a library, only the security scan applies: that is expected."],
+    "too-many-files": ["Remove node_modules, build/, dist/ and other generated folders before zipping."],
+    "intake-failed": ["Check the file opens on your computer, then upload it again.", "If it was downloaded or copied, get a fresh copy: a damaged transfer corrupts packages."],
+}
+
+
+def build_intake_input(product: Product) -> str:
+    d = product.discovery or {}
+    facts = {
+        "uploadedAs": product.source_type,
+        "status": product.status,
+        "statusDetail": product.status_detail,
+        "appType": d.get("applicationType"),
+        "fileCount": d.get("fileCount"),
+        "topLevel": [e for e in d.get("folderTree", []) if e.count("/") <= 1][:30],
+        "languages": [lang["name"] for lang in d.get("languages", [])][:5],
+        "frameworks": d.get("frameworks", []),
+        "startCommands": [s["command"] for s in d.get("startCommands", [])][:5],
+        "containerFiles": d.get("containerFiles", [])[:5],
+        "problemsFound": d.get("sourceIssues") or [],
+    }
+    return "Facts about the upload:\n" + (redact(json.dumps(facts, separators=(",", ":")), limit=2000) or "")
+
+
+def explain_intake_from_rules(product: Product) -> ExplanationContent:
+    """Built-in explanation from the source check's own findings (no AI)."""
+    issues = (product.discovery or {}).get("sourceIssues") or []
+    if not issues and product.status == "failed":
+        from .products.source_check import failure_issue
+
+        issues = [failure_issue(product.status_detail or "Unknown error")]
+    first = issues[0] if issues else {"code": "", "title": "No problem found", "detail": "The source check found nothing wrong."}
+    return ExplanationContent(
+        title=first["title"][:200],
+        cause=first["detail"][:1200],
+        evidence="; ".join(i["title"] for i in issues[1:4]) or None,
+        fix=_INTAKE_FIX.get(first["code"], ["Check what was uploaded and try again."]),
+        owner="repo",
+    )
+
+
+def request_intake(db: Session, product: Product, user_id: str, force: bool = False) -> Explanation | None:
+    """Queue an explanation of the upload's problems. Reuses a stored one for the same facts."""
+    # Always on when there is a problem: the owner can't act on an upload problem without knowing it.
+    # No AI key -> the built-in rules write the explanation from the same facts.
+    has_problem = bool((product.discovery or {}).get("sourceIssues")) or product.status == "failed"
+    if not has_problem:
+        return None
+    fingerprint = hashlib.sha256(build_intake_input(product).encode()).hexdigest()
+    current = latest(db, product.id, "intake")
+    if current and current.fingerprint == fingerprint and current.status in ("pending", "done") and not force:
+        return current
+    exp = Explanation(product_id=product.id, subject="intake", fingerprint=fingerprint, status="pending")
+    db.add(exp)
+    db.commit()
+    enqueue(db, "explain.intake", user_id, product.id, {"explanationId": exp.id})
+    return exp
+
+
+@handler("explain.intake")
+def run_intake_explanation(db: Session, job: Job) -> None:
+    exp = db.get(Explanation, job.payload["explanationId"])
+    product = db.get(Product, job.product_id) if job.product_id else None
+    if exp is None or product is None:
+        return
+    why: str | None = None
+    try:
+        if not ai_settings.get_api_key():
+            raise RuntimeError("No AI key in backend/.env")
+        reply, model = ask_model(build_intake_input(product), SYSTEM_INTAKE)
+        exp.content, exp.model, exp.status, exp.error = _parse(reply).model_dump(), model, "done", None
+    except anthropic.NotFoundError:
+        why = f"Model '{ai_settings.get_model()}' isn't available. Change AGNOGUARD_AI_MODEL in backend/.env"
+    except Exception as exc:
+        log.warning("AI intake explanation failed for %s: %s", product.id, exc)
+        why = str(exc)[:300]
+    if why is not None:
+        exp.content, exp.model, exp.status, exp.error = explain_intake_from_rules(product).model_dump(), "Built-in rules", "done", why
+    db.commit()

@@ -21,7 +21,7 @@ from .state import CheckState, PendingRef, WorkflowState
 
 log = logging.getLogger(__name__)
 
-_RUN_STATE = {"queued": "running", "running": "running", "completed": "done", "error": "failed", "blocked": "blocked", "cancelled": "cancelled"}
+_RUN_STATE = {"queued": "running", "running": "running", "completed": "done", "error": "failed", "blocked": "blocked", "cancelled": "cancelled", "needs-input": "waiting"}
 
 
 def orchestrator_node(state: WorkflowState) -> dict[str, Any]:
@@ -49,7 +49,7 @@ def orchestrator_node(state: WorkflowState) -> dict[str, Any]:
             info = caps.get(cap, {})
             check_states[cap] = CheckState(
                 capability=cap,
-                status="waiting" if info.get("status") in ("needs-target", "needs-spec") else "planned",
+                status="waiting" if info.get("status") in ("needs-build", "needs-target", "needs-spec") else "planned",
                 needs_approval=needs,
                 detail=info.get("reason"),
             )

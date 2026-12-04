@@ -30,7 +30,7 @@ export function statusTagColor(status?: string | null): string {
   if (s === 'failed' || s === 'error' || s === 'timed_out' || s === 'critical' || s === 'high' || s === 'danger') {
     return 'error';
   }
-  if (s === 'warning' || s === 'disabled' || s === 'degraded' || s === 'testing' || s === 'blocked' || s === 'cancelled' || s === 'medium') {
+  if (s === 'warning' || s === 'disabled' || s === 'degraded' || s === 'testing' || s === 'blocked' || s === 'cancelled' || s === 'needs-input' || s === 'medium') {
     return 'warning';
   }
   return 'default';

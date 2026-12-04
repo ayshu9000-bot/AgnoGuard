@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from .. import agents, ai_settings, assessments
+from .. import agents, ai_settings, assessments, readiness, runtime
 from ..agent_platform.registry import AgentRegistry
 from ..config import settings
 from ..db import get_db
@@ -30,6 +30,12 @@ def health(db: Session = Depends(get_db)) -> JSONResponse:
         database = False
     ok = database and runner.alive()
     return JSONResponse({"status": "ok" if ok else "down", "database": database, "jobs": runner.alive()}, status_code=200 if ok else 503)
+
+
+@router.get("/runtime")
+def runtime_status(_: User = Depends(current_user)) -> dict:
+    """When this backend started, and whether the code on disk changed since (then it must be restarted)."""
+    return runtime.status()
 
 
 @router.get("/me", response_model=CurrentUserOut)
@@ -87,6 +93,10 @@ def platform_status(db: Session = Depends(get_db), _: User = Depends(current_use
 
     available, detail = docker.status()
     items.append(ComponentStatus(id="sandbox", name="Sandbox", health="operational" if available else "down", detail=detail, checked_at=now))
+
+    # Tools for building and testing web and mobile apps. A missing one only limits those apps, so it is "degraded".
+    for tool in readiness.check_build_tools():
+        items.append(ComponentStatus(id=tool.id, name=tool.name, health="operational" if tool.ok else "degraded", detail=tool.detail, checked_at=now))
     return ListResponse(items=items)
 
 
@@ -110,7 +120,7 @@ def list_agents(scope: str = Query("builtin", pattern="^(builtin|all)$"), db: Se
     items = agents.inventory(db) if scope == "all" else agents.listing(db)
     for item in items:
         item["runnable"] = AgentRegistry.get(item["id"]) is not None
-    return {"items": items, "total": len(items)}
+    return {"items": items, "total": len(items), "platforms": list(agents.PLATFORMS)}
 
 
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}

@@ -1,7 +1,7 @@
 ﻿from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -16,11 +16,23 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     # AI model (used by UI testing and the Testing Agent). Set the key in backend/.env only.
-    ai_provider: Literal["openrouter", "anthropic", "ollama"] = "openrouter"
+    ai_provider: str = "openrouter"
+    # Optional custom OpenAI-compatible chat completions URL (overrides built-in provider URLs).
+    ai_base_url: str = ""
     # Ollama Cloud (provider "ollama"). The key is only ever sent here; it must be https (http only for this PC).
     ollama_base_url: str = "https://ollama.com"
+    vllm_base_url: str = "http://localhost:8000/v1"
     ai_model: str = ""  # empty = the provider's default (see ai_settings.DEFAULT_MODELS)
     ai_api_key: SecretStr | None = None
+
+    # Optional enterprise OIDC SSO (no hardcoded client secret)
+    oidc_issuer_url: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr | None = None
+
+    # Deployment health probe defaults
+    deployment_host: str = "127.0.0.1"
+    default_app_port: int = 8000
     # Ask the AI model to explain a failed build automatically (sends the redacted log). Off: the owner
     # asks for an explanation with the Explain button, when needed.
     ai_explain_failures: bool = False
@@ -33,6 +45,21 @@ class Settings(BaseSettings):
     max_extracted_mb: int = 1024
     max_files: int = 50_000
     max_compression_ratio: int = 200
+    # File types the Add product dialog accepts (a JSON list in .env), and the free disk the
+    # upload folder must have before an upload is accepted.
+    upload_formats: list[str] = ["zip", "apk", "aab", "ipa"]
+    min_free_disk_mb: int = 1024
+    audit_export_max_rows: int = 10000  # most rows in one audit log CSV export
+    # Pre-flight: the owner confirms what was found before anything is built or tested.
+    confirm_before_run: bool = True
+    # Folders AgnoGuard leaves out of analysis (dependencies, build output, caches) and reports as skipped.
+    exclude_dirs: list[str] = [
+        ".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next", ".nuxt",
+        "target", "vendor", ".idea", ".vscode", "coverage", ".pytest_cache", ".mypy_cache", ".tox", "bin", "obj",
+    ]
+    # File names that look like secrets (matched by name only), minus harmless templates.
+    secret_file_patterns: list[str] = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_ed25519*", "credentials*.json", "secrets.*"]
+    secret_file_ignore: list[str] = ["*.example", "*.sample", "*.template", "*.dist", "*.pub"]
     github_timeout_s: float = 60.0
 
     # Automatic test runs (safe defaults; stronger runs are started by hand with approval)
@@ -43,6 +70,15 @@ class Settings(BaseSettings):
     # AI journeys in automatic UI runs (uses the AI key; forms are never submitted automatically).
     auto_ui_journeys: bool = True
     auto_ui_journey_count: int = 3
+    # A UI check that meets a sign-in, one-time code or CAPTCHA it has no answer for stops and waits for the
+    # owner (instead of failing). It is saved, so it continues where it stopped. False = never wait.
+    pause_for_input: bool = True
+    # The language of the plain-words explanations on every screen (see guidance_messages.json). Unknown = English.
+    language: str = "en"
+    # How many times one run may ask again (wrong password, expired code) before the wall is reported as blocked.
+    max_input_attempts: int = 3
+    # A paused run's saved state is deleted after this many hours.
+    pause_keep_hours: int = 72
     # Which AI agent runs UI journeys: Browser Use (the open-source browser agent, in its own locked-down
     # container; first run downloads about 2.3 GB) or AgnoGuard's own step-by-step loop.
     ui_agent: Literal["browser-use", "agnoguard"] = "browser-use"
@@ -92,6 +128,11 @@ class Settings(BaseSettings):
     workflow_approval_ttl_s: int = 3600  # how long an approval request stays decidable
     workflow_resume_max_attempts: int = 3  # reconcile gives up resuming after this many lost attempts
 
+    # Optional LangSmith tracing & LLM evaluation (off by default; sanitized before export)
+    langsmith_tracing: bool = False
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "agnoguard"
+
     # Sign-in. Sessions end after this many idle hours, and always after session_max_days.
     session_idle_hours: int = 12
     session_max_days: int = 7
@@ -118,10 +159,36 @@ class Settings(BaseSettings):
     sandbox_internet: bool = False
     sandbox_autostart: bool = True  # start the sandbox when an assessment needs a running app
     auto_run_checks: bool = True  # start ready checks (safe defaults only) when the app can be reached
+    auto_agent_workflow: bool = True  # automatically launch the agent orchestration workflow on product upload
+
+    # Mobile sandbox (Android Emulator + Maestro)
+    # Where the tools are on this computer. Empty: the standard install locations, then PATH.
+    android_sdk_dir: str | None = None
+    maestro_path: str | None = None
+    java_home: str | None = None  # a JDK 17 for Maestro
+    android_avd_name: str = "agnoguard-sandbox"
+    mobile_sandbox_internet: bool = False
+    # A wiped emulator boots cold, and Maestro first installs its driver on it: both are slow.
+    mobile_boot_timeout_s: int = 420
+    mobile_flow_timeout_s: int = 600
+
+    # Optional MobSF (Mobile Security Framework) REST API for deep APK static analysis
+    mobsf_url: str = ""
+    mobsf_api_key: SecretStr | None = None
+    mobsf_timeout_s: int = 180
 
     # PostgreSQL, e.g. postgresql+psycopg://agnoguard:<password>@127.0.0.1:5433/agnoguard
     # (written by `python -m app.pgsetup`). Empty: SQLite in the data folder (tests use that).
     database_url: SecretStr | None = None
+
+    @field_validator("data_dir")
+    @classmethod
+    def _data_dir_in_backend_folder(cls, value: Path) -> Path:
+        """A relative AGNOGUARD_DATA_DIR (like ./data) means the backend folder, wherever a tool is run from.
+
+        Tools such as the Docker build run in another working folder, where a relative path points nowhere.
+        """
+        return value if value.is_absolute() else (BACKEND_DIR / value).resolve()
 
     @property
     def sqlalchemy_url(self) -> str:
@@ -143,6 +210,10 @@ class Settings(BaseSettings):
     @property
     def sandbox_dir(self) -> Path:
         return self.data_dir / "sandbox"
+
+    @property
+    def pauses_dir(self) -> Path:
+        return self.data_dir / "pauses"
 
     @property
     def secret_key_file(self) -> Path:

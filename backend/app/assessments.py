@@ -11,8 +11,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import workflows
-from .models import Assessment, Product, TestRun
+from . import guidance, product_settings, workflows
+from .products import mobile
+from .models import Assessment, Product, TestResult, TestRun
 
 CHECKS: dict[str, tuple[str, str]] = {
     # key: (label, group)
@@ -26,7 +27,7 @@ CHECK_ORDER = list(CHECKS)
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _NOT_BUILT = "Not available yet"
-_RUN_STATE = {"queued": "running", "running": "running", "completed": "done", "error": "failed", "blocked": "blocked", "cancelled": "cancelled"}
+_RUN_STATE = {"queued": "running", "running": "running", "completed": "done", "error": "failed", "blocked": "blocked", "cancelled": "cancelled", "needs-input": "needs-input"}
 _FINISHED = {"done", "failed", "skipped", "cancelled"}
 
 
@@ -64,6 +65,22 @@ def latest(db: Session, product_id: str) -> Assessment | None:
     ).first()
 
 
+def _why_text(product: Product, status: str, reason: str | None) -> str | None:
+    """The check's reason, plus why the app is stopped when that is the reason (e.g. its idle timer ran out)."""
+    sb = product.sandbox
+    if status == "blocked" and reason == "Needs sandbox or live URL" and sb is not None and sb.status == "stopped" and sb.detail:
+        return f"{reason} | {sb.detail}"
+    return reason
+
+
+def _undecided_parts(db: Session, run: TestRun) -> list[dict[str, str]]:
+    """The parts of a finished run that could not be decided (blocked, error, inconclusive), e.g. the pages behind a sign-in."""
+    rows = db.execute(
+        select(TestResult.name, TestResult.description).where(TestResult.run_id == run.id, TestResult.status.in_(("blocked", "inconclusive"))).limit(5)
+    ).all()
+    return [{"name": n, "description": " ".join((d or "").replace("\n- ", " ").split()[:110])} for n, d in rows]
+
+
 def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, str | None]:
     d = product.discovery or {}
     app_type = d.get("applicationType")
@@ -78,6 +95,12 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
 
     if key == "ui" and app_type == "backend-api" and not is_library:
         return "skipped", "No web UI"
+    if app_type in mobile.MOBILE_TYPES and key in ("ui", "deployment") and not (key == "ui" and d.get("hybrid")):
+        if key == "ui" and (why := mobile.android_ui_blocker(product.source_type, d)):
+            return "skipped", why
+        if run is not None:
+            return _RUN_STATE.get(run.status, "blocked"), run.status_detail
+        return ("ready", None) if product.source_root else ("blocked", "No source")
     if key in ("ui", "api", "performance", "deployment"):
         if is_library:
             return "skipped", no_server
@@ -85,12 +108,15 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
             return _RUN_STATE.get(run.status, "blocked"), run.status_detail
         live = product.target_url and product.target_authorized_at
         if live and product.target_environment == "production":
-            return "blocked", "Production blocked"
+            # Production: read-only checks may run, started by hand; load tests never.
+            if key == "performance":
+                return "blocked", "Production: load tests are not allowed"
+            return "ready", PRODUCTION_MANUAL
         if live or (sb and sb.status == "running"):
             return "ready", None
         if sb and sb.status in ("building", "starting"):
             return "waiting", "Waiting for sandbox"
-        return "blocked", "Needs sandbox or live URL"
+        return "blocked", "Needs the backend's live URL" if app_type in mobile.MOBILE_TYPES else "Needs sandbox or live URL"
     # Security scans read the source, so they apply to every product, including libraries and desktop apps.
     if run is not None:
         return _RUN_STATE.get(run.status, "blocked"), run.status_detail
@@ -119,6 +145,9 @@ def _report_info(db: Session, assessment: Assessment) -> tuple[dict[str, Any] | 
     return info, reports.is_stopped(db, assessment.id)
 
 
+PRODUCTION_MANUAL = "Production: read-only. Start it by hand."
+
+
 def describe(db: Session, product: Product, assessment: Assessment, with_report: bool = True) -> dict[str, Any]:
     runs = db.scalars(
         select(TestRun).where(TestRun.assessment_id == assessment.id).order_by(TestRun.created_at.desc())
@@ -133,11 +162,13 @@ def describe(db: Session, product: Product, assessment: Assessment, with_report:
         label, group = CHECKS[key]
         run = latest_run.get(key)
         status, reason = _check_state(key, product, run)
+        partial = _undecided_parts(db, run) if (status == "done" and run is not None and with_report) else None
         step = wf.get(key)
         if run is None and product.status == "ready" and step and step["next"] in ("skip", "wait"):
             # The workflow decides first: turned off or condition not met = skipped; condition pending = waiting.
             status, reason = ("skipped" if step["next"] == "skip" else "waiting"), step["reason"]
-        checks.append({"key": key, "label": label, "group": group, "status": status, "reason": reason, "run_id": run.id if run else None})
+        checks.append({"key": key, "label": label, "group": group, "status": status, "reason": reason, "run_id": run.id if run else None,
+                       "guidance": guidance.explain(key, status, _why_text(product, status, reason), run, partial) if with_report else None})  # fmt: skip
 
     states = [c["status"] for c in checks]
     report, stopped = _report_info(db, assessment) if with_report else (None, False)
@@ -157,7 +188,14 @@ def describe(db: Session, product: Product, assessment: Assessment, with_report:
     build_failed = any(s["key"] == "build" and s["status"] == "failed" for s in steps)
     if with_report and "running" not in states and product.status == "ready" and not build_failed and not all(s == "skipped" for s in states):
         nxt = _report_next(report, assessment.verdict) or nxt
+    plain: dict[str, Any] = {}
+    if with_report:
+        plain = {
+            "answer": guidance.answer(checks, assessment.verdict, product.status == "ready"),
+            "readiness": guidance.readiness(product, checks, steps, latest_run, product_settings.login_config(db, product.id) is not None),
+        }
     return {
+        **plain,
         "id": assessment.id,
         "status": overall,
         "verdict": assessment.verdict,
@@ -220,7 +258,8 @@ def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, 
     if product.status in ("queued", "processing"):
         return say(f"{product.status_detail or 'Preparing'} the source…")
     if product.status == "failed":
-        return say(f"Couldn't get the source: {product.status_detail}. Fix the repository or link, then add the product again.", "danger")
+        again = "Fix the repository or link" if product.source_type == "github" else "Fix the file"
+        return say(f"Couldn't use the source: {(product.status_detail or '').rstrip('.')}. {again}, then add the product again.", "danger")
 
     by = {c["key"]: c for c in checks}
     running = [c["label"] for c in checks if c["status"] == "running"]

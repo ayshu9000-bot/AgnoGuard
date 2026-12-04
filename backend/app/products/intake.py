@@ -11,6 +11,7 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -57,8 +58,11 @@ def _safe_member_path(name: str) -> PurePosixPath | None:
     return PurePosixPath(*parts)
 
 
-def safe_extract_zip(zip_path: Path, dest: Path, limits: Limits | None = None) -> Path:
-    """Extract into `dest` and return the source root (single top-level folder is unwrapped)."""
+def safe_extract_zip(zip_path: Path, dest: Path, limits: Limits | None = None, unwrap: bool = True) -> Path:
+    """Extract into `dest` and return the source root (single top-level folder is unwrapped).
+
+    unwrap=False keeps the archive's own layout: an .ipa holds only `Payload/`, and that folder
+    is what marks it as an iOS app."""
     limits = limits or Limits.from_settings()
     dest.mkdir(parents=True, exist_ok=True)
     dest_resolved = dest.resolve()
@@ -105,7 +109,7 @@ def safe_extract_zip(zip_path: Path, dest: Path, limits: Limits | None = None) -
                 continue  # e.g. path too long on Windows; skip that file
 
     entries = [p for p in dest.iterdir()]
-    if len(entries) == 1 and entries[0].is_dir():
+    if unwrap and len(entries) == 1 and entries[0].is_dir():
         return entries[0]
     return dest
 
@@ -256,6 +260,44 @@ def download_github_archive(repo: GitHubRepo, dest_zip: Path, max_bytes: int | N
     return source
 
 
-def remove_tree(path: Path) -> None:
-    if path.exists():
-        shutil.rmtree(path, ignore_errors=True)
+def validate_mobile_artifact(archive_path: Path, ext: str) -> dict[str, Any]:
+    """Validate an Android (.apk/.aab) or iOS (.ipa) archive without executing it."""
+    kind = ext.lower().lstrip(".")
+    try:
+        with zipfile.ZipFile(archive_path) as zf:
+            names = [n.replace("\\", "/") for n in zf.namelist()]
+    except zipfile.BadZipFile as exc:
+        raise IntakeError(_damaged_reason(archive_path, kind)) from exc
+
+    if kind == "apk":
+        if "AndroidManifest.xml" not in names:
+            raise IntakeError("Invalid APK: missing AndroidManifest.xml.")
+        dex_count = sum(1 for n in names if n.startswith("classes") and n.endswith(".dex"))
+        return {"platform": "android", "artifactType": "apk", "dexCount": dex_count, "entries": len(names)}
+    if kind == "aab":
+        if "BundleConfig.pb" not in names and "base/manifest/AndroidManifest.xml" not in names:
+            raise IntakeError("Invalid AAB: missing BundleConfig.pb / AndroidManifest.xml.")
+        return {"platform": "android", "artifactType": "aab", "entries": len(names)}
+    if kind == "ipa":
+        has_plist = any(n.startswith("Payload/") and n.endswith(".app/Info.plist") for n in names)
+        if not has_plist:
+            raise IntakeError("Invalid IPA: missing Payload/*.app/Info.plist.")
+        return {"platform": "ios", "artifactType": "ipa", "entries": len(names)}
+    raise IntakeError(f"Unsupported mobile artifact type: .{kind}")
+
+
+def _damaged_reason(path: Path, kind: str) -> str:
+    """Why a package isn't a readable ZIP, in words the owner can act on."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+            sample = fh.read(4 * 1024 * 1024)
+    except OSError:
+        return f"Not a valid .{kind} package."
+    # Binary bytes replaced by U+FFFD ("EF BF BD"): the file went through a text conversion.
+    if sample.count(b"\xef\xbf\xbd") > 100:
+        return (f"The .{kind} file is damaged: it was saved or copied as text, which replaced its binary bytes. "
+                "Build it again or copy the original file (not via a text editor, chat or text download).")  # fmt: skip
+    if head != b"PK\x03\x04":
+        return f"This is not a .{kind} package: the file doesn't start like one (it may be renamed or incomplete)."
+    return f"The .{kind} file is incomplete or damaged (its file index can't be read). Upload the original file again."

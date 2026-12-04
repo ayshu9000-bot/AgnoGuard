@@ -1,0 +1,151 @@
+{
+  "order": [
+    "captcha",
+    "otp",
+    "login",
+    "social-login"
+  ],
+  "walls": {
+    "captcha": {
+      "label": "CAPTCHA",
+      "selectors": [
+        "iframe[src*='recaptcha']",
+        "iframe[src*='hcaptcha']",
+        ".g-recaptcha",
+        ".h-captcha",
+        ".cf-turnstile",
+        "iframe[src*='challenges.cloudflare.com']"
+      ],
+      "fields": [],
+      "help": "A CAPTCHA can't be solved automatically. Use a test account or a test version of the app that has no CAPTCHA, then try again. Or skip this step."
+    },
+    "otp": {
+      "label": "One-time code",
+      "selectors": [
+        "input[autocomplete='one-time-code']",
+        "input[name*='otp' i]",
+        "input[id*='otp' i]",
+        "input[name*='totp' i]",
+        "input[name*='2fa' i]",
+        "input[name*='mfa' i]",
+        "input[name*='verification' i]",
+        "input[name*='passcode' i]"
+      ],
+      "textPatterns": [
+        "verification code",
+        "one[- ]time (code|password|passcode)",
+        "two[- ]factor",
+        "authenticator app",
+        "enter the (6|six)[- ]digit"
+      ],
+      "fields": [
+        {
+          "name": "code",
+          "label": "One-time code",
+          "secret": true
+        }
+      ]
+    },
+    "login": {
+      "label": "Sign-in",
+      "selectors": [
+        "input[type='password']"
+      ],
+      "statuses": [
+        401,
+        403
+      ],
+      "loginPaths": [
+        "/log-?in",
+        "/sign-?in",
+        "/auth",
+        "/session",
+        "/account/login",
+        "/users/sign_in"
+      ],
+      "notWallPaths": [
+        "/sign-?up",
+        "/register",
+        "/join",
+        "/forgot",
+        "/reset",
+        "/password",
+        "/signup"
+      ],
+      "fields": [
+        {
+          "name": "username",
+          "label": "Username or email",
+          "secret": false
+        },
+        {
+          "name": "password",
+          "label": "Password",
+          "secret": true
+        }
+      ],
+      "notWallText": [
+        "blocked request",
+        "host .{0,60}is not allowed",
+        "invalid host header"
+      ],
+      "signInSelectors": [
+        "input[type='email']",
+        "input[type='tel']",
+        "input[autocomplete='username']",
+        "input[autocomplete='email']",
+        "input[name*='email' i]",
+        "input[name*='phone' i]",
+        "input[name*='mobile' i]"
+      ],
+      "signInText": [
+        "sign in",
+        "log in",
+        "login",
+        "welcome back",
+        "enter your (e-?mail|phone|mobile)",
+        "continue with e-?mail",
+        "send (me )?(a |the )?(code|link|otp)",
+        "get (a |the )?(code|otp)"
+      ],
+      "maxLinks": 5,
+      "passwordToggle": [
+        "use (a |your )?password",
+        "sign in with (a )?password",
+        "log in with (a )?password",
+        "password login",
+        "login with password",
+        "switch to password",
+        "with password"
+      ]
+    },
+    "social-login": {
+      "label": "Sign-in with another company",
+      "textPatterns": [
+        "(continue|sign in|log in|login|sign up) with (google|apple|facebook|microsoft|github|linkedin)",
+        "(google|apple|facebook|microsoft|github) (sign[- ]?in|login)"
+      ],
+      "maxLinks": 5,
+      "fields": [],
+      "help": "This app only signs in through Google, Apple or a similar service, and that can't be tested from here. Use a test version of the app with a normal sign-in, or skip this step."
+    },
+    "phone-login": {
+      "label": "Mobile number",
+      "selectors": [
+        "input[type='tel']",
+        "input[name*='phone' i]",
+        "input[name*='mobile' i]",
+        "input[id*='phone' i]",
+        "input[id*='mobile' i]"
+      ],
+      "fields": [
+        {
+          "name": "phone",
+          "label": "Mobile number",
+          "secret": false
+        }
+      ],
+      "help": "Enter the test mobile number (the app signs in with a mobile number / OTP instead of email and password)."
+    }
+  }
+}

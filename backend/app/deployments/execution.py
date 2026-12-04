@@ -137,9 +137,12 @@ class ControlledDeploymentService:
         passport: ReleasePassport | dict[str, Any],
         approval: DeploymentApprovalRecord,
         current_version: str | None = None,
-        current_port: int = 8000,
+        current_port: int | None = None,
     ) -> DeploymentRecord:
         """Executes approved deployment according to the planned strategy and generates audit evidence."""
+        from ..config import settings
+
+        port = current_port if current_port is not None else settings.default_app_port
         # 1. Gate check
         valid, msg = self.validate_pre_deployment(plan, passport, approval)
         if not valid:
@@ -152,7 +155,7 @@ class ControlledDeploymentService:
 
         # 2. Dispatch Strategy Execution
         handler = get_strategy_handler(plan.recommended_strategy, monitor=self.monitor)
-        exec_res = handler.execute(plan, current_version=current_version, current_port=current_port)
+        exec_res = handler.execute(plan, current_version=current_version, current_port=port)
 
         # 3. Generate Audit Evidence Artifact
         evidence_payload = {

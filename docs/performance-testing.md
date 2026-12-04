@@ -6,7 +6,7 @@ Tool: **Locust 2.47.0** (pinned in `backend/pyproject.toml`). Code: `backend/app
 
 ## Where load goes
 
-To the authorised live URL, otherwise the running sandbox. Production is refused before a run is created.
+To the authorised live URL, otherwise the running sandbox. Production is refused before a run is created (load tests never run on production, even approved).
 
 ## The locustfile
 

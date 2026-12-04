@@ -15,8 +15,11 @@ from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
 from ..models import Job, Product, TestResult, TestRun, utcnow
+from ..products import mobile, source_check
+from ..sandbox import service as sandbox_service
 from ..products.service import capabilities, effective_target, live_target
 from ..security import User
+from . import needs_input
 from .adapters.base import Adapter, RunContext
 from .adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
 from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
@@ -38,6 +41,7 @@ APPROVAL_MESSAGE = {
 # Capability states from which a run may start. API testing may still discover a spec at runtime.
 STARTABLE = {"api": {"ready", "needs-spec"}, "ui": {"ready"}, "performance": {"ready"}, "security": {"ready"}, "deployment": {"ready"}}
 ACTIVE = ("queued", "running")
+WAITING = "needs-input"  # stopped for a sign-in or code only the owner has; saved, not failed
 
 
 class RunRequestError(Exception):
@@ -49,6 +53,8 @@ class RunRequestError(Exception):
 def create_run(db: Session, product: Product, capability: str, options: dict[str, Any], approved: bool, user: User) -> TestRun:
     if capability not in ADAPTERS:
         raise RunRequestError("Not available yet.")
+    if why := source_check.blocking_reason(product.source_type, product.discovery):  # also products added before this rule
+        raise RunRequestError(why)
     cap = next((c for c in capabilities(product) if c["key"] == capability), None)
     if cap is None or cap["status"] not in STARTABLE[capability]:
         raise RunRequestError(cap["reason"] if cap and cap["reason"] else "Not ready.")
@@ -59,24 +65,29 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     except ValueError as exc:  # cross-field checks (e.g. total request rate)
         raise RunRequestError(str(exc), 422) from exc
 
-    # Source scans need no running app. Only the scan of the running app (ZAP) needs a target.
-    needs_target = capability != "security" or bool(getattr(opts, "web", False))
+    # Source scans and mobile UI/deployment checks need no web target URL.
+    is_mobile = mobile.is_mobile(product.discovery)
+    needs_target = (capability != "security" or bool(getattr(opts, "web", False))) and mobile.needs_target(product.discovery, capability)
     target = effective_target(product)
     if needs_target and target is None:
         raise RunRequestError("Needs sandbox or live URL.")
-    if needs_target and live_target(product) and product.target_environment == "production":
-        raise RunRequestError("Not allowed on production targets.")
     if not needs_target:
-        target = "source code"
+        target = "mobile app" if (is_mobile and capability != "security") else "source code"
 
+    # Production live URL: read-only checks may run (started by hand); writes and load never, even approved.
     # API: state-changing methods. Performance: load above the normal limits.
     needs_approval = bool(opts.needs_approval()) if hasattr(opts, "needs_approval") else bool(getattr(opts, "allow_state_changing", False))
+    if needs_target and live_target(product) and product.target_environment == "production":
+        if capability == "performance" or needs_approval:
+            raise RunRequestError("Write or load tests are not allowed on production targets.")
     if needs_approval and not approved:
         raise RunRequestError(APPROVAL_MESSAGE[capability], 422)
 
     busy = db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.capability == capability, TestRun.status.in_(ACTIVE))).first()
     if busy:
         raise RunRequestError("A run is already in progress.")
+    if db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.capability == capability, TestRun.status == WAITING)).first():
+        raise RunRequestError("This check is waiting for your input. Answer it, skip it, or cancel it first.")
 
     current = assessments.latest(db, product.id)
     run = TestRun(
@@ -148,6 +159,8 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
             continue
         if key == "security" and not settings.auto_security_scan:
             continue
+        if check.get("reason") == assessments.PRODUCTION_MANUAL:
+            continue  # a production app is only tested when a person starts the check
         try:
             run = create_run(db, product, key, effective_options(key, step["options"]), False, User(id=user_id, display_name="AgnoGuard"))
         except RunRequestError as exc:
@@ -170,7 +183,51 @@ def autorun_safely(db: Session, product_id: str, user_id: str) -> None:
     reports.maybe_build_safely(db, product_id, user_id)
 
 
+def answer_input(db: Session, run: TestRun, action: str, values: dict[str, Any], save: bool, user: User) -> TestRun:
+    """The owner's answer to a run that stopped for input: continue it with what they typed, with the saved
+    test login, or without (skip: the wall is recorded and the rest is tested as before). The run goes back
+    on the queue and continues where it stopped."""
+    if run.status != WAITING or not run.pause:
+        raise RunRequestError("This run is not waiting for input.")
+    if action not in needs_input.ACTIONS:
+        raise RunRequestError("Unknown answer.", 422)
+    if not needs_input.has_saved_state(run.id):
+        raise RunRequestError("The saved state of this run was deleted. Start the check again.")
+    need = run.pause.get("need") or {}
+    kind = need.get("kind", "")
+    pause = dict(run.pause)
+    if action == "provide":
+        try:
+            clean = needs_input.check_values(kind, values)
+        except needs_input.InputError as exc:
+            raise RunRequestError(str(exc), 422) from exc
+        if save and kind == "login":
+            product = db.get(Product, run.product_id)
+            for name, secret in (("username", False), ("password", True)):
+                product_settings.put(db, product, "login", name, clean[name], secret)
+        needs_input.store_input(run.id, clean)
+    elif action == "use-saved":
+        if kind == "login" and product_settings.login_config(db, run.product_id) is None:
+            raise RunRequestError("No test login is saved for this product. Provide one instead.", 422)
+        needs_input.store_input(run.id, {})
+    else:
+        pause["skipWalls"] = True
+    pause.update(resuming=True, attempts=int(pause.get("attempts") or 0) + 1)
+    run.pause = pause
+    run.status, run.status_detail = "queued", "Continuing"
+    db.commit()
+    job = enqueue(db, "testing.run", user.id, run.product_id, {"runId": run.id})
+    run.job_id = job.id
+    db.commit()
+    return run
+
+
 def cancel_run(db: Session, run: TestRun) -> None:
+    if run.status == WAITING:  # nothing is running: end it and drop the saved state
+        run.status, run.status_detail, run.finished_at, run.pause = "cancelled", "Cancelled while waiting for input", utcnow(), None
+        needs_input.clear(run.id)
+        db.commit()
+        return
     if run.status not in ACTIVE:
         raise RunRequestError("Run is not active.")
     job = db.get(Job, run.job_id) if run.job_id else None
@@ -201,6 +258,33 @@ def stop_overdue_runs() -> int:
                 audit.record(db, "system", "testing.run.timeout", "test_run", run.id, {"minutes": settings.check_timeout_minutes})
                 stopped += 1
     return stopped
+
+
+def expire_waiting_runs() -> int:
+    """A run that waited for the owner longer than AGNOGUARD_PAUSE_KEEP_HOURS ends as blocked (never as
+    passed), its saved state is deleted, and the report can settle. Starting the check again begins anew."""
+    from datetime import UTC, datetime, timedelta
+
+    limit = datetime.now(UTC) - timedelta(hours=settings.pause_keep_hours)
+    ended = 0
+    with SessionLocal() as db:
+        for run in db.scalars(select(TestRun).where(TestRun.status == WAITING)):
+            since = (run.pause or {}).get("pausedAt")
+            try:
+                waited_since = datetime.fromisoformat(since) if since else None
+            except ValueError:
+                waited_since = None
+            if waited_since is not None and waited_since.tzinfo is None:
+                waited_since = waited_since.replace(tzinfo=UTC)
+            if waited_since is None or waited_since > limit:
+                continue
+            run.status, run.status_detail, run.finished_at, run.pause = "blocked", "Waited too long for input", utcnow(), None
+            needs_input.clear(run.id)
+            db.commit()
+            audit.record(db, "system", "testing.run.pause_expired", "test_run", run.id, {"hours": settings.pause_keep_hours})
+            reports.maybe_build_safely(db, run.product_id, run.owner_id)
+            ended += 1
+    return ended
 
 
 def _cancel_requested(job_id: str) -> bool:
@@ -235,6 +319,49 @@ def _sandbox_network(product: Product, target_url: str) -> tuple[str | None, str
     return (found[0], f"http://localhost:{found[1]}") if found else (None, None)
 
 
+def agent_run_context(product_id: str, capability: str, target_url: str) -> dict[str, Any]:
+    """What the agent workflow's checks need to run exactly like a run started by hand: the browser joins
+    the sandbox's network (a dev server refuses other host names), and the product's test headers and test
+    login are used. Without this the browser reached the app as host.docker.internal and was refused (403)."""
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        if product is None:
+            return {}
+        network, inner = _sandbox_network(product, target_url) if capability == "ui" and target_url else (None, None)
+        login = product_settings.login_config(db, product_id) if capability == "ui" else None
+        return {
+            "sandbox_network": network,
+            "sandbox_inner_url": inner,
+            "headers": product_settings.values(db, product_id, "test"),
+            "secrets": product_settings.secret_values(db, product_id) + ([login["username"]] if login else []),
+            "login": login,
+        }
+
+
+def park_for_input(workflow_run_id: str, product_id: str, run_id: str, capability: str, target_url: str, options: dict[str, Any], outcome: Any) -> bool:
+    """A check started by the agent workflow stopped for something only the owner has. Give it a real run in
+    the waiting state, so the owner can answer on the product page and it continues from where it stopped."""
+    from ..models import AgentWorkflowRun
+
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        wf = db.get(AgentWorkflowRun, workflow_run_id) if workflow_run_id else None
+        if product is None:
+            return False
+        owner = wf.owner_id if wf else getattr(product, "owner_id", "system")
+        db.add(
+            TestRun(
+                id=run_id, product_id=product_id, assessment_id=wf.assessment_id if wf else None, capability=capability,
+                status=WAITING, status_detail=(outcome.detail or "Waiting for input")[:500], target_url=target_url, options=options,
+                tool=outcome.tool, tool_version=outcome.tool_version, artifacts=outcome.artifacts, owner_id=owner, started_at=utcnow(),
+                pause={"need": outcome.pause, "attempts": 0, "resuming": False, "pausedAt": utcnow().isoformat()},
+            )
+        )  # fmt: skip
+        db.commit()
+        audit.record(db, owner, "testing.run.paused", "test_run", run_id, {"capability": capability, "kind": (outcome.pause or {}).get("kind"), "page": (outcome.pause or {}).get("path"), "attempts": 0})
+    return True
+
+
 def _plan_hook(db: Session, run: TestRun) -> None:
     from .. import planner  # late import: the planner starts runs through this module
 
@@ -257,6 +384,7 @@ def execute(db: Session, job: Job) -> None:
     db.execute(delete(TestResult).where(TestResult.run_id == run.id))
     run.status, run.status_detail, run.started_at, run.error = "running", "Running", utcnow(), None
     db.commit()
+    sandbox_service.touch(db, run.product_id)  # using the app: its stop-timer starts again
 
     adapter = ADAPTERS[run.capability]
     work = Path(tempfile.mkdtemp(prefix=f"agnoguard-{run.id}-"))
@@ -264,6 +392,19 @@ def execute(db: Session, job: Job) -> None:
         root = workspace.product_dir(product.id) / product.source_root if product.source_root else None
         wants_network = run.capability == "ui" or (run.capability == "security" and bool(run.options.get("web")))
         network, inner_url = _sandbox_network(product, run.target_url) if wants_network else (None, None)
+        # The test login signs in and so sends data: never to a production target unless the run was approved.
+        login = product_settings.login_config(db, product.id) if run.capability == "ui" else None
+        login_note = None
+        if login and live_target(product) and product.target_environment == "production" and not run.approved_by:
+            login, login_note = None, "A test login is set, but signing in to a production target needs an approved run."
+        # Continuing after the owner answered: what they typed is used for this run only (kept encrypted until now).
+        pause = dict(run.pause or {})
+        resuming = bool(pause.get("resuming")) and needs_input.has_saved_state(run.id)
+        given = needs_input.take_input(run.id) if resuming else {}
+        if given.get("username") and given.get("password") and run.capability == "ui":
+            login = {**(login or {}), "username": given["username"], "password": given["password"]}
+            login_note = None
+        skip_walls = bool(pause.get("skipWalls")) or int(pause.get("attempts") or 0) >= settings.max_input_attempts
         ctx = RunContext(
             run_id=run.id,
             target_url=run.target_url,
@@ -273,8 +414,14 @@ def execute(db: Session, job: Job) -> None:
             discovery=product.discovery or {},
             should_cancel=lambda: _cancel_requested(job.id),
             headers=product_settings.values(db, product.id, "test"),
-            secrets=product_settings.secret_values(db, product.id),
+            secrets=product_settings.secret_values(db, product.id) + ([login["username"]] if login else []) + [v for v in given.values() if len(v) >= 4],
+            resuming=resuming,
+            input_values={k: v for k, v in given.items() if k == "code"},
+            skip_walls=skip_walls,
+            login=login,
+            login_note=login_note,
             product_id=product.id,
+            source_type=product.source_type or "",
             target_kind="live" if live_target(product) else "sandbox",
             sandbox_network=network,
             sandbox_inner_url=inner_url,
@@ -291,7 +438,19 @@ def execute(db: Session, job: Job) -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    hidden = product_settings.secret_values(db, product.id) + list(product_settings.values(db, product.id, "test").values())
+    if outcome.status == WAITING:  # the app asked for something only the owner has: save, wait, let other checks go on
+        run.status, run.status_detail = WAITING, (outcome.detail or "Waiting for input")[:500]
+        run.pause = {**pause, "need": outcome.pause, "resuming": False, "pausedAt": utcnow().isoformat()}
+        run.tool, run.tool_version, run.artifacts = outcome.tool, outcome.tool_version, outcome.artifacts
+        db.commit()
+        audit.record(db, run.owner_id, "testing.run.paused", "test_run", run.id, {"capability": run.capability, "kind": (outcome.pause or {}).get("kind"), "page": (outcome.pause or {}).get("path"), "attempts": pause.get("attempts") or 0})
+        autorun_safely(db, product.id, run.owner_id)  # the other checks do not wait for this one
+        return
+    if run.pause:  # it was waiting and has now finished: the report says it was continued
+        outcome.summary = {**(outcome.summary or {}), "continuedAfterInput": int(pause.get("attempts") or 0)}
+        run.pause = None
+        needs_input.clear(run.id)
+    hidden = product_settings.secret_values(db, product.id) + list(product_settings.values(db, product.id, "test").values()) + [v for v in given.values() if len(v) >= 4]
     clean = lambda text: product_settings.redact_known(text, hidden) if text else text  # noqa: E731
     for r in outcome.results:
         r.description, r.expected, r.actual, r.reproduction, r.error = map(clean, (r.description, r.expected, r.actual, r.reproduction, r.error))
@@ -323,6 +482,7 @@ def execute(db: Session, job: Job) -> None:
     run.summary, run.metrics, run.artifacts = outcome.summary, outcome.metrics, outcome.artifacts
     run.finished_at = utcnow()
     db.commit()
+    sandbox_service.touch(db, run.product_id)
     audit.record(db, run.owner_id, "testing.run.finished", "test_run", run.id, {"status": run.status, "capability": run.capability})
     _plan_hook(db, run)  # a testing plan, if one is running: record the result and start its next item
     if outcome.status == "cancelled":

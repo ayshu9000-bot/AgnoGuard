@@ -42,7 +42,7 @@ flowchart TD
   T -- yes --> R{"Has a run in this assessment?"}
   R -- yes --> RS["Running / Done / Error / Cancelled<br/>(from the latest run)"]
   R -- no --> P{"Target?"}
-  P -- "live URL on production" --> B3["Blocked · Production blocked"]
+  P -- "live URL on production" --> B3["Ready · read-only, start by hand<br/>(Performance: Blocked)"]
   P -- "live URL or sandbox running" --> RD["Ready"]
   P -- "sandbox building" --> W2["Waiting · Waiting for sandbox"]
   P -- none --> B4["Blocked · Needs sandbox or live URL"]

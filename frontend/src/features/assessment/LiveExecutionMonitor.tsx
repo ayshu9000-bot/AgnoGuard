@@ -5,7 +5,6 @@ import {
   Button,
   Card,
   Col,
-  Descriptions,
   Empty,
   Input,
   Progress,
@@ -15,10 +14,12 @@ import {
   Switch,
   Tabs,
 } from 'antd';
-import { Check, Pause, Play, RotateCw, ShieldAlert, Square, Terminal, X } from 'lucide-react';
+import { Check, Download, ExternalLink, FileText, Monitor, Pause, Play, RotateCw, ShieldAlert, Square, Terminal, X } from 'lucide-react';
+import { endpoints } from '@/api/endpoints';
 import { apiRequest, apiUrl } from '@/api/client';
 import { describeError } from '@/api/errors';
-import { useProduct, useRole, useSandboxLogs } from '@/api/queries';
+import { useProduct, useRebuildReport, useRole, useSandboxLogs } from '@/api/queries';
+import { productService } from '@/api/services';
 import { DataTable } from '@/components/antd/medium';
 import { StatusTag } from '@/components/antd/small';
 import { useAppToast } from '@/state/toast';
@@ -26,10 +27,13 @@ import { formatDuration, formatRelative } from '@/lib/utils';
 import type {
   AutonomousSnapshot,
   ExecutionEventItem,
-  PlannedTaskItem,
 } from '@/types/autonomous';
 import { ExplanationBox } from '@/features/products/SandboxCard';
+import { UploadProblemList, hasUploadProblems } from '@/features/products/UploadProblems';
 import { AssessmentAgents } from './AssessmentAgents';
+import { ExecutionTimelinePanel } from './ExecutionTimelinePanel';
+import { NodeResults } from './NodeResults';
+import { NodeInspectorPanel } from './NodeInspectorPanel';
 import { WorkflowArchitectureGraph, formatAgentName } from './WorkflowArchitectureGraph';
 
 interface LiveExecutionMonitorProps {
@@ -37,56 +41,18 @@ interface LiveExecutionMonitorProps {
   productId: string;
 }
 
-function renderTaskStatusBadge(status?: string | null) {
-  const s = (status ?? '').trim().toLowerCase();
-  if (s === 'completed' || s === 'done' || s === 'passed' || s === 'success') {
-    return (
-      <span className="inline-flex w-24 items-center justify-center rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm">
-        <Check className="mr-1 h-3 w-3 stroke-[2.5]" />
-        completed
-      </span>
-    );
-  }
-  if (s === 'running' || s === 'active' || s === 'in_progress') {
-    return (
-      <span className="inline-flex w-24 items-center justify-center gap-1 rounded bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm">
-        <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping" />
-        running
-      </span>
-    );
-  }
-  if (s === 'blocked') {
-    return (
-      <span className="inline-flex w-24 items-center justify-center rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm">
-        blocked
-      </span>
-    );
-  }
-  if (s === 'failed' || s === 'error') {
-    return (
-      <span className="inline-flex w-24 items-center justify-center rounded bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm">
-        <X className="mr-1 h-3 w-3 stroke-[2.5]" />
-        failed
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex w-24 items-center justify-center rounded bg-slate-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm">
-      {s || 'planned'}
-    </span>
-  );
-}
-
 export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionMonitorProps) {
   const isAdmin = useRole() === 'admin';
   const toast = useAppToast();
   const queryClient = useQueryClient();
+  const rebuildReport = useRebuildReport();
 
   const [snapshot, setSnapshot] = useState<AutonomousSnapshot | null>(null);
   const [events, setEvents] = useState<ExecutionEventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   // Right-side log panel controls
   const [paused, setPaused] = useState(false);
@@ -96,7 +62,35 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
   const [logSearch, setLogSearch] = useState('');
 
   const sandboxLogs = useSandboxLogs(productId, true);
-  const sandbox = useProduct(productId).data?.sandbox;
+  const productData = useProduct(productId).data;
+  const sandbox = productData?.sandbox;
+  const liveAppUrl = productData?.target?.url || (sandbox?.status === 'running' ? sandbox.url : null);
+  // Why no app will appear, when that is already known: nothing to build, or a problem with the upload.
+  const noAppReason = sandbox && !sandbox.needed ? sandbox.detail ?? 'No app to run' : null;
+  const uploadProblems = productData && hasUploadProblems(productData);
+  const [previewNonce, setPreviewNonce] = useState(0);
+  const [uiRuns, setUiRuns] = useState<Array<{
+    runId: string;
+    tool: string;
+    status: string;
+    statusDetail: string | null;
+    screenshots?: Array<{ name: string; label: string; url: string }>;
+  }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ items: Array<{ runId: string; capability: string; tool: string; status: string; statusDetail: string | null; screenshots?: Array<{ name: string; label: string; url: string }> }> }>(
+      endpoints.assessmentToolLogs(assessmentId),
+    )
+      .then((res) => {
+        if (!active) return;
+        setUiRuns((res.items ?? []).filter((r) => r.capability === 'ui'));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [assessmentId, events.length]);
 
   const lastSeqRef = useRef(0);
   const pausedRef = useRef(false);
@@ -105,7 +99,7 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
 
   const loadSnapshot = async () => {
     try {
-      const data = await apiRequest<AutonomousSnapshot>(`/assessments/${assessmentId}/autonomous`);
+      const data = await apiRequest<AutonomousSnapshot>(endpoints.assessmentAutonomous(assessmentId));
       setSnapshot(data);
       setEvents(data.events ?? []);
       const maxSeq = (data.events ?? []).reduce((m, e) => Math.max(m, e.seq), 0);
@@ -129,7 +123,7 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
 
     const connect = () => {
       if (closed) return;
-      const url = apiUrl(`/assessments/${assessmentId}/autonomous/events?after_seq=${lastSeqRef.current}`);
+      const url = apiUrl(endpoints.assessmentAutonomousEvents(assessmentId, lastSeqRef.current));
       es = new EventSource(url, { withCredentials: true });
 
       es.onopen = () => setConnected(true);
@@ -193,7 +187,7 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
 
   const handleApproval = async (approvalId: string, decision: 'approved' | 'denied') => {
     try {
-      await apiRequest(`/assessments/${assessmentId}/autonomous/approve`, {
+      await apiRequest(endpoints.assessmentAutonomousApprove(assessmentId), {
         method: 'POST',
         body: { approval_id: approvalId, decision },
       });
@@ -206,7 +200,7 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
 
   const handleCancel = async () => {
     try {
-      await apiRequest(`/assessments/${assessmentId}/autonomous/cancel`, { method: 'POST' });
+      await apiRequest(endpoints.assessmentAutonomousCancel(assessmentId), { method: 'POST' });
       toast.info('Assessment cancelled');
       void loadSnapshot();
     } catch (e) {
@@ -246,6 +240,8 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
   const isActive = snapshot.status === 'queued' || snapshot.status === 'running' || snapshot.status === 'paused';
   const findings = (snapshot.results?.findings ?? []) as Array<Record<string, unknown>>;
   const passport = snapshot.results?.releasePassport as Record<string, unknown> | undefined;
+  const planDomains = (snapshot.plan?.domains ?? []) as string[];
+  const showLiveAppTab = Boolean(liveAppUrl) || planDomains.length === 0 || planDomains.includes('qa');
 
   return (
     <Row gutter={[16, 16]}>
@@ -342,20 +338,148 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
             <Alert type="error" message="Execution Error" description={snapshot.error} showIcon className="mb-4" />
           )}
 
+          {/* Tester Summary Strip */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-muted-foreground">Verdict:</span>
+              {/* One verdict: the report's. The agent workflow's own pass is not shown when checks were not run. */}
+              {productData?.assessment?.answer?.verdict ? (
+                <StatusTag status={productData.assessment.answer.verdict} label={productData.assessment.answer.verdict.toUpperCase()} />
+              ) : (
+                <span className="rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  {isActive ? 'In Progress' : 'Not final yet'}
+                </span>
+              )}
+              {productData?.assessment?.answer?.headline ? (
+                <span className="text-muted-foreground">· {productData.assessment.answer.headline}</span>
+              ) : (snapshot.results?.reasons ?? []).length > 0 ? (
+                <span className="text-muted-foreground">· {(snapshot.results?.reasons ?? [])[0]}</span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span>
+                Findings: <strong className="text-foreground">{findings.length}</strong>
+              </span>
+              <span>
+                Duration: <strong className="text-foreground">{formatDuration(durationMs)}</strong>
+              </span>
+              {snapshot.status === 'completed' && (() => {
+                const rep = productData?.assessment?.report;
+                const repBuilding = rep && (rep.status === 'waiting' || rep.status === 'queued' || rep.status === 'building');
+                if (rep?.status === 'done' && rep.id) {
+                  return (
+                    <Space size={4}>
+                      <a
+                        href={productService.reportUrl(rep.id, 'html')}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+                      >
+                        <FileText className="h-3 w-3" />
+                        Report (HTML)
+                      </a>
+                      <a
+                        href={productService.reportUrl(rep.id, 'pdf')}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted/40"
+                      >
+                        <Download className="h-3 w-3" />
+                        PDF
+                      </a>
+                    </Space>
+                  );
+                }
+                return (
+                  <Button
+                    size="small"
+                    icon={<FileText className="h-3 w-3" />}
+                    loading={Boolean(repBuilding) || rebuildReport.isPending}
+                    onClick={() => rebuildReport.mutate(assessmentId)}
+                  >
+                    {repBuilding ? 'Building Report…' : 'Generate Report'}
+                  </Button>
+                );
+              })()}
+            </div>
+          </div>
+
           <Tabs
             size="small"
-            defaultActiveKey="workflow"
+            defaultActiveKey={isActive ? 'timeline-tests' : 'results'}
             items={[
               {
-                key: 'workflow',
-                label: 'Workflow',
+                key: 'results',
+                label: 'Results & Checks',
                 children: (
                   <div className="space-y-3">
-                    <WorkflowArchitectureGraph plan={snapshot.plan} overallStatus={snapshot.status} />
+                    <NodeResults assessmentId={assessmentId} snapshot={snapshot} events={events} />
+                    {findings.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="text-xs font-semibold text-foreground">Findings ({findings.length})</div>
+                        <DataTable
+                          rowKey={(r) => String(r.finding_id ?? r.fingerprint ?? Math.random())}
+                          dataSource={findings}
+                          columns={[
+                            { title: 'Severity', dataIndex: 'severity', width: 110, render: (s) => <StatusTag status={String(s)} label={String(s).toUpperCase()} /> },
+                            { title: 'Title', dataIndex: 'title' },
+                            { title: 'Source', dataIndex: 'source', width: 130, render: (s) => <span className="font-mono text-xs">{String(s)}</span> },
+                          ]}
+                        />
+                      </div>
+                    )}
+                    {Boolean(passport?.passport_id) && (
+                      <div className="flex items-center justify-end gap-2 pt-1 text-[11px] text-muted-foreground">
+                        <span>Release Passport:</span>
+                        <span className="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px]">
+                          {String(passport?.passport_id ?? '')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: 'timeline-tests',
+                label: 'Timeline',
+                children: <ExecutionTimelinePanel assessmentId={assessmentId} events={events} />,
+              },
+              {
+                key: 'workflow',
+                label: 'Pipeline',
+                children: (
+                  <div className="space-y-3">
+                    <WorkflowArchitectureGraph
+                      plan={snapshot.plan}
+                      overallStatus={snapshot.status}
+                      selectedNodeId={selectedNodeId}
+                      onSelectNode={(nodeId) => setSelectedNodeId((prev) => (prev === nodeId ? null : nodeId))}
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>Click a stage to inspect its checks and logs.</span>
+                      {selectedNodeId && (
+                        <button
+                          type="button"
+                          className="text-primary hover:underline"
+                          onClick={() => setSelectedNodeId(null)}
+                        >
+                          Clear selection
+                        </button>
+                      )}
+                    </div>
                     <Progress
                       percent={snapshot.progress}
                       status={snapshot.status === 'failed' ? 'exception' : snapshot.status === 'completed' ? 'success' : 'active'}
                     />
+                    {selectedNodeId && (
+                      <NodeInspectorPanel
+                        assessmentId={assessmentId}
+                        selectedNodeId={selectedNodeId}
+                        snapshot={snapshot}
+                        events={events}
+                        onClose={() => setSelectedNodeId(null)}
+                      />
+                    )}
                   </div>
                 ),
               },
@@ -370,62 +494,6 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
                       <span><span className="text-muted-foreground">Duration </span><span className="font-medium">{formatDuration(durationMs)}</span></span>
                     </div>
                     <AssessmentAgents assessmentId={assessmentId} events={events} />
-                  </div>
-                ),
-              },
-              {
-                key: 'tasks',
-                label: `Tasks (${snapshot.plan?.tasks?.length ?? 0})`,
-                children: (
-                  <DataTable<PlannedTaskItem>
-                    rowKey="taskId"
-                    pagination={false}
-                    dataSource={snapshot.plan?.tasks ?? []}
-                    columns={[
-                      { title: 'Order', dataIndex: 'parallelGroup', width: 65, align: 'center' },
-                      { title: 'Task', dataIndex: 'title', render: (t) => <span className="font-medium text-foreground">{t}</span> },
-                      { title: 'Agent', dataIndex: 'agentName', render: (a) => <span className="font-medium text-foreground">{formatAgentName(a)}</span> },
-                      {
-                        title: 'Dependencies',
-                        dataIndex: 'dependsOn',
-                        render: (deps: string[]) => (deps.length ? deps.join(', ') : <span className="text-muted-foreground">None</span>),
-                      },
-                      {
-                        title: 'Status',
-                        dataIndex: 'status',
-                        width: 120,
-                        align: 'center',
-                        render: (s: string) => renderTaskStatusBadge(s),
-                      },
-                    ]}
-                  />
-                ),
-              },
-              {
-                key: 'results',
-                label: 'Results',
-                children: (
-                  <div className="space-y-3">
-                    <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }}>
-                      <Descriptions.Item label="Verdict">
-                        {snapshot.verdict ? <StatusTag status={snapshot.verdict} label={snapshot.verdict.toUpperCase()} /> : 'Pending'}
-                      </Descriptions.Item>
-                      <Descriptions.Item label="Passport ID">
-                        <span className="font-mono text-xs">{String(passport?.passport_id ?? 'Pending')}</span>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="Reasons" span={2}>
-                        {(snapshot.results?.reasons ?? []).join(' · ') || '—'}
-                      </Descriptions.Item>
-                    </Descriptions>
-                    <DataTable
-                      rowKey={(r) => String(r.finding_id ?? r.fingerprint ?? Math.random())}
-                      dataSource={findings}
-                      columns={[
-                        { title: 'Severity', dataIndex: 'severity', render: (s) => <StatusTag status={String(s)} label={String(s).toUpperCase()} /> },
-                        { title: 'Title', dataIndex: 'title' },
-                        { title: 'Source', dataIndex: 'source', render: (s) => <span className="font-mono text-xs">{String(s)}</span> },
-                      ]}
-                    />
                   </div>
                 ),
               },
@@ -460,7 +528,91 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
         >
           <Tabs
             size="small"
+            defaultActiveKey={liveAppUrl && showLiveAppTab ? 'live-app' : 'exec-logs'}
             items={[
+              ...(showLiveAppTab
+                ? [
+                    {
+                      key: 'live-app',
+                label: (
+                  <span className="inline-flex items-center gap-1">
+                    <Monitor className="h-3.5 w-3.5" />
+                    <span>Live App &amp; UI</span>
+                  </span>
+                ),
+                children: (
+                  <div className="space-y-2.5 h-[410px] overflow-y-auto pr-1">
+                    <div className="flex items-center justify-between gap-2 rounded border bg-muted/30 px-2.5 py-1.5 text-xs">
+                      <span className="truncate font-mono text-[11px]">
+                        {liveAppUrl ? liveAppUrl : sandbox?.status === 'building' || sandbox?.status === 'starting' ? `Sandbox: ${sandbox.status}…` : 'App not running yet'}
+                      </span>
+                      {liveAppUrl && (
+                        <Space size="small">
+                          <Button size="small" icon={<RotateCw className="h-3 w-3" />} onClick={() => setPreviewNonce((n) => n + 1)} />
+                          <a href={liveAppUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
+                            Open <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </Space>
+                      )}
+                    </div>
+
+                    {liveAppUrl ? (
+                      <iframe
+                        key={`${liveAppUrl}-${previewNonce}`}
+                        src={liveAppUrl}
+                        title="Live Application Preview"
+                        className="h-[240px] w-full rounded border bg-white"
+                        sandbox="allow-scripts allow-same-origin allow-forms"
+                      />
+                    ) : noAppReason || uploadProblems ? (
+                      <div className="space-y-2 rounded border border-dashed p-3">
+                        <p className="text-xs font-semibold text-foreground">No app preview · {noAppReason ?? 'there is a problem with the upload'}</p>
+                        {productData?.sourceIssues?.length ? <UploadProblemList issues={productData.sourceIssues} /> : null}
+                        {productData && uploadProblems && (
+                          <ExplanationBox productId={productId} explanation={productData.intakeExplanation ?? null} subject="intake" />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex h-[140px] items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
+                        {sandbox?.status === 'failed'
+                          ? 'Sandbox build failed — see Sandbox Logs.'
+                          : sandbox?.status === 'building' || sandbox?.status === 'starting'
+                            ? 'Building and starting the app…'
+                            : !sandbox?.available
+                              ? "Docker is not available, so the app can't be started."
+                              : 'The app has not been started. Start it from the Sandbox card, or set a Live URL.'}
+                      </div>
+                    )}
+
+                    {uiRuns.length > 0 && (
+                      <div className="space-y-2 border-t pt-2">
+                        <div className="text-xs font-semibold text-foreground">Live UI Testing Progress</div>
+                        {uiRuns.map((ur) => (
+                          <div key={ur.runId} className="space-y-1.5 rounded border bg-background p-2 text-xs">
+                            <div className="flex items-center justify-between">
+                              <span className="font-medium uppercase">{ur.tool}</span>
+                              <StatusTag status={ur.status} label={ur.status} />
+                            </div>
+                            {ur.statusDetail && <div className="text-[11px] text-muted-foreground">{ur.statusDetail}</div>}
+                            {ur.screenshots && ur.screenshots.length > 0 && (
+                              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                                {ur.screenshots.map((sc) => (
+                                  <a key={sc.name} href={sc.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded border">
+                                    <img src={sc.url} alt={sc.label} className="h-20 w-full object-cover" />
+                                    <div className="truncate bg-muted/40 px-1.5 py-0.5 text-[10px]">{sc.label}</div>
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+                  ]
+                : []),
               {
                 key: 'exec-logs',
                 label: `Execution Logs (${filteredEvents.length})`,
@@ -533,7 +685,10 @@ export function LiveExecutionMonitor({ assessmentId, productId }: LiveExecutionM
                         ? 'Loading sandbox logs…'
                         : sandboxLogs.isError
                           ? 'No sandbox logs available yet.'
-                          : sandboxLogs.data || 'No sandbox output recorded.'}
+                          : sandboxLogs.data ||
+                            (noAppReason
+                              ? `No sandbox for this product: ${noAppReason}.`
+                              : 'No sandbox output yet: the app has not been built.')}
                     </pre>
                   </div>
                 ),

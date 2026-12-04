@@ -323,3 +323,26 @@ def retrieve_agent_context(
     lines.append("</project_memory_context>")
 
     return "\n".join(lines)
+
+
+def index_procedural_fix_memory(
+    db: Session,
+    product: Product,
+    title: str,
+    fix_steps: Sequence[str],
+    source_ref: str | None = None,
+    created_by: str = "system",
+) -> ProjectMemoryDocument:
+    """Persist a verified procedural fix lesson in tenant-isolated project memory."""
+    body = f"Fix pattern for {product.name}:\n" + "\n".join(f"- {s}" for s in fix_steps if s.strip())
+    return store_memory_document(
+        db=db,
+        organization_id=product.organization_id,
+        project_id=product.id,
+        doc_type="procedural_fix",
+        title=title[:180],
+        content=body,
+        source_ref=source_ref,
+        metadata={"kind": "procedural_fix"},
+        created_by=created_by,
+    )

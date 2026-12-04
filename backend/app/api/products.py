@@ -1,9 +1,8 @@
 import secrets
-import zipfile
 from datetime import UTC
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +15,8 @@ from ..models import Assessment, Job, Product, TestRun, utcnow
 from ..testing import evidence
 from ..products.intake import IntakeError, parse_github_url
 from ..products.service import APP_TYPE_LABELS, capabilities, validate_target_url
+from ..products import preflight, service
+from ..products.upload_check import problem_with_disk, problem_with_upload
 from ..schemas import (
     AssessmentIn,
     AssessmentOut,
@@ -70,6 +71,10 @@ def to_out(db: Session, p: Product) -> ProductOut:
         capabilities=capabilities(p),
         assessment=_assessment_out(db, p),
         sandbox=sandbox_out(db, p),
+        source_issues=d.get("sourceIssues") or [],
+        intake_explanation=(
+            explain.out(explain.latest(db, p.id, "intake")) if (d.get("sourceIssues") or p.status == "failed") else None
+        ),
     )
 
 
@@ -81,9 +86,20 @@ def sandbox_out(db: Session, p: Product) -> SandboxOut:
     available, why = docker.status()
     sb = p.sandbox
     app_type = (p.discovery or {}).get("applicationType")
-    needed = app_type not in sandbox.NO_WEB_SERVER
+    needed = sandbox.needs_web_server(p.discovery)
     if not needed and (sb is None or sb.status != "running"):
-        reason = "Desktop app · no web server to run" if app_type == "desktop" else "No web server to run"
+        issues = (p.discovery or {}).get("sourceIssues") or []
+        blocking = next((i for i in issues if i.get("severity") in ("error", "info")), None)
+        reason = (
+            f"Nothing to build · {blocking['title']}"
+            if blocking and app_type not in ("mobile-app", "mobile-artifact")
+            else
+            "Desktop app · no web server to run"
+            if app_type == "desktop"
+            else "Mobile app · test its backend with a Live URL"
+            if app_type in ("mobile-app", "mobile-artifact")
+            else "No web server to run"
+        )
         return SandboxOut(available=available, needed=False, status="none", detail=reason, recipe=None, url=None, started_at=None, expires_at=None)
     if sb is None:
         return SandboxOut(available=available, needed=True, status="none", detail=None if available else why, recipe=None, url=None, started_at=None, expires_at=None)
@@ -149,11 +165,17 @@ async def register_zip(
         email = assessments.normalize_email(owner_email)
     except ValueError as exc:
         raise _unprocessable(str(exc)) from exc
-    if not (file.filename or "").lower().endswith(".zip"):
-        raise _unprocessable("Upload a .zip file.")
+    filename_lower = (file.filename or "").lower()
+    allowed_exts = tuple(f".{f.lower().lstrip('.')}" for f in settings.upload_formats)
+    matched_ext = next((e for e in allowed_exts if filename_lower.endswith(e)), None)
+    if not matched_ext:
+        raise _unprocessable(f"Upload one of: {', '.join(allowed_exts)}.")
+    if low_disk := problem_with_disk(settings.uploads_dir, settings.min_free_disk_mb):
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, low_disk)
 
+    ext = matched_ext.lstrip(".")
     limit = settings.max_upload_mb * 1024 * 1024
-    upload_path = settings.uploads_dir / f"{secrets.token_hex(12)}.zip"
+    upload_path = settings.uploads_dir / f"{secrets.token_hex(12)}.{ext}"
     size = 0
     try:
         with open(upload_path, "wb") as out:
@@ -162,8 +184,8 @@ async def register_zip(
                 if size > limit:
                     raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File is larger than {settings.max_upload_mb} MB.")
                 out.write(chunk)
-        if size == 0 or not zipfile.is_zipfile(upload_path):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a valid ZIP file.")
+        if why := problem_with_upload(upload_path, ext):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, why)
     except HTTPException:
         upload_path.unlink(missing_ok=True)
         raise
@@ -172,7 +194,7 @@ async def register_zip(
         name=name.strip(),
         environment=environment,
         risk_tier=risk_tier,
-        source_type="zip",
+        source_type=ext,
         owner_id=user.id,
         status="queued",
         status_detail="Queued",
@@ -180,8 +202,8 @@ async def register_zip(
     db.add(product)
     db.commit()
     assessment = assessments.create(db, product, picked, email, user.id)
-    enqueue(db, "product.intake", user.id, product.id, {"source": "zip", "uploadPath": str(upload_path)})
-    audit.record(db, user.id, "product.register", "product", product.id, {"source": "zip", "bytes": size}, request)
+    enqueue(db, "product.intake", user.id, product.id, {"source": ext, "uploadPath": str(upload_path)})
+    audit.record(db, user.id, "product.register", "product", product.id, {"source": ext, "bytes": size}, request)
     audit.record(db, user.id, "assessment.create", "assessment", assessment.id, {"checks": picked}, request)
     return to_out(db, product)
 
@@ -268,7 +290,8 @@ def _settings_out(db: Session, product: Product) -> ProductSettingsOut:
     changed = bool(sb and sb.status == "running" and sb.started_at and any(
         _utc(r.updated_at) > _utc(sb.started_at) for r in product_settings.rows(db, product.id, "app")
     ))  # fmt: skip
-    return ProductSettingsOut(items=items, suggested=[n for n in wanted if n not in have], restart_needed=changed)
+    login_fields = [{"name": k, "description": v} for k, v in product_settings.LOGIN_FIELDS.items()]
+    return ProductSettingsOut(items=items, suggested=[n for n in wanted if n not in have], restart_needed=changed, login_fields=login_fields)
 
 
 @router.get("/{product_id}/settings", response_model=ProductSettingsOut)
@@ -308,6 +331,17 @@ def explain_sandbox(product_id: str, request: Request, db: Session = Depends(get
     return to_out(db, product)
 
 
+@router.post("/{product_id}/source/explain", response_model=ProductOut)
+def explain_source(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    """Ask the AI model (again) what is wrong with the upload."""
+    product = get_owned(db, product_id, user)
+    if not (product.discovery or {}).get("sourceIssues") and product.status != "failed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to explain: no problem was found with the upload.")
+    explain.request_intake(db, product, user.id, force=True)  # AI when it works, built-in rules otherwise
+    audit.record(db, user.id, "source.explain", "product", product.id, request=request)
+    return to_out(db, product)
+
+
 @router.get("/{product_id}/sandbox/logs", response_class=PlainTextResponse)
 def sandbox_logs(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> PlainTextResponse:
     product = get_owned(db, product_id, user)
@@ -316,10 +350,10 @@ def sandbox_logs(product_id: str, db: Session = Depends(get_db), user: User = De
 
 
 @router.get("/{product_id}/sandbox/activity")
-def sandbox_activity(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> JSONResponse:
+def sandbox_activity(product_id: str, full: bool = Query(False), db: Session = Depends(get_db), user: User = Depends(current_user)) -> JSONResponse:
     """The live view of a build: status, step trail and log. Polled while a build runs."""
     product = get_owned(db, product_id, user)
-    return JSONResponse(sandbox.activity(product), headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+    return JSONResponse(sandbox.activity(product, full=full), headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.post("/{product_id}/rediscover", response_model=ProductOut)
@@ -333,6 +367,19 @@ def rediscover(product_id: str, request: Request, db: Session = Depends(get_db),
     db.commit()
     enqueue(db, "product.discover", user.id, product.id)
     audit.record(db, user.id, "product.rediscover", "product", product.id, request=request)
+    return to_out(db, product)
+
+
+@router.post("/{product_id}/confirm", response_model=ProductOut)
+def confirm_preflight(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
+    """The owner confirms the pre-flight report: building and testing start now."""
+    product = get_owned(db, product_id, user)
+    if product.status != "ready":
+        raise HTTPException(status.HTTP_409_CONFLICT, "The upload isn't ready to be confirmed.")
+    if not preflight.awaiting_confirmation(product.discovery):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing is waiting for confirmation.")
+    service.confirm_and_start(db, product, user.id)
+    audit.record(db, user.id, "product.preflight.confirm", "product", product.id, request=request)
     return to_out(db, product)
 
 

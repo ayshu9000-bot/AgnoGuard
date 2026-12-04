@@ -53,7 +53,7 @@ Prerequisites: Docker Desktop running, backend and frontend started ([developmen
 ## 5. Live URL
 
 - [ ] Adding a URL needs the "allowed to test" tick
-- [ ] A URL marked **Production** is refused for every check except Security (source scan)
+- [ ] A URL marked **Production**: UI, API and deployment checks show Ready but don't start by themselves; they run read-only when started by hand. Performance and any write test (even approved) are refused
 - [ ] `localhost` URLs work for UI and Security (running app)
 
 ## 6. API check

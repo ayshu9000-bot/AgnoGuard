@@ -61,7 +61,7 @@ export interface Product {
   riskTier: RiskTier;
   repositoryUrl: string | null;
   registeredAt: string;
-  sourceType: 'zip' | 'github';
+  sourceType: 'zip' | 'github' | 'apk' | 'aab' | 'ipa';
   status: ProductStatus;
   statusDetail: string | null;
   discovery: ProductDiscovery | null;
@@ -70,6 +70,17 @@ export interface Product {
   /** Latest assessment: what the owner asked to check. */
   assessment: ProductAssessment | null;
   sandbox: ProductSandbox;
+  /** Problems with the upload, found before any build (empty, no code, nothing to run...). */
+  sourceIssues?: SourceIssue[];
+  /** AI-written (or built-in rules) explanation of those problems. Advisory only. */
+  intakeExplanation?: FailureExplanation | null;
+}
+
+export interface SourceIssue {
+  code: string;
+  title: string;
+  detail: string;
+  severity: 'error' | 'warning' | 'info';
 }
 
 export interface ProductSandbox {
@@ -105,7 +116,7 @@ export type CheckKey = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
 /** Checks that run as test runs today. */
 export type RunnableCheck = 'ui' | 'api' | 'performance' | 'security' | 'deployment';
 export type CheckGroup = 'testing' | 'security' | 'deployment';
-export type CheckStatus = 'waiting' | 'ready' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled';
+export type CheckStatus = 'waiting' | 'ready' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped' | 'cancelled' | 'needs-input';
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed' | 'blocked' | 'skipped';
 
 export interface AssessmentCheck {
@@ -115,6 +126,45 @@ export interface AssessmentCheck {
   status: CheckStatus;
   reason: string | null;
   runId: string | null;
+  /** Plain words for a check that did not pass cleanly: what happened, why, what to do. */
+  guidance?: Guidance | null;
+}
+
+/** The one thing to do. */
+export type ActionKind = 'answer' | 'settings' | 'target' | 'sandbox' | 'start-app' | 'run' | 'rerun';
+export interface GuidanceAction {
+  kind: ActionKind;
+  label: string;
+}
+export interface Guidance {
+  code: string;
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  what: string;
+  why: string;
+  fix: string;
+  action: GuidanceAction | null;
+  /** waiting: needs you · problem: could not finish · blocked: could not start · na: does not apply to this app. */
+  result: 'waiting' | 'problem' | 'blocked' | 'na' | 'partial';
+}
+
+/** One row of "is your app ready to test?". */
+export interface ReadinessRow {
+  key: string;
+  label: string;
+  state: 'ok' | 'pending' | 'action' | 'optional' | 'na';
+  text: string;
+  action: GuidanceAction | null;
+}
+
+/** One answer for the whole assessment. The verdict is the report's, never made up here. */
+export interface AssessmentAnswer {
+  state: 'preparing' | 'running' | 'waiting-you' | 'pass' | 'fail' | 'inconclusive' | 'checking' | 'nothing';
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  headline: string;
+  verdict: Verdict | null;
+  tested: Array<{ key: CheckKey; label: string }>;
+  notTested: Array<{ key: CheckKey; label: string; guidance: Guidance }>;
+  action: GuidanceAction | null;
 }
 
 export interface AssessmentStep {
@@ -140,6 +190,10 @@ export interface ProductAssessment {
   stopped: boolean;
   /** One step per check: order, on/off, condition. */
   workflow: WorkflowStep[];
+  /** What happened, in plain words, with one verdict. */
+  answer?: AssessmentAnswer | null;
+  /** The same short checklist for every kind of app. */
+  readiness?: ReadinessRow[];
 }
 
 export interface WorkflowStep {
@@ -188,7 +242,7 @@ export interface ProductTarget {
 export interface Capability {
   key: 'ui' | 'api' | 'performance' | 'security' | 'deployment';
   label: string;
-  status: 'ready' | 'needs-target' | 'needs-spec' | 'unavailable' | 'blocked';
+  status: 'ready' | 'needs-build' | 'needs-target' | 'needs-spec' | 'unavailable' | 'blocked';
   reason: string | null;
 }
 
@@ -199,7 +253,10 @@ export interface ProductDiscovery {
   truncated: boolean;
   languages: Array<{ name: string; files: number; percent: number }>;
   frameworks: string[];
-  applicationType: 'full-stack' | 'web-frontend' | 'backend-api' | 'library' | 'desktop' | 'unknown';
+  applicationType: 'full-stack' | 'web-frontend' | 'backend-api' | 'mobile-app' | 'mobile-artifact' | 'library' | 'desktop' | 'unknown';
+  hasFrontend?: boolean;
+  hasBackend?: boolean;
+  architectureScope?: 'full-stack' | 'frontend-only' | 'backend-only' | 'unknown';
   packageManagers: string[];
   dependencyCounts: Record<string, number>;
   startCommands: Array<{ command: string; source: string }>;
@@ -207,7 +264,63 @@ export interface ProductDiscovery {
   runtimeApiSpec: string | null;
   testConfigs: Array<{ tool: string; path: string }>;
   containerFiles: string[];
+  /** A web app packed as a mobile app (Capacitor / Ionic): its web part and native projects. */
+  hybrid?: HybridApp | null;
+  folderTree?: string[];
   runnable: { status: 'blocked' | 'ready'; reason: string | null };
+  /** What was found in the upload, confirmed by the owner before testing starts. Absent on older products. */
+  preflight?: Preflight;
+}
+
+export interface HybridApp {
+  framework: string;
+  projectDir: string;
+  webDir: string | null;
+  webBuildCommand: string | null;
+  hasAndroid: boolean;
+  hasIos: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: string | null;
+  actor: { id: string; name: string; email: string | null; kind: 'user' | 'system' };
+  action: string;
+  category: string;
+  target: { type: string | null; id: string | null; label: string | null };
+  details: Record<string, unknown> | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  total: number;
+  /** The kinds of entries that exist, for the category filter. */
+  categories: string[];
+  limit: number;
+  offset: number;
+}
+
+export interface AuditQuery {
+  q?: string;
+  category?: string;
+  source?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface Preflight {
+  hybrid?: HybridApp | null;
+  frameworks: string[];
+  languages: string[];
+  entryPoints: string[];
+  containerFiles: string[];
+  skipped: Array<{ path: string; files: number; megabytes: number }>;
+  skippedTotal: number;
+  secretFiles: string[];
+  secretFilesTotal: number;
+  /** How the secret files were found (by name only), as written by the backend. */
+  secretsChecked: string;
+  confirmed: boolean;
 }
 
 export interface RegisterGithubRequest extends AssessmentInput {
@@ -223,7 +336,7 @@ export interface SetTargetRequest {
   authorized: boolean;
 }
 
-export type TestRunStatus = 'queued' | 'running' | 'completed' | 'error' | 'blocked' | 'cancelled';
+export type TestRunStatus = 'queued' | 'running' | 'completed' | 'error' | 'blocked' | 'cancelled' | 'needs-input';
 export type TestResultStatus = 'passed' | 'failed' | 'error' | 'blocked' | 'unsupported' | 'inconclusive' | 'skipped';
 
 export interface TestArtifact {
@@ -250,9 +363,37 @@ export interface TestRun {
   metrics: Record<string, unknown> | null;
   artifacts: TestArtifact[];
   error: string | null;
+  /** While status is "needs-input": what the app asked for. Never holds secrets. */
+  pause: RunPause | null;
+  /** Plain words for a run that could not start, could not finish or is waiting. */
+  guidance?: Guidance | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/** A check that stopped because the app asked for something only the owner has (a sign-in, a code). */
+export interface RunPause {
+  need?: {
+    kind: 'login' | 'otp' | 'captcha' | 'social-login';
+    /** What to do when there is nothing to type (a CAPTCHA, a sign-in through another company). */
+    help?: string | null;
+    label: string;
+    reason: string;
+    path: string;
+    stage: 'crawl' | 'sign-in';
+    fields: Array<{ name: string; label: string; secret: boolean }>;
+    pagesDone: number;
+    pagesWaiting: number;
+  };
+  attempts?: number;
+}
+
+export interface RunInputRequest {
+  action: 'provide' | 'use-saved' | 'skip';
+  values?: Record<string, string>;
+  /** Keep a provided sign-in as the product's test login. */
+  save?: boolean;
 }
 
 /** The live view of a sandbox build. */
@@ -262,6 +403,15 @@ export interface SandboxActivity {
   recipe: string | null;
   steps: { at: string; text: string }[];
   log: string;
+  /** Lines folded out of the log, by kind (download progress, package warnings). */
+  hidden: Record<string, number>;
+  /** Where the build stands: current step, time used against the limit, and how long it has been quiet. */
+  progress: {
+    elapsedSeconds: number;
+    limitSeconds: number;
+    quietSeconds: number | null;
+    step: { index: number; total: number; title: string; label: string | null } | null;
+  } | null;
 }
 
 /** A run in a list across products. */
@@ -299,7 +449,7 @@ export interface StartRunRequest {
 }
 
 export interface ProductSetting {
-  scope: 'app' | 'test';
+  scope: 'app' | 'test' | 'login';
   name: string;
   secret: boolean;
   value: string | null;
@@ -311,11 +461,15 @@ export interface ProductSettings {
   items: ProductSetting[];
   suggested: string[];
   restartNeeded: boolean;
+  /** The test-login fields (scope "login"), from the backend. */
+  loginFields?: Array<{ name: string; description: string }>;
 }
 
 /** Settings from backend/.env. Secrets appear only as set / not set. */
 export interface AppConfig {
   maxUploadMb: number;
+  /** File types the upload accepts, from the backend (e.g. "zip"). */
+  uploadFormats: string[];
   maxExtractedMb: number;
   maxFiles: number;
   githubTokenSet: boolean;
@@ -392,6 +546,32 @@ export interface AgentSummary {
   defaultSystemPrompt?: string;
   /** The AWS service the pattern comes from. */
   inspiredBy?: string | null;
+  /** Which kinds of product it works on, as platform ids from GET /agents (e.g. "web", "mobile"). */
+  platforms?: string[];
+}
+
+/** A kind of product agents work on. The list and labels come from the backend (GET /agents). */
+export interface AgentPlatform {
+  id: string;
+  label: string;
+}
+
+/** One turn of a connection-check chat with an agent. */
+export interface AgentChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** The answer of POST /agents/{id}/chat. A failed model call is `ok: false` with the reason. */
+export interface AgentChatReply {
+  ok: boolean;
+  reply: string | null;
+  error: string | null;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
 }
 
 /** Agent runs: what the backend reports (snake_case on the wire, mapped in services). Output is advisory. */

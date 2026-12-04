@@ -114,7 +114,7 @@ export function RunsPage({ kind }: { kind: Kind }) {
                 {
                   title: 'Status',
                   dataIndex: 'status',
-                  render: (_, r) => <RunStatusPill status={r.status} />,
+                  render: (_, r) => <RunStatusPill status={r.status} summary={r.summary} />,
                 },
                 {
                   title: 'Summary',

@@ -6,7 +6,7 @@ Tool: **Schemathesis 4.33.4** (pinned in `backend/pyproject.toml`). Code: `backe
 
 ## Where requests go
 
-To the **live URL** if one is set and authorised, otherwise to the **running sandbox** (`http://127.0.0.1:<port>`). No target → the check is blocked. Production → refused.
+To the **live URL** if one is set and authorised, otherwise to the **running sandbox** (`http://127.0.0.1:<port>`). No target → the check is blocked. Production → read-only only, started by hand (never automatically); write requests are refused, even approved.
 
 ## Finding the spec
 

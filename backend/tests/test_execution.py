@@ -60,6 +60,15 @@ def test_the_verdict_is_reported_with_the_status():
     assert ev == [{"type": "assessment.status", "id": "e0", "ts": NOW, "status": "completed", "verdict": "fail"}]
 
 
+def test_the_final_status_comes_after_the_node_updates():
+    # A viewer stops listening once the status is final: the node results of the same batch must come first.
+    done = snap(status="completed", verdict="fail", nodes={"api": ("failed", "1 finding"), "verdict": ("completed", "FAIL")})
+    for prev in (None, snap()):
+        ev = execution.diff(prev, done, "asm_x", 0, NOW)
+        assert types(ev)[-1] == "assessment.status"
+        assert {e["nodeId"]: e["status"] for e in ev if e["type"] == "node.status"} == {"api": "failed", "verdict": "completed"}
+
+
 # ── From real data ───────────────────────────────────────────────────────────
 def _snapshot(pid, aid):
     from app.db import SessionLocal

@@ -44,7 +44,7 @@ class AgentConfigUpdate(BaseModel):
     `parameters` is stored but no agent reads it yet."""
 
     enabled: bool = True
-    provider_override: Literal["anthropic", "openrouter", "ollama"] | None = None
+    provider_override: str | None = Field(None, max_length=60)
     model_override: str | None = Field(None, max_length=150)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     max_tokens: int = Field(2048, ge=256, le=8192)
@@ -497,3 +497,99 @@ def list_tools(_: User = Depends(current_user)) -> dict[str, Any]:
             "timeout_s": d.timeout_s,
         })
     return {"items": items, "total": len(items)}
+
+
+# ─── Chat: a quick check that an agent really reaches its AI model ─────────
+
+_chat_log = __import__("logging").getLogger(__name__)
+
+
+class AgentChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=4000)
+
+
+class AgentChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[AgentChatTurn] = Field(default_factory=list, max_length=10)
+    product_id: str | None = None
+
+
+def _chat_target(db: Session, agent_id: str, product_id: str | None) -> tuple[str, str, str, float | None, int, float]:
+    """(provider, model, system prompt, temperature, max tokens, timeout) the agent would really use.
+    Raises 404 for an unknown agent, 409 when it has no AI model to talk to."""
+    from .. import ai_settings  # noqa: PLC0415
+
+    custom = db.get(CustomAgent, agent_id)
+    legacy = next((a for a in legacy_agents.AGENTS if a.id == agent_id), None)
+    if legacy is None and custom is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Agent '{agent_id}' not found.")
+
+    if custom is not None and legacy is None:
+        if custom.development_status == "Planned" or not custom.enabled:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This agent is planned or turned off.")
+        provider = (custom.provider or ai_settings.get_provider()).lower()
+        model = custom.model or (ai_settings.DEFAULT_MODELS.get(provider) if provider != ai_settings.get_provider() else ai_settings.get_model())
+        return provider, model, custom.system_prompt or f"You are {custom.name}.", None, 1024, 60.0
+
+    assert legacy is not None
+    if not legacy.built:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This agent is planned: nothing runs it yet.")
+    if not legacy.uses_ai:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This agent runs on fixed rules and has no AI model to chat with.")
+    cfg = effective(db, agent_id, product_id)
+    if not cfg.enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This agent is turned off in its configuration.")
+    reg_def = AgentRegistry.get_definition(agent_id)
+    from ..agent_platform.config import resolve_model  # noqa: PLC0415
+
+    provider = (cfg.provider or ai_settings.get_provider()).lower()
+    model = resolve_model(cfg, reg_def.default_model if reg_def else None)
+    saved = _find_config(db, agent_id, product_id) or _find_config(db, agent_id, None)
+    saved_prompt = saved.parameters.get("system_prompt") if saved and isinstance(saved.parameters, dict) else None
+    prompt = saved_prompt or (reg_def.system_prompt if reg_def else "") or f"You are the {legacy.name} in AgnoGuard. {legacy.summary} Rule: {legacy.rule}"
+    # A connection check, not a full run: keep the answer short and the wait bounded.
+    return provider, model, prompt, cfg.temperature, min(cfg.max_tokens, 1024), min(cfg.timeout_s, 90.0)
+
+
+@router.post("/agents/{agent_id}/chat")
+def chat_with_agent(agent_id: str, body: AgentChatRequest, db: Session = Depends(get_db), _: User = Depends(current_user)) -> dict:
+    """Send one message to the agent's own model, with its own system prompt, and return the reply.
+    Proves the agent is connected to its LLM. Never saves anything and never runs tools.
+    A provider failure is an answer (`ok: false` with the reason), not an HTTP error."""
+    import time  # noqa: PLC0415
+
+    from .. import ai_settings  # noqa: PLC0415
+    from ..agent_platform.models.base import ChatMessage  # noqa: PLC0415
+    from ..agent_platform.models.exceptions import ModelProviderError  # noqa: PLC0415
+    from ..agent_platform.models.factory import ModelProviderFactory  # noqa: PLC0415
+
+    _known_product(db, body.product_id)
+    provider, model, prompt, temperature, max_tokens, timeout_s = _chat_target(db, agent_id, body.product_id)
+    base = {"agent_id": agent_id, "provider": provider, "model": model}
+    if not ai_settings.get_api_key():
+        return {**base, "ok": False, "reply": None, "error": "No AI key is set. Add AGNOGUARD_AI_API_KEY to backend/.env and restart the backend.", "latency_ms": 0}
+
+    messages = [ChatMessage(role="system", content=prompt)]
+    messages += [ChatMessage(role=t.role, content=t.content) for t in body.history]
+    messages.append(ChatMessage(role="user", content=body.message))
+    started = time.monotonic()
+    try:
+        res = ModelProviderFactory.get_provider(provider).generate(
+            model=model, messages=messages, temperature=0.2 if temperature is None else temperature, max_tokens=max_tokens, timeout_s=timeout_s
+        )
+    except ModelProviderError as exc:
+        return {**base, "ok": False, "reply": None, "error": f"{type(exc).__name__}: {redact(str(exc))}", "latency_ms": int((time.monotonic() - started) * 1000)}
+    except Exception:  # noqa: BLE001 - shown to the user as a failed check
+        _chat_log.exception("Agent chat failed for %s", agent_id)
+        return {**base, "ok": False, "reply": None, "error": "The model call failed unexpectedly. See the backend log.", "latency_ms": int((time.monotonic() - started) * 1000)}
+    return {
+        **base,
+        "ok": True,
+        "reply": res.content,
+        "model": res.model or model,
+        "error": None,
+        "latency_ms": int((time.monotonic() - started) * 1000),
+        "prompt_tokens": res.prompt_tokens,
+        "completion_tokens": res.completion_tokens,
+    }

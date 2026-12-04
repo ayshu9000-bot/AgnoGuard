@@ -80,6 +80,106 @@
   @apply overflow-hidden rounded-md border shadow-card;
 }
 
+/* PrimeReact: align surfaces, inputs, accordions, and overlays with Light & Dark design tokens */
+.dark .p-component {
+  color: hsl(var(--foreground));
+}
+
+.dark .p-accordion .p-accordion-header .p-accordion-header-link {
+  background: hsl(var(--muted) / 0.55);
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-accordion .p-accordion-header:not(.p-disabled).p-highlight .p-accordion-header-link,
+.dark .p-accordion .p-accordion-header:not(.p-disabled) .p-accordion-header-link:hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-accordion .p-accordion-content,
+.dark .p-panel .p-panel-content,
+.dark .p-panel .p-panel-header,
+.dark .p-card,
+.dark .p-dialog .p-dialog-header,
+.dark .p-dialog .p-dialog-content,
+.dark .p-dialog .p-dialog-footer,
+.dark .p-splitter {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-inputtext,
+.dark .p-inputtextarea,
+.dark .p-dropdown,
+.dark .p-inputnumber-input {
+  background: hsl(var(--background));
+  border-color: hsl(var(--input));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-inputtext:disabled,
+.dark .p-inputtextarea:disabled,
+.dark .p-dropdown.p-disabled {
+  background: hsl(var(--muted) / 0.5);
+  color: hsl(var(--muted-foreground));
+  opacity: 0.85;
+}
+
+.dark .p-inputtext::placeholder,
+.dark .p-inputtextarea::placeholder,
+.dark .p-dropdown .p-dropdown-label.p-placeholder {
+  color: hsl(var(--muted-foreground));
+}
+
+.dark .p-dropdown-panel,
+.dark .p-dropdown-items-wrapper {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-dropdown-panel .p-dropdown-items .p-dropdown-item {
+  color: hsl(var(--foreground));
+}
+
+.dark .p-dropdown-panel .p-dropdown-items .p-dropdown-item:not(.p-highlight):not(.p-disabled):hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-datatable .p-datatable-thead > tr > th,
+.dark .p-datatable .p-datatable-tbody > tr {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-datatable .p-datatable-thead > tr > th {
+  background: hsl(var(--muted) / 0.5);
+}
+
+.dark .p-inputswitch .p-inputswitch-slider {
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+}
+
+.dark .p-inputswitch.p-inputswitch-checked .p-inputswitch-slider {
+  background: hsl(var(--primary));
+}
+
+/* Friendly spacing for PrimeReact accordion headers */
+.p-accordion .p-accordion-header .p-accordion-header-link {
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.p-accordion .p-accordion-content {
+  padding: 1rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -12,11 +12,15 @@ os.environ["AGNOGUARD_DATA_DIR"] = tempfile.mkdtemp(prefix="agnoguard-test-")
 # Tests never build real images by accident; sandbox tests turn this on themselves.
 os.environ["AGNOGUARD_SANDBOX_AUTOSTART"] = "false"
 os.environ["AGNOGUARD_AUTO_RUN_CHECKS"] = "false"  # tests start runs themselves; test_autorun turns it on
+os.environ["AGNOGUARD_CONFIRM_BEFORE_RUN"] = "false"  # tests start runs themselves; test_preflight turns it on
 os.environ["AGNOGUARD_REPORT_PDF"] = "false"  # PDFs need the browser container; test_reports turns it on
 os.environ["AGNOGUARD_UI_AGENT"] = "agnoguard"  # Browser Use tests choose it per run (test_browser_use.py)
 # Never use the real keys from backend/.env in tests (no AI calls, no GitHub token).
 os.environ["AGNOGUARD_AI_API_KEY"] = ""
 os.environ["AGNOGUARD_GITHUB_TOKEN"] = ""
+# Nor this computer's Android SDK, Maestro or JDK from backend/.env: mobile tests choose their own.
+for _var in ("AGNOGUARD_ANDROID_SDK_DIR", "AGNOGUARD_MAESTRO_PATH", "AGNOGUARD_JAVA_HOME"):
+    os.environ[_var] = ""
 
 
 # Never the real database. SQLite in the temporary data dir by default. To run the suite on
@@ -117,6 +121,18 @@ SAMPLE_APP = {
     "shopflow/playwright.config.ts": "export default {}",
     "shopflow/node_modules/ignored/index.js": "x",
 }
+
+
+def mark_built(product_id: str) -> None:
+    """Pretend the app finished building, for tests that don't build a real image."""
+    from app.db import SessionLocal
+    from app.models import Sandbox
+
+    with SessionLocal() as db:
+        sb = db.get(Sandbox, product_id) or Sandbox(product_id=product_id)
+        sb.status, sb.url = "running", "http://127.0.0.1:9"
+        db.add(sb)
+        db.commit()
 
 
 def wait_ready(client: TestClient, product_id: str, timeout: float = 30) -> dict:

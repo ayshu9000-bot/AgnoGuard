@@ -1,8 +1,9 @@
 ﻿import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Collapse, Space } from 'antd';
-import { ArrowLeft, Code2, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Code2, ExternalLink, FileCode, Folder, RefreshCw, Trash2 } from 'lucide-react';
 import { AutonomousAssessmentPanel } from '@/features/assessment/AutonomousAssessmentPanel';
+import { WaitingRuns } from '@/features/testing/NeedsInputCard';
 import { RunApiTestDialog } from '@/features/testing/RunApiTestDialog';
 import { RunDeploymentDialog } from '@/features/testing/RunDeploymentDialog';
 import { RunPerformanceTestDialog } from '@/features/testing/RunPerformanceTestDialog';
@@ -20,6 +21,9 @@ import { BuildPanel } from './BuildPanel';
 import { ENVIRONMENT_LABELS, ProductStatusBadge, RISK_LABELS, SourceIcon } from './ProductBadges';
 import { ProductSettingsDrawer } from './ProductSettingsDrawer';
 import { SandboxCard } from './SandboxCard';
+import { PlainAnswer } from './PlainAnswer';
+import { PreflightCard } from './PreflightCard';
+import { UploadProblemsCard } from './UploadProblems';
 import { TargetCard } from './TargetCard';
 
 export function ProductDetailPage() {
@@ -63,6 +67,7 @@ function ProductView({ product }: { product: Product }) {
   const hasTarget = Boolean(product.target || product.sandbox.url);
   const busy = product.status === 'queued' || product.status === 'processing';
   const d = product.discovery;
+  const awaitingConfirmation = Boolean(d?.preflight && !d.preflight.confirmed);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-4 p-5">
@@ -77,8 +82,12 @@ function ProductView({ product }: { product: Product }) {
               <ProductStatusBadge product={product} />
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{product.productType}</span>
-              <span>·</span>
+              {product.productType && product.productType !== '—' && (
+                <>
+                  <span className="font-medium text-foreground">{product.productType}</span>
+                  <span>·</span>
+                </>
+              )}
               <span>{ENVIRONMENT_LABELS[product.environment as keyof typeof ENVIRONMENT_LABELS] ?? product.environment}</span>
               <span>·</span>
               <span>{RISK_LABELS[product.riskTier]}</span>
@@ -127,6 +136,11 @@ function ProductView({ product }: { product: Product }) {
       </div>
 
       {product.status === 'failed' && <Notice tone="danger" title={product.statusDetail ?? 'Product processing failed'} />}
+      <UploadProblemsCard product={product} />
+      {awaitingConfirmation && <PreflightCard product={product} />}
+      <WaitingRuns productId={product.id} />
+      <PlainAnswer product={product} onOpenSettings={() => setSettingsOpen(true)} />
+      {!awaitingConfirmation && <PreflightCard product={product} />}
       {(rediscover.isError || remove.isError) && (
         <Notice tone="danger" title={describeError(rediscover.error ?? remove.error).message} />
       )}
@@ -137,8 +151,12 @@ function ProductView({ product }: { product: Product }) {
       {/* E & F. ESSENTIAL ENVIRONMENT: SANDBOX & LIVE URL */}
       <div className="grid gap-4 md:grid-cols-2">
         <BuildPanel product={product} />
-        <SandboxCard product={product} onOpenSettings={() => setSettingsOpen(true)} />
-        <TargetCard product={product} />
+        <div id="app-box-card">
+          <SandboxCard product={product} onOpenSettings={() => setSettingsOpen(true)} />
+        </div>
+        <div id="live-url-card">
+          <TargetCard product={product} />
+        </div>
       </div>
 
       {/* G. COLLAPSIBLE TECHNICAL PROFILE & STACK DISCOVERY */}
@@ -215,6 +233,17 @@ function DiscoveryDetails({ d }: { d: ProductDiscovery }) {
             </div>
           </div>
         )}
+        <Row label="Layers">
+          <span className="text-xs">
+            {d.architectureScope === 'full-stack'
+              ? 'Full-Stack (Frontend + Backend)'
+              : d.architectureScope === 'frontend-only'
+                ? 'Frontend only (add a Live URL to test backend APIs)'
+                : d.architectureScope === 'backend-only'
+                  ? 'Backend / API only (no frontend UI)'
+                  : d.applicationType}
+          </span>
+        </Row>
         <Row label="Frameworks">
           <Chips items={d.frameworks} />
         </Row>
@@ -277,6 +306,34 @@ function DiscoveryDetails({ d }: { d: ProductDiscovery }) {
           <Chips items={d.containerFiles} mono />
         </Row>
       </div>
+
+      {d.folderTree && d.folderTree.length > 0 && (
+        <div className="md:col-span-2 space-y-1.5 border-t pt-3">
+          <div className="text-xs font-medium text-muted-foreground">
+            Discovered Folder Structure ({d.folderTree.length} entries)
+          </div>
+          <div className="max-h-[220px] overflow-y-auto rounded-md border bg-muted/20 p-2.5 font-mono text-[11px]">
+            {d.folderTree.map((entry) => {
+              const isDir = entry.endsWith('/');
+              const depth = entry.replace(/\/$/, '').split('/').length - 1;
+              return (
+                <div
+                  key={entry}
+                  className="flex items-center gap-1.5 py-0.5 text-foreground"
+                  style={{ paddingLeft: `${depth * 14}px` }}
+                >
+                  {isDir ? (
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  ) : (
+                    <FileCode className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className={isDir ? 'font-semibold' : ''}>{entry}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

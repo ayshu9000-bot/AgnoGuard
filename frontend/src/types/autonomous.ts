@@ -63,6 +63,8 @@ export type AssessmentAgentStatus =
   | 'waiting'
   | 'running'
   | 'completed'
+  /** Finished, but none of its AI model calls got a real reply: its tools ran without AI. */
+  | 'completed_no_ai'
   | 'failed'
   | 'not_run'
   | 'not_selected'
@@ -89,6 +91,16 @@ export interface AssessmentAgentItem {
   startedAt: string | null;
   finishedAt: string | null;
   modelCalls: number;
+  /** Model calls that got a real (not simulated) reply. */
+  modelOk?: number;
+  /** null: made no model call. */
+  aiConnected?: boolean | null;
+  /** The last model error, when a call failed. */
+  aiError?: string | null;
+  /** False: fixed rules, never an AI model. */
+  usesAi?: boolean;
+  /** The agent's own checks in this run. */
+  checks?: { passed: number; failed: number; blocked: number };
   toolCalls: number;
   lastEvent: string | null;
   lastEventAt: string | null;

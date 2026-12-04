@@ -1,6 +1,11 @@
-﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+﻿import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { DeploymentApproval, DeploymentPlan } from '@/types/deployments';
 import type {
+  AgentChatTurn,
+  AgentSummary,
   AssessmentInput,
+  AuditQuery,
+  RunInputRequest,
   Product,
   ProductSettings,
   RegisterGithubRequest,
@@ -15,6 +20,7 @@ import {
   testRunService,
   planService,
   authService,
+  auditService,
   usersService,
   agentService,
   agentManagementService,
@@ -22,15 +28,18 @@ import {
   agentRunService,
   aiSettingsService,
   configService,
+  deploymentService,
   assessmentService,
   findingService,
   platformService,
   productService,
   userService,
   commandCenterService,
+  type AgentCatalog,
   type AgentConfigInput,
   type RunFilters,
   type RegisterZipInput,
+  runtimeService,
   type Sourced,
 } from './services';
 
@@ -58,7 +67,9 @@ const isBusy = (p: Product) =>
   p.assessment?.status === 'running' ||
   p.sandbox.status === 'building' ||
   p.sandbox.status === 'starting' ||
-  p.sandbox.explanation?.status === 'pending';
+  p.sandbox.explanation?.status === 'pending' ||
+  // A report still being built: keep checking, or "Building Report…" stays on screen after it is done.
+  ['waiting', 'queued', 'building'].includes(p.assessment?.report?.status ?? '');
 
 export const useCurrentUser = () =>
   useQuery({ queryKey: queryKeys.currentUser, queryFn: ({ signal }) => userService.current(signal), staleTime: 5 * 60_000 });
@@ -136,8 +147,34 @@ export const useProduct = (id: string) =>
 export const useAssessments = () =>
   useQuery({ queryKey: queryKeys.assessments, queryFn: ({ signal }) => assessmentService.list(signal), refetchInterval: 30_000 });
 
-export const useAgents = () =>
-  useQuery({ queryKey: queryKeys.agents, queryFn: ({ signal }) => agentService.list(signal), refetchInterval: 30_000 });
+const agentCatalogQuery = {
+  queryKey: queryKeys.agents,
+  queryFn: ({ signal }: { signal: AbortSignal }) => agentService.catalog(signal),
+  refetchInterval: 30_000,
+};
+
+export const useAgents = () => useQuery({ ...agentCatalogQuery, select: (c: Sourced<AgentCatalog>): Sourced<AgentSummary[]> => ({ ...c, data: c.data.items }) });
+
+/** The platforms agents are grouped by (web, mobile…), from the same cached request as useAgents. */
+export const useAgentPlatforms = () => useQuery({ ...agentCatalogQuery, select: (c: Sourced<AgentCatalog>) => c.data.platforms });
+
+/**
+ * Whether the agent's model answers: one short real call, remembered for 5 minutes.
+ * Refreshed whenever the agents are (e.g. after a configuration is saved).
+ */
+export const useAgentConnection = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['agents', id, 'connection'] as const,
+    queryFn: () => agentService.chat(id, { message: 'Reply with the single word: OK', history: [] }),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+/** Send one chat message to an agent's model. */
+export const useAgentChat = (id: string) =>
+  useMutation({ mutationFn: (input: { message: string; history: AgentChatTurn[]; productId?: string | null }) => agentService.chat(id, input) });
 
 /** Configuration and prompt versions of one agent (built-in or custom), newest first. */
 export const useAgentVersions = (id: string | null) =>
@@ -293,6 +330,22 @@ export function useCancelRun(run: TestRun) {
   });
 }
 
+/** Answer a waiting check; it goes back on the queue and continues where it stopped. */
+export function useProvideRunInput(run: TestRun) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: RunInputRequest) => testRunService.provideInput(run.id, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.testRun(run.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.product(run.productId) });
+    },
+  });
+}
+
+/** Whether AgnoGuard must be restarted to use the latest fixes (checked every 20 seconds). */
+export const useRuntime = () =>
+  useQuery({ queryKey: ['runtime'] as const, queryFn: ({ signal }) => runtimeService.status(signal), refetchInterval: 20_000, retry: false });
+
 export const useAiSettings = () =>
   useQuery({ queryKey: queryKeys.aiSettings, queryFn: ({ signal }) => aiSettingsService.get(signal) });
 
@@ -330,11 +383,12 @@ function useSettingsMutation<TArgs>(id: string, fn: (args: TArgs) => Promise<Pro
 }
 
 export const usePutSetting = (id: string) =>
-  useSettingsMutation(id, (input: { scope: 'app' | 'test'; name: string; value: string; secret: boolean }) => productService.putSetting(id, input));
+  useSettingsMutation(id, (input: { scope: 'app' | 'test' | 'login'; name: string; value: string; secret: boolean }) => productService.putSetting(id, input));
 export const useDeleteSetting = (id: string) =>
   useSettingsMutation(id, (input: { scope: string; name: string }) => productService.deleteSetting(id, input.scope, input.name));
 
 export const useExplainSandbox = (id: string) => useProductMutation(() => productService.explainSandbox(id));
+export const useExplainSource = (id: string) => useProductMutation(() => productService.explainSource(id));
 export const useStopSandbox = (id: string) => useProductMutation(() => productService.stopSandbox(id));
 export const useSandboxLogs = (id: string, enabled: boolean) =>
   useQuery({
@@ -344,16 +398,17 @@ export const useSandboxLogs = (id: string, enabled: boolean) =>
     staleTime: 0,
   });
 /** Follows a build: refreshes every 1.5 s while it is building or starting. */
-export const useSandboxActivity = (id: string, active: boolean) =>
+export const useSandboxActivity = (id: string, active: boolean, full = false) =>
   useQuery({
-    queryKey: ['products', id, 'sandbox-activity'] as const,
-    queryFn: ({ signal }) => productService.sandboxActivity(id, signal),
+    queryKey: ['products', id, 'sandbox-activity', full] as const,
+    queryFn: ({ signal }) => productService.sandboxActivity(id, full, signal),
     refetchInterval: active ? 1500 : false,
     staleTime: 0,
   });
 export const useSetTarget = (id: string) => useProductMutation((input: SetTargetRequest) => productService.setTarget(id, input));
 export const useClearTarget = (id: string) => useProductMutation(() => productService.clearTarget(id));
 export const useRediscover = (id: string) => useProductMutation(() => productService.rediscover(id));
+export const useConfirmPreflight = (id: string) => useProductMutation(() => productService.confirm(id));
 export const useDeleteProduct = (id: string) => useProductMutation(() => productService.remove(id));
 
 function useAiMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
@@ -413,6 +468,28 @@ export const useCustomAgentVersions = (agentId: string | null) =>
     enabled: Boolean(agentId),
   });
 
+/** One page of the audit log. The previous page stays on screen while the next one loads. */
+export const useAuditPage = (params: AuditQuery) =>
+  useQuery({
+    queryKey: ['audit', params] as const,
+    queryFn: ({ signal }) => auditService.page(params, signal),
+    placeholderData: keepPreviousData,
+  });
+
+/** Downloads the audit log (with the current filters) as a CSV file. */
+export const useAuditExport = () =>
+  useMutation({
+    mutationFn: async (params: AuditQuery) => {
+      const csv = await auditService.csv(params);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'agnoguard-audit-log.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+  });
+
 export const useAuditLogs = (params?: { action?: string; targetId?: string; limit?: number }) =>
   useQuery({
     queryKey: ['audit-logs', params ?? {}] as const,
@@ -455,3 +532,27 @@ export function useCustomAgentMutations() {
     }),
   };
 }
+// ── Deployments ──
+export const useDeploymentOptions = () =>
+  useQuery({ queryKey: ['deployments', 'options'] as const, queryFn: ({ signal }) => deploymentService.options(signal), staleTime: Infinity });
+
+export const useDeployments = (productId: string | null) =>
+  useQuery({
+    queryKey: ['deployments', 'product', productId] as const,
+    queryFn: ({ signal }) => deploymentService.list(productId!, signal),
+    enabled: Boolean(productId),
+  });
+
+function useDeploymentMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['deployments', 'product'] }) });
+}
+
+export const usePlanDeployment = () =>
+  useMutation({ mutationFn: (input: { assessment_id: string; target_environment: string; strategy_override: string | null }) => deploymentService.plan(input) });
+export const useApproveDeployment = () =>
+  useMutation({ mutationFn: (a: { plan: DeploymentPlan; decision: 'approved' | 'rejected'; comment: string }) => deploymentService.approve(a.plan, a.decision, a.comment) });
+export const useExecuteDeployment = () =>
+  useDeploymentMutation((a: { plan: DeploymentPlan; approval: DeploymentApproval }) => deploymentService.execute(a.plan, a.approval));
+export const useRollbackDeployment = () => useDeploymentMutation((a: { id: string; reason: string }) => deploymentService.rollback(a.id, a.reason));
+export const useDeploymentHealth = () => useMutation({ mutationFn: (id: string) => deploymentService.health(id) });

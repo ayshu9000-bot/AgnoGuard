@@ -73,8 +73,8 @@ def test_multitenancy_isolation_blocks_cross_tenant_access():
         db.commit()
 
         # Create tenant users
-        user_alpha = _create_user(db, "Alice Alpha", f"alice_{secrets.token_hex(4)}@alpha.com", "developer", "org_tenant_alpha")
-        user_beta = _create_user(db, "Bob Beta", f"bob_{secrets.token_hex(4)}@beta.com", "developer", "org_tenant_beta")
+        user_alpha = _create_user(db, "Alice Alpha", f"alice_{secrets.token_hex(4)}@alpha.com", "tester", "org_tenant_alpha")
+        user_beta = _create_user(db, "Bob Beta", f"bob_{secrets.token_hex(4)}@beta.com", "tester", "org_tenant_beta")
         admin_user = _create_user(db, "Admin", f"admin_{secrets.token_hex(4)}@agnoguard.io", "admin", "org_default")
 
         # Seed products in separate tenants with valid owner_id
@@ -134,7 +134,7 @@ def test_server_side_approval_database_security_rules():
     now = datetime.now(UTC)
 
     with SessionLocal() as db:
-        user = _create_user(db, "DevOps Lead", f"devops_{secrets.token_hex(4)}@agnoguard.io", "developer", "org_default")
+        user = _create_user(db, "DevOps Lead", f"devops_{secrets.token_hex(4)}@agnoguard.io", "tester", "org_default")
         prod = Product(
             id=f"prd_wf_{secrets.token_hex(4)}",
             name="Workflow Product",
@@ -152,7 +152,7 @@ def test_server_side_approval_database_security_rules():
         asmt = Assessment(
             id=f"asmt_{secrets.token_hex(4)}",
             product_id=prod.id,
-            checks="api",
+            checks=["api"],
             owner_email=user.email,
             owner_id=user.id,
         )

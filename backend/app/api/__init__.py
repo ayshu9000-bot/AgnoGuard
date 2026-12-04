@@ -1,8 +1,10 @@
 from fastapi import APIRouter
 
-from . import agent_command_center, agent_management, agents, auth, autonomous, deployments, llm_proxy, passport, plans, platform, products, reports, settings, system_logs, testing, workflow
+from . import agent_command_center, audit, agent_management, agents, assistant, auth, autonomous, deployments, llm_proxy, passport, plans, platform, products, reports, settings, system_logs, testing, workflow
 
 router = APIRouter()
+router.include_router(assistant.router)
+router.include_router(audit.router)
 router.include_router(autonomous.router)
 router.include_router(agent_command_center.router)
 router.include_router(agent_management.router)

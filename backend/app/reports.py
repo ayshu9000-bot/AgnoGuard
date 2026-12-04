@@ -8,6 +8,7 @@ Everything in a report is escaped and redacted; the verdict comes from policy.py
 
 import base64
 import hashlib
+import base64
 import html
 import json
 import logging
@@ -25,7 +26,7 @@ from sqlalchemy.orm import Session
 from . import assessments, audit, policy, product_settings
 from .config import settings
 from .jobs import enqueue, handler
-from .models import Assessment, Product, Report, TestResult, TestRun, utcnow
+from .models import AgentWorkflowRun, Assessment, Explanation, Product, Report, TestResult, TestRun, utcnow
 from .testing import evidence
 from .testing.redact import redact
 
@@ -70,12 +71,6 @@ def remove_assessment(assessment_id: str) -> None:
 # ── When to build ────────────────────────────────────────────────────────────
 def latest(db: Session, assessment_id: str) -> Report | None:
     return db.scalars(select(Report).where(Report.assessment_id == assessment_id).order_by(Report.version.desc()).limit(1)).first()
-
-
-def latest_done(db: Session, assessment_id: str) -> Report | None:
-    return db.scalars(
-        select(Report).where(Report.assessment_id == assessment_id, Report.status == "done").order_by(Report.version.desc()).limit(1)
-    ).first()
 
 
 def is_stopped(db: Session, assessment_id: str) -> bool:
@@ -150,6 +145,23 @@ def maybe_build_safely(db: Session, product_id: str, user_id: str) -> None:
             maybe_build(db, product, user_id)
     except Exception:
         log.exception("Couldn't queue a report for %s", product_id)
+
+
+def build_for_autonomous_safely(db: Session, product_id: str, assessment_id: str, user_id: str) -> Report | None:
+    """Queue a report when an autonomous workflow completes (including mobile apps where web checks are blocked)."""
+    try:
+        product = db.get(Product, product_id)
+        assessment = db.get(Assessment, assessment_id)
+        if product is None or assessment is None:
+            return None
+        fp = fingerprint(db, product, assessment)
+        last = latest(db, assessment.id)
+        if last is not None and last.fingerprint == fp and last.status in ("queued", "building", "done"):
+            return last
+        return _new_report(db, assessment, user_id, fp, stopped=True)
+    except Exception:
+        log.exception("Couldn't queue autonomous report for %s", assessment_id)
+        return None
 
 
 def _new_report(db: Session, assessment: Assessment, user_id: str, fp: str, stopped: bool, status: str = "queued") -> Report:
@@ -249,7 +261,8 @@ def collect(db: Session, product: Product, assessment: Assessment) -> dict[str, 
     fail_at = settings.policy_fail_severity
     hidden = _hidden(db, product.id)
     c_ = lambda text, limit=MAX_FIELD: clean(text, hidden, limit)  # noqa: E731
-    verdicts, checks, findings, gaps, files = [], [], [], [], []
+    verdicts, checks, findings, gaps, files, screenshots = [], [], [], [], [], []
+    _IMG_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
     sb = product.sandbox
     for c in info["checks"]:
         if c["status"] == "blocked" and c["reason"] == "Needs sandbox or live URL" and sb and sb.status == "failed":
@@ -281,6 +294,64 @@ def collect(db: Session, product: Product, assessment: Assessment) -> dict[str, 
                 gaps.append({"check": c["label"], "name": c_(r.name, 300), "status": r.status, "why": c_(r.description or r.error, 300)})
         for a in run.artifacts if run else []:
             files.append({"check": c["label"], "runId": run.id, **{k: a.get(k) for k in ("name", "label", "bytes", "sha256")}})
+            fname = str(a.get("name") or "")
+            ext = Path(fname).suffix.lower()
+            if ext in _IMG_MIME and len(screenshots) < 24:
+                img_path = evidence.artifact_path(run.id, fname)
+                if img_path and img_path.is_file() and img_path.stat().st_size <= 1_500_000:
+                    b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+                    screenshots.append({
+                        "check": c["label"],
+                        "label": c_(a.get("label") or fname, 160),
+                        "name": fname,
+                        "dataUri": f"data:{_IMG_MIME[ext]};base64,{b64}",
+                    })
+
+    # Merge any autonomous workflow findings not already represented in TestResult
+    awr = db.scalars(
+        select(AgentWorkflowRun).where(AgentWorkflowRun.assessment_id == assessment.id).order_by(AgentWorkflowRun.created_at.desc())  # type: ignore[union-attr]
+    ).first()
+    seen_titles = {f["name"].lower() for f in findings}
+    for af in ((awr.state_summary or {}).get("findings") or []) if awr else []:
+        if not isinstance(af, dict):
+            continue
+        title = c_(str(af.get("title") or ""), 300) or "Finding"
+        if title.lower() in seen_titles:
+            continue
+        seen_titles.add(title.lower())
+        sev = policy.severity_of(str(af.get("severity") or "medium"))
+        findings.append({
+            "severity": sev,
+            "blocking": policy.at_or_above(sev, fail_at),
+            "check": str(af.get("source") or "Workflow"),
+            "name": title,
+            "code": None,
+            "description": c_(str(af.get("description") or "")),
+            "expected": None,
+            "actual": None,
+            "reproduction": None,
+        })
+
+    # Collect AI explanations (intake, sandbox, assessment)
+    explanations: list[dict[str, Any]] = []
+    exp_rows = db.scalars(
+        select(Explanation)
+        .where(Explanation.product_id == product.id, Explanation.status == "done")
+        .order_by(Explanation.created_at.desc())
+    ).all()
+    seen_subjects: set[str] = set()
+    for ex in exp_rows:
+        if ex.subject in seen_subjects or not isinstance(ex.content, dict):
+            continue
+        seen_subjects.add(ex.subject)
+        explanations.append({
+            "subject": ex.subject,
+            "model": ex.model or "AI",
+            "title": c_(ex.content.get("title"), 200),
+            "cause": c_(ex.content.get("cause"), 1000),
+            "evidence": c_(ex.content.get("evidence"), 400),
+            "fix": [c_(str(fx), 300) for fx in (ex.content.get("fix") or [])[:5]],
+        })
 
     result = policy.decide(verdicts, fail_at)
     result.reasons = [c_(r, 600) or "" for r in result.reasons]
@@ -299,6 +370,8 @@ def collect(db: Session, product: Product, assessment: Assessment) -> dict[str, 
         "findingCounts": counts,
         "gaps": gaps,
         "evidence": files,
+        "screenshots": screenshots,
+        "explanations": explanations,
     }
 
 
@@ -320,6 +393,10 @@ th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#59636e;fon
 .finding{border:1px solid #d0d7de;border-radius:6px;padding:8px 10px;margin:8px 0;break-inside:avoid}
 .finding p{margin:4px 0}pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:6px 8px;border-radius:4px;margin:4px 0;font:11px/1.45 ui-monospace,Consolas,monospace}
 .hash{font:10px ui-monospace,Consolas,monospace;word-break:break-all}dl{display:grid;grid-template-columns:max-content 1fr;gap:0 12px;margin:4px 0}dt{color:#59636e}dd{margin:0}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin:10px 0}
+.shot{border:1px solid #d0d7de;border-radius:6px;overflow:hidden;background:#f6f8fa;break-inside:avoid}
+.shot img{display:block;width:100%;max-height:240px;object-fit:contain;background:#0d1117}
+.shot figcaption{padding:6px 8px;font-size:11px;color:#59636e;border-top:1px solid #d0d7de}
 footer{margin-top:32px;font-size:11px;color:#59636e}@media print{body{padding:0}h2{break-after:avoid}}
 """
 
@@ -329,7 +406,7 @@ def render_html(d: dict[str, Any], version: int, generated: datetime) -> str:
     p, a = d["product"], d["assessment"]
     out = [
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
-        "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\">",
+        "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:;\">",
         f"<title>AgnoGuard report · {e(p['name'])}</title><style>{_CSS}</style></head><body>",
         f"<h1>{e(p['name'])}</h1>",
         f"<p class='meta'>{e(p['source'])}{' · ' + e(p['ref']) if p['ref'] else ''}</p>",
@@ -376,6 +453,24 @@ def render_html(d: dict[str, Any], version: int, generated: datetime) -> str:
         out.append("</div>")
     if len(d["findings"]) > MAX_DETAILED_FINDINGS:
         out.append(f"<p class='muted'>… {len(d['findings']) - MAX_DETAILED_FINDINGS} more in the run pages.</p>")
+
+    if d.get("explanations"):
+        out.append(f"<h2>Problems &amp; AI Explanations ({len(d['explanations'])})</h2>")
+        for ex in d["explanations"]:
+            out.append(f"<div class='finding'><p><b>{e(ex['title'])}</b> <span class='muted'>{e(ex['subject'])} · {e(ex['model'])}</span></p>")
+            if ex.get("cause"):
+                out.append(f"<p>{e(ex['cause'])}</p>")
+            if ex.get("evidence"):
+                out.append(f"<pre>{e(ex['evidence'])}</pre>")
+            if ex.get("fix"):
+                out.append("<ul>" + "".join(f"<li>{e(fx)}</li>" for fx in ex["fix"]) + "</ul>")
+            out.append("</div>")
+
+    if d.get("screenshots"):
+        out.append(f"<h2>Screenshots &amp; Visual Evidence ({len(d['screenshots'])})</h2><div class='shots'>")
+        for sc in d["screenshots"]:
+            out.append(f"<figure class='shot'><img src='{sc['dataUri']}' alt='{e(sc['label'])}'><figcaption><b>{e(sc['check'])}</b> · {e(sc['label'])}</figcaption></figure>")
+        out.append("</div>")
 
     if d["gaps"]:
         out.append(f"<h2>Not covered ({len(d['gaps'])})</h2><table><tr><th>Check</th><th>Item</th><th>Status</th><th>Why</th></tr>")

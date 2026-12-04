@@ -177,10 +177,18 @@ def test_no_spec_is_unsupported_not_passed(client, no_spec_url):
     assert [r["status"] for r in run["results"]] == ["unsupported"]
 
 
-def test_production_refused(client, buggy_url):
+def test_production_allows_read_only_and_refuses_writes_and_load(client, buggy_url):
+    """Production targets: read-only checks may run; anything that writes or loads the app is refused,
+    even when approved."""
     pid = _product(client, SAMPLE_APP, buggy_url, environment="production")
-    r = _start(client, pid)
-    assert r.status_code == 409
+    write = _start(client, pid, allowStateChanging=True, approved=True)
+    assert write.status_code == 409 and "production" in write.text
+    load = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "performance", "options": {}, "approved": True})
+    assert load.status_code in (409, 422) and load.status_code != 201
+    read = _start(client, pid)
+    assert read.status_code == 201, read.text
+    assert read.json()["options"]["allowStateChanging"] is False
+    wait_run(client, read.json()["id"])
 
 
 def test_cancel_running_test(client, buggy_url):
@@ -196,3 +204,16 @@ def test_cancel_running_test(client, buggy_url):
     assert time.time() - started < 15
     # A second active run is refused while one runs; after cancel a new one may start
     assert client.post(f"/api/v1/test-runs/{run_id}/cancel").status_code == 409
+
+
+def test_on_production_checks_wait_for_a_person_and_load_is_blocked(client, buggy_url, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "auto_run_checks", True)
+    monkeypatch.setattr(settings, "auto_agent_workflow", False)
+    pid = _product(client, SAMPLE_APP, buggy_url, environment="production")
+    checks = {c["key"]: c for c in client.get(f"/api/v1/products/{pid}").json()["assessment"]["checks"]}
+    assert checks["api"]["status"] == "ready" and "by hand" in checks["api"]["reason"]
+    time.sleep(1)
+    assert client.get(f"/api/v1/products/{pid}/test-runs").json()["items"] == []  # nothing started by itself
+    client.delete(f"/api/v1/products/{pid}")

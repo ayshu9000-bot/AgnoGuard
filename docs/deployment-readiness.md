@@ -26,7 +26,7 @@ Files above the source folder (a repo's `.github`, README) count, but nothing ab
 
 ## Safety
 
-- Read-only GET requests to the app. Refused on Production targets.
+- Read-only GET requests to the app. On Production targets it runs only when started by hand.
 - Hadolint reads the Dockerfile in a container: no network, capabilities dropped, no mounts.
 - Evidence: `deployment-checks.json` and the Hadolint report, with size and SHA-256.
 

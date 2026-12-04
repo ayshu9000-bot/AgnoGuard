@@ -265,6 +265,7 @@ def _run_with_job(job_id, status="running", age_s=0):
 
 def test_startup_reconciles_runs_whose_job_is_over_and_leaves_the_rest():
     _quiet()
+    rt.reconcile_runs()  # the database is shared by the session: settle runs other tests left behind first
     ended = _run_with_job(_job("failed"))  # the job gave up (too many restarts): this run can never finish
     lost = _run_with_job(None, "queued", age_s=300)  # never got a job
     fresh = _run_with_job(None, "queued", age_s=1)  # being created right now

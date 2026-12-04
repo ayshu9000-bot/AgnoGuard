@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { Background, BackgroundVariant, Controls, Panel, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
+import { Background, BackgroundVariant, Controls, MarkerType, Panel, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import { RUN_STATUS_META } from '@/components/ui/status';
 import { useNow } from '@/lib/hooks';
 import { durationBetween } from '@/lib/utils';
@@ -26,19 +26,27 @@ const ExecutionNode = memo(function ExecutionNode({ data, selected }: NodeProps<
   const status = runtime?.status ?? 'pending';
   const isActive = status === 'running' || status === 'planning' || status === 'awaiting_approval';
   const now = useNow(1000, isActive);
-  const tone = status === 'completed' ? 'success' : status === 'failed' ? 'danger' : status === 'awaiting_approval' || status === 'inconclusive' ? 'warning' : 'neutral';
+  const tone =
+    status === 'completed'
+      ? 'success'
+      : status === 'failed'
+        ? 'danger'
+        : status === 'awaiting_approval' || status === 'inconclusive'
+          ? 'warning'
+          : status === 'running' || status === 'planning'
+            ? 'info'
+            : 'neutral';
 
   return (
     <NodeShell
       kind={data.kind}
       title={data.label}
-      subtitle={data.role ? ROLE_META[data.role].label : undefined}
+      subtitle={runtime?.lastMessage ?? (data.role ? ROLE_META[data.role].label : undefined)}
       selected={selected}
       hasInput={hasInput(data.kind)}
       hasOutput={hasOutput(data.kind)}
       connectable={false}
       status={status}
-      muted={status === 'pending'}
       footer={
         <>
           <NodeChip tone={tone}>{RUN_STATUS_META[status].label}</NodeChip>
@@ -73,7 +81,7 @@ export function ExecutionGraph({ state, selectedNodeId, onSelect }: ExecutionGra
   const { theme } = useTheme();
   const graph = state.graph;
 
-  const positions = useMemo(() => (graph ? layoutGraph(graph.nodes, graph.edges) : {}), [graph]);
+  const positions = useMemo(() => (graph ? layoutGraph(graph.nodes, graph.edges, { x: 340, y: 150 }) : {}), [graph]);
 
   const nodes = useMemo<ExecNode[]>(() => {
     if (!graph) return [];
@@ -102,22 +110,34 @@ export function ExecutionGraph({ state, selectedNodeId, onSelect }: ExecutionGra
     }));
   }, [graph, positions, state.nodes, state.toolCalls, state.findings, selectedNodeId]);
 
-  // An edge is drawn as "traversed" only if the orchestrator reported a handoff along it.
+  // Edges show only what the backend reported: a handoff along the edge, or the source step's
+  // own result. A step nobody has reported on keeps a dashed "planned" edge.
   const edges = useMemo<Edge[]>(() => {
     if (!graph) return [];
     const traversed = new Set(state.handoffs.map((h) => `${h.fromNodeId}->${h.toNodeId}`));
     return graph.edges.map((e) => {
-      const used = traversed.has(`${e.source}->${e.target}`);
-      const targetRunning = state.nodes[e.target]?.status === 'running';
+      const source = state.nodes[e.source]?.status;
+      const targetStatus = state.nodes[e.target]?.status;
+      const handoff = traversed.has(`${e.source}->${e.target}`);
+      const color = handoff
+        ? 'hsl(var(--accent))'
+        : source === 'completed'
+          ? 'hsl(var(--success))'
+          : source === 'failed'
+            ? 'hsl(var(--danger))'
+            : source === 'inconclusive'
+              ? 'hsl(var(--warning))'
+              : null;
+      const active = targetStatus === 'running' || targetStatus === 'planning';
+      const stroke = color ?? 'hsl(var(--muted-foreground) / 0.5)';
       return {
         id: `${e.source}->${e.target}`,
         source: e.source,
         target: e.target,
         type: 'smoothstep',
-        animated: used && targetRunning,
-        style: used
-          ? { stroke: 'hsl(var(--accent))', strokeWidth: 2 }
-          : { stroke: 'hsl(var(--muted-foreground) / 0.45)', strokeDasharray: '4 4' },
+        animated: Boolean(color) && active,
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 },
+        style: color ? { stroke, strokeWidth: 2.25 } : { stroke, strokeWidth: 1.5, strokeDasharray: '6 5' },
       };
     });
   }, [graph, state.handoffs, state.nodes]);
@@ -129,7 +149,7 @@ export function ExecutionGraph({ state, selectedNodeId, onSelect }: ExecutionGra
       nodeTypes={nodeTypes}
       colorMode={theme}
       fitView
-      fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
+      fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
       nodesDraggable={false}
       nodesConnectable={false}
       edgesFocusable={false}
@@ -141,12 +161,18 @@ export function ExecutionGraph({ state, selectedNodeId, onSelect }: ExecutionGra
       <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="hsl(var(--muted-foreground) / 0.3)" />
       <Controls position="bottom-left" showInteractive={false} />
       <Panel position="top-right">
-        <div className="flex items-center gap-3 rounded-md border bg-card/95 px-2.5 py-1.5 text-[11px] text-muted-foreground shadow-card">
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card/95 px-3 py-1.5 text-[11px] text-muted-foreground shadow-card">
           <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-5 rounded bg-accent" aria-hidden /> Handoff reported
+            <span className="h-0.5 w-5 rounded bg-success" aria-hidden /> Passed
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-0 w-5 border-t border-dashed border-muted-foreground" aria-hidden /> Planned path
+            <span className="h-0.5 w-5 rounded bg-danger" aria-hidden /> Failed
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-5 rounded bg-accent" aria-hidden /> Handoff
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0 w-5 border-t border-dashed border-muted-foreground" aria-hidden /> Planned
           </span>
         </div>
       </Panel>

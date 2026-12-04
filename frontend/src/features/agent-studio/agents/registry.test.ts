@@ -8,7 +8,9 @@ import {
   enabled,
   filterAgents,
   isFiltered,
+  isShared,
   NO_FILTERS,
+  onPlatform,
   organizationOf,
   runtimeStatus,
 } from './registry';
@@ -79,5 +81,21 @@ describe('agent registry rules', () => {
     expect(organizationOf(LIST[0])).toBe('security');
     expect(filterAgents(LIST, { ...NO_FILTERS, organization: 'security' }).map((a) => a.id)).toEqual(['policy', 'remediation']);
     expect(filterAgents(LIST, { ...NO_FILTERS, runtimeStatus: 'RUNNING' }).map((a) => a.id)).toEqual(['orchestrator']);
+  });
+});
+
+describe('platforms', () => {
+  const ALL = ['web', 'mobile'];
+  it('lists an agent only under the platforms it names', () => {
+    const mobile = agent({ platforms: ['mobile'] });
+    expect(onPlatform(mobile, 'mobile', ALL)).toBe(true);
+    expect(onPlatform(mobile, 'web', ALL)).toBe(false);
+    expect(isShared(mobile, ALL)).toBe(false);
+  });
+  it('treats an agent that names no platform as shared', () => {
+    const old = agent({});
+    expect(onPlatform(old, 'web', ALL) && onPlatform(old, 'mobile', ALL)).toBe(true);
+    expect(isShared(old, ALL)).toBe(true);
+    expect(isShared(agent({ platforms: ['web', 'mobile'] }), ALL)).toBe(true);
   });
 });

@@ -80,7 +80,7 @@ Read the message line on the Assessment card first: it names the problem. This t
 
 ## Test an app that's already running
 
-Instead of building, point AgnoGuard at an app you run yourself (for example on staging): **Live URL → Add URL**, enter the address, choose the environment, tick "I'm allowed to test this app", **Save**. Checks start against that address. Production addresses are refused for testing.
+Instead of building, point AgnoGuard at an app you run yourself (for example on staging): **Live URL → Add URL**, enter the address, choose the environment, tick "I'm allowed to test this app", **Save**. Checks start against that address. For a Production address, checks don't start by themselves: start each one by hand. They only read (no writes, no load tests).
 
 ## Things to know
 

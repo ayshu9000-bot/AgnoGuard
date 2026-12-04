@@ -2,6 +2,16 @@
 
 Newest first. Every change adds a line here and updates the matching doc.
 
+## 2026-12-01
+
+### Production targets: read-only, started by hand
+- A live URL marked Production no longer blocks every check. UI, API and deployment checks show **Ready** and run read-only when a person starts them; they never start by themselves. Performance (load) and write requests are refused, even approved. → [security-model.md](security-model.md)
+
+### Test login, deployments on real data, honest AI status
+- **Test login** per product (Settings → Test Login): the browser and the Android emulator sign in first; a failed sign-in is reported as blocked, and pages that ask for a password with no login set are listed. → [ui-testing.md](ui-testing.md)
+- **Deployments** page shows real plans, approvals, history, health checks and rollback; the made-up data is gone.
+- Agents whose model calls all failed show **Done · AI not connected**; no silent fallback to a fake model when no AI key is set.
+
 ## 2026-11-27
 
 ### Gaps and limitations

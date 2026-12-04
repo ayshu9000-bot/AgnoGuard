@@ -1,0 +1,549 @@
+{
+  "en": {
+    "labels": {
+      "ui": "Screens and buttons",
+      "api": "Server API",
+      "performance": "Speed under load",
+      "security": "Security scan",
+      "deployment": "Ready to deploy"
+    },
+    "actions": {
+      "answer": "Answer now",
+      "settings": "Add test account",
+      "target": "Add website address",
+      "sandbox": "Open the app box",
+      "run": "See details",
+      "rerun": "Run this check",
+      "none": "",
+      "start-app": "Start the app"
+    },
+    "answer": {
+      "preparing": "We are still getting your app ready.",
+      "running": "Testing is going on. This page updates by itself.",
+      "waiting-you": "We stopped and need one thing from you: {names}.",
+      "pass": "Everything we could test passed. {tested} of {total} checks ran.",
+      "fail": "We found problems. Open {names} to see them.",
+      "inconclusive": "We could not finish the testing. Not tested: {names}. So there is no pass yet.",
+      "checking": "The checks are done. The report is being prepared.",
+      "nothing": "There is nothing to test in this app."
+    },
+    "rules": [
+      {
+        "partial": true,
+        "pattern": "Coverage",
+        "code": "ui-partly-tested"
+      },
+      {
+        "partial": true,
+        "pattern": "login|sign-in|sign in|password",
+        "code": "signed-in-not-tested"
+      },
+      {
+        "partial": true,
+        "code": "partly-tested"
+      },
+      {
+        "status": [
+          "needs-input"
+        ],
+        "pause": "login",
+        "code": "needs-login"
+      },
+      {
+        "status": [
+          "needs-input"
+        ],
+        "pause": "otp",
+        "code": "needs-code"
+      },
+      {
+        "status": [
+          "needs-input"
+        ],
+        "pause": "captcha",
+        "code": "needs-captcha"
+      },
+      {
+        "status": [
+          "needs-input"
+        ],
+        "pause": "social-login",
+        "code": "needs-social-login"
+      },
+      {
+        "status": [
+          "needs-input"
+        ],
+        "code": "needs-input"
+      },
+      {
+        "pattern": "Source failed",
+        "code": "source-failed"
+      },
+      {
+        "pattern": "Waiting for analysis|Waiting for sandbox",
+        "code": "please-wait"
+      },
+      {
+        "pattern": "No web UI",
+        "code": "no-web-ui"
+      },
+      {
+        "pattern": "No web server|Desktop app",
+        "code": "no-web-server"
+      },
+      {
+        "pattern": "iOS app",
+        "code": "mobile-ios"
+      },
+      {
+        "pattern": "App bundle|\\.aab",
+        "code": "mobile-aab"
+      },
+      {
+        "pattern": "No Android app found",
+        "code": "mobile-no-android"
+      },
+      {
+        "pattern": "Production: load tests",
+        "code": "production-load"
+      },
+      {
+        "pattern": "Production: read-only",
+        "code": "production-manual"
+      },
+      {
+        "checks": [
+          "api",
+          "performance"
+        ],
+        "pattern": "Needs the backend's live URL",
+        "code": "mobile-needs-backend"
+      },
+      {
+        "pattern": "Stopped after",
+        "code": "app-stopped-timer"
+      },
+      {
+        "pattern": "Needs sandbox or live URL|sandbox isn't running|Stopped",
+        "code": "needs-app"
+      },
+      {
+        "pattern": "No API spec found|Unknown spec file|Spec URL",
+        "code": "no-api-spec"
+      },
+      {
+        "pattern": "Target unreachable",
+        "code": "app-unreachable"
+      },
+      {
+        "pattern": "Blocked request|host .{0,60}not allowed|Invalid Host header",
+        "code": "app-refused-host"
+      },
+      {
+        "pattern": "Downloading the browser|Browser couldn't be downloaded",
+        "code": "browser-download"
+      },
+      {
+        "pattern": "Browser couldn't start|Browser failed|Browser error|Browser output|No pages opened|saved state",
+        "code": "browser-failed"
+      },
+      {
+        "pattern": "timed out|Over the time limit|didn't stop in time|Waited too long",
+        "code": "too-slow"
+      },
+      {
+        "pattern": "No requests completed|No scanner could run|Locust failed",
+        "code": "tool-failed"
+      },
+      {
+        "pattern": "Docker",
+        "code": "docker-off"
+      },
+      {
+        "pattern": "No source|No mobile source",
+        "code": "no-source"
+      },
+      {
+        "pattern": "Not available yet",
+        "code": "not-built-yet"
+      },
+      {
+        "status": [
+          "cancelled"
+        ],
+        "code": "cancelled"
+      },
+      {
+        "status": [
+          "failed",
+          "error"
+        ],
+        "code": "tool-error"
+      },
+      {
+        "status": [
+          "blocked"
+        ],
+        "code": "blocked-other"
+      },
+      {
+        "status": [
+          "ready"
+        ],
+        "code": "not-started"
+      },
+      {
+        "status": [
+          "waiting"
+        ],
+        "code": "please-wait"
+      }
+    ],
+    "codes": {
+      "needs-login": {
+        "tone": "warning",
+        "what": "The app asks you to sign in on {path}.",
+        "why": "Some screens are only open to signed-in users. We have no test account for this app, so we stopped there. Nothing is lost: what we finished is saved.",
+        "fix": "Type a test account (not a real person's). If the app uses an email code, type the account's password too if it has one. Or skip: only screens open to everyone are tested.",
+        "action": "answer",
+        "result": "waiting"
+      },
+      "needs-code": {
+        "tone": "warning",
+        "what": "The app asks for a one-time code on {path}.",
+        "why": "The app sent a code to a phone or email, and only you can read it. Codes expire fast.",
+        "fix": "Type the code now. If the app allows a fixed code for a test account, use that account.",
+        "action": "answer",
+        "result": "waiting"
+      },
+      "needs-captcha": {
+        "tone": "warning",
+        "what": "The app shows a CAPTCHA on {path}.",
+        "why": "A CAPTCHA is made to stop robots, so a test cannot pass it.",
+        "fix": "Use a test account or a test version of the app that has no CAPTCHA, then try again. Or skip this step.",
+        "action": "answer",
+        "result": "waiting"
+      },
+      "needs-input": {
+        "tone": "warning",
+        "what": "The test stopped and needs something from you.",
+        "why": "The app asked for something only you have.",
+        "fix": "Answer the question on this page, and the test continues.",
+        "action": "answer",
+        "result": "waiting"
+      },
+      "source-failed": {
+        "tone": "danger",
+        "what": "We could not read your upload.",
+        "why": "The file or link could not be opened, so nothing could be tested.",
+        "fix": "Fix the file or link and add the product again.",
+        "action": "none",
+        "result": "problem"
+      },
+      "please-wait": {
+        "tone": "info",
+        "what": "This check is waiting for an earlier step.",
+        "why": "It starts by itself when the app is ready.",
+        "fix": "Nothing to do. Wait for this page to update.",
+        "action": "none",
+        "result": "waiting"
+      },
+      "no-web-ui": {
+        "tone": "info",
+        "what": "This app has no screens to test.",
+        "why": "It looks like a server only, so there is no web page to open.",
+        "fix": "Nothing to do. The server checks below test it instead.",
+        "action": "none",
+        "result": "na"
+      },
+      "no-web-server": {
+        "tone": "info",
+        "what": "This app does not run as a website.",
+        "why": "It is a library or a desktop program, so there is no address to open.",
+        "fix": "Nothing to do. The security scan reads the source code instead.",
+        "action": "none",
+        "result": "na"
+      },
+      "mobile-ios": {
+        "tone": "info",
+        "what": "iPhone apps cannot be tested on this computer.",
+        "why": "iPhone tests need a Mac with an iPhone simulator.",
+        "fix": "Upload the Android version (.apk) if you have one.",
+        "action": "none",
+        "result": "na"
+      },
+      "mobile-aab": {
+        "tone": "info",
+        "what": "An .aab file cannot be tested directly.",
+        "why": "It is a store package, not an app that can be installed.",
+        "fix": "Upload the .apk file of the same app.",
+        "action": "none",
+        "result": "na"
+      },
+      "mobile-no-android": {
+        "tone": "info",
+        "what": "We found no Android app inside this upload.",
+        "why": "Phone tests need an Android app.",
+        "fix": "Upload the .apk file, or a project that has an Android app.",
+        "action": "none",
+        "result": "na"
+      },
+      "production-load": {
+        "tone": "info",
+        "what": "Speed tests are not run on a live production website.",
+        "why": "Many fake visitors could slow down the real site for real customers.",
+        "fix": "Test a staging copy of the site instead.",
+        "action": "target",
+        "result": "na"
+      },
+      "production-manual": {
+        "tone": "info",
+        "what": "This is a live production website, so we only run it when you start it.",
+        "why": "We never start tests on production by ourselves.",
+        "fix": "Press Run on this check when you are ready.",
+        "action": "rerun",
+        "result": "waiting"
+      },
+      "mobile-needs-backend": {
+        "tone": "info",
+        "what": "A mobile app has no server address to test.",
+        "why": "The app runs on a phone. The server it talks to is somewhere else, and we do not know where.",
+        "fix": "Type the website address of the app's server. Then this check can run.",
+        "action": "target",
+        "result": "na"
+      },
+      "needs-app": {
+        "tone": "warning",
+        "what": "The app is not running, so this check cannot start.",
+        "why": "Checks need the app to be open.",
+        "fix": "Press Start to open the app, or add the address of a copy that is already running.",
+        "action": "start-app",
+        "result": "blocked"
+      },
+      "no-api-spec": {
+        "tone": "info",
+        "what": "We cannot see the list of server calls.",
+        "why": "This test needs an API file (OpenAPI or Swagger) that lists them. Many apps, and almost all mobile apps, do not have one.",
+        "fix": "Add an openapi.json or openapi.yaml file to the project, or type the address where the app's server shows it.",
+        "action": "target",
+        "result": "na"
+      },
+      "app-unreachable": {
+        "tone": "warning",
+        "what": "The app did not answer.",
+        "why": "It may have stopped, or the address is wrong.",
+        "fix": "Check that the app is running, then run this check again.",
+        "action": "start-app",
+        "result": "blocked"
+      },
+      "app-refused-host": {
+        "tone": "warning",
+        "what": "The app refused the test browser.",
+        "why": "The app's development server only accepts some website names, and ours was not on its list. It is a setting of the app, not a login.",
+        "fix": "Add the name to the server's allowed hosts, or build the app for production and test that.",
+        "action": "run",
+        "result": "blocked"
+      },
+      "browser-download": {
+        "tone": "warning",
+        "what": "The test browser could not be downloaded.",
+        "why": "It is a large download and the internet may be slow or off.",
+        "fix": "Check the internet and run again. It is only needed the first time.",
+        "action": "rerun",
+        "result": "blocked"
+      },
+      "browser-failed": {
+        "tone": "danger",
+        "what": "The test browser stopped working.",
+        "why": "It could not start, or it opened no page.",
+        "fix": "Check that Docker Desktop is running, then run this check again.",
+        "action": "rerun",
+        "result": "problem"
+      },
+      "too-slow": {
+        "tone": "danger",
+        "what": "The test took too long and was stopped.",
+        "why": "The app or the computer was slow, so the time limit ended it. Nothing is marked as passed.",
+        "fix": "Run it again. If it repeats, the app is very slow to open.",
+        "action": "rerun",
+        "result": "problem"
+      },
+      "tool-failed": {
+        "tone": "danger",
+        "what": "The test tool could not finish.",
+        "why": "It stopped before it could send or read anything.",
+        "fix": "Open the details to see the reason, then run again.",
+        "action": "run",
+        "result": "problem"
+      },
+      "docker-off": {
+        "tone": "warning",
+        "what": "Docker is not running.",
+        "why": "Apps and browsers for the tests run inside Docker.",
+        "fix": "Start Docker Desktop, wait one minute, then press Start on the app box.",
+        "action": "sandbox",
+        "result": "blocked"
+      },
+      "no-source": {
+        "tone": "danger",
+        "what": "There are no files to test.",
+        "why": "The upload has no source files.",
+        "fix": "Add the product again with the right file.",
+        "action": "none",
+        "result": "problem"
+      },
+      "not-built-yet": {
+        "tone": "info",
+        "what": "This check is not available yet.",
+        "why": "It is planned, but not built.",
+        "fix": "Nothing to do.",
+        "action": "none",
+        "result": "na"
+      },
+      "cancelled": {
+        "tone": "info",
+        "what": "This check was stopped before it finished.",
+        "why": "Someone stopped it, or it was waiting too long.",
+        "fix": "Run it again when you want the result.",
+        "action": "rerun",
+        "result": "blocked"
+      },
+      "tool-error": {
+        "tone": "danger",
+        "what": "This check hit a problem and could not finish.",
+        "why": "The test tool stopped. It does not mean your app is wrong, and nothing is marked as passed.",
+        "fix": "Open the details, then run it again.",
+        "action": "run",
+        "result": "problem"
+      },
+      "blocked-other": {
+        "tone": "warning",
+        "what": "This check could not start.",
+        "why": "Something it needs is missing.",
+        "fix": "Open the details to see what.",
+        "action": "run",
+        "result": "blocked"
+      },
+      "not-started": {
+        "tone": "info",
+        "what": "This check has not run yet.",
+        "why": "It is ready, but nobody has started it.",
+        "fix": "Press Run on this check.",
+        "action": "rerun",
+        "result": "waiting"
+      },
+      "signed-in-not-tested": {
+        "tone": "warning",
+        "what": "Only the pages open to everyone were tested.",
+        "why": "Some pages ask for a sign-in, so what is behind them was not tested.",
+        "fix": "Add a test account (not a real person's) and run this check again.",
+        "action": "settings",
+        "result": "partial"
+      },
+      "partly-tested": {
+        "tone": "warning",
+        "what": "Part of this check could not be tested.",
+        "why": "{parts}",
+        "fix": "Open the details to see which part, then run the check again.",
+        "action": "run",
+        "result": "partial"
+      },
+      "app-stopped-timer": {
+        "tone": "warning",
+        "what": "The app was stopped, so this check cannot run.",
+        "why": "To save your computer's memory, the app stops by itself after some minutes with no test running. It was stopped for that reason. It is not broken.",
+        "fix": "Press Start. It opens again in a minute, and the check can run.",
+        "action": "start-app",
+        "result": "blocked"
+      },
+      "ui-partly-tested": {
+        "tone": "warning",
+        "what": "Only part of the app was tested.",
+        "why": "{parts}",
+        "fix": "Open the details to see what was not tested and why. Fix that, then run this check again.",
+        "action": "run",
+        "result": "partial"
+      },
+      "needs-social-login": {
+        "tone": "warning",
+        "what": "The app only signs in through another company, on {path}.",
+        "why": "Google, Apple and similar sign-ins can't be tested from here, so what is behind the sign-in was not tested.",
+        "fix": "Use a test version of the app with a normal sign-in, or skip this step. Skipping tests only the screens open to everyone.",
+        "action": "answer",
+        "result": "waiting"
+      }
+    },
+    "readiness": {
+      "title": "Is your app ready to test?",
+      "rows": {
+        "source": {
+          "label": "Your files",
+          "ok": "Your upload was read.",
+          "action": "We could not read your upload.",
+          "pending": "Reading your upload…"
+        },
+        "build": {
+          "label": "App is running",
+          "ok": "The app is running.",
+          "live": "Using your website address.",
+          "pending": "The app is not started yet.",
+          "stopped": "The app was stopped. Press Start to open it again.",
+          "active": "The app is being built. This can take some minutes.",
+          "action": "The app could not be started.",
+          "docker": "Docker is not running."
+        },
+        "reach": {
+          "label": "We can open it",
+          "ok": "The app answers.",
+          "pending": "We will check when the app is running.",
+          "action": "The app did not answer."
+        },
+        "access": {
+          "label": "Sign-in",
+          "ok": "A test account is saved. Pages after sign-in can be tested.",
+          "optional": "No test account. Only pages open to everyone are tested.",
+          "action": "The app asked for a sign-in or code. Test stopped here."
+        },
+        "api": {
+          "label": "Server calls (API)",
+          "ok": "Ready to test.",
+          "na": "No API file found.",
+          "action": "This check could not run.",
+          "pending": "Waiting for the app."
+        },
+        "phone": {
+          "label": "Phone test (Android)",
+          "ok": "An Android app (.apk) is ready for the phone test.",
+          "no-apk": "This project has an Android part, but no .apk. We cannot build one yet. Upload the .apk for the phone test.",
+          "ios": "iPhone apps cannot be tested here.",
+          "aab": "Upload the .apk. An .aab cannot be tested."
+        }
+      }
+    },
+    "coverage": {
+      "opened": "Screens opened ({count}): {screens}.",
+      "none": "No screen was opened.",
+      "outcomes": {
+        "passed": "Passed",
+        "failed": "Failed",
+        "inconclusive": "Inconclusive",
+        "partial": "Partially tested"
+      },
+      "levels": {
+        "full": "Everything we could reach was tested.",
+        "partial": "Only part of the app was tested."
+      },
+      "gaps": {
+        "only-first-screen": "Only the first screen was opened. It has {interactive} buttons, links or fields that were not opened, because this app shows new screens without ordinary links.",
+        "journeys-did-not-run": "{planned} guided test(s) were planned, but {ran} ran. {reason}",
+        "journeys-off": "Guided tests did not run. {reason}",
+        "signed-in-not-tested": "The screens behind the sign-in were not tested.",
+        "pages-over-limit": "{count} more screen(s) were found but not opened, because the {limit} ended the crawl.",
+        "clicks-left": "{count} more button(s) or link(s) were not opened, because the click limit ended the crawl."
+      },
+      "explored": "We clicked {clicked} button(s) or link(s) and found {screens} new screen(s).",
+      "notClicked": "Left alone on purpose, because they could change data, send something or log out: {items}."
+    }
+  }
+}

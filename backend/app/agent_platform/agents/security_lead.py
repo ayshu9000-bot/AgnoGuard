@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._helpers import run_structured_agent
 
 
 class SecurityFinding(BaseModel):
@@ -86,17 +87,46 @@ class SecurityLeadAgent(AgentBase):
         product_context = params.get("product_context", context)
 
         prompt = (
-            "You are the Security Lead Agent for AgnoGuard. Analyze security findings and provide risk assessment. "
-            "Prioritize by severity and exploitability. Recommend concrete mitigations. Output JSON matching the schema.\n\n"
+            "Analyze the security findings and return ONLY valid JSON matching:\n"
+            '{"risk_level": "critical|high|medium|low|minimal", '
+            '"findings": [{"severity": "critical|high|medium|low|info", "category": "sast|dast|secrets|dependencies|configuration|other", "description": "...", "cwe": null, "recommendation": "..."}], '
+            '"prioritized_actions": ["..."], "compliance_notes": "...", "summary": "..."}\n\n'
             f"Security findings: {security_findings}\n"
             f"Scan coverage: {scan_coverage}\n"
             f"Product context: {product_context}\n"
         )
-        raw = model.complete(prompt, max_tokens=2000, temperature=0.2)
-        return AgentOutput(
-            status="completed",
-            result={"risk_level": "medium", "findings": [], "prioritized_actions": [], "compliance_notes": "", "summary": "Security Lead analysis complete (Phase 4 skeleton)."},
-            summary="Security Lead analysis complete.",
-            provider="placeholder",
-            model="placeholder",
+
+        def _fallback() -> SecurityLeadOutputResult:
+            sevs = [str(f.get("severity", "medium")).lower() for f in security_findings if isinstance(f, dict)]
+            risk = "critical" if "critical" in sevs else ("high" if "high" in sevs else ("medium" if sevs else "low"))
+            items = [
+                SecurityFinding(
+                    severity=f.get("severity", "medium") if f.get("severity") in ("critical", "high", "medium", "low", "info") else "medium",
+                    category=f.get("capability", "other") if f.get("capability") in ("sast", "dast", "secrets", "dependencies", "configuration", "other") else "other",
+                    description=f"[{f.get('capability', 'security')}] {f.get('name', 'Security issue')}: {f.get('description', '')}"[:500],
+                    recommendation="Remediate vulnerability and re-run security scanners.",
+                )
+                for f in security_findings[:30]
+                if isinstance(f, dict)
+            ]
+            actions = [f"Address {len(items)} security finding(s) starting with highest severity."] if items else ["No high-risk issues detected across scanned surfaces."]
+            return SecurityLeadOutputResult(
+                risk_level=risk,
+                findings=items,
+                prioritized_actions=actions,
+                compliance_notes=f"Scans executed: {sum(1 for v in scan_coverage.values() if v)}/{len(scan_coverage)}.",
+                summary=f"Security Lead assessed {len(security_findings)} finding(s); overall risk: {risk}.",
+            )
+
+        return run_structured_agent(
+            ctx=ctx,
+            model=model,
+            inp=inp,
+            system_prompt=self.definition.system_prompt or "You are the Security Lead Agent for AgnoGuard.",
+            user_prompt=prompt,
+            schema=SecurityLeadOutputResult,
+            fallback_fn=_fallback,
+            summary_fn=lambda out: out.summary,
+            default_max_tokens=2000,
+            default_temperature=0.2,
         )

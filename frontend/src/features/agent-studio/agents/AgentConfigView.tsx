@@ -16,6 +16,7 @@ import { Timeline } from 'primereact/timeline';
 import { describeError } from '@/api/errors';
 import {
   useAgentConfig,
+  useAiSettings,
   useAgentInfo,
   useAgentRunList,
   useCommandCenterOverview,
@@ -31,6 +32,7 @@ import { formatDuration, formatRelative } from '@/lib/utils';
 import { useAppToast } from '@/state/toast';
 import type { CustomAgent, CustomAgentInput } from '@/types/agent-management';
 import type { AgentCategory, AgentDevelopmentStatus, AgentOrganization, AgentSummary } from '@/types/domain';
+import { AgentChatBox } from './AgentChatBox';
 import {
   CATEGORY_LABELS,
   developmentStatus,
@@ -44,9 +46,10 @@ interface AgentConfigViewProps {
   onClose?: () => void;
 }
 
-export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
+export function AgentConfigView({ agent }: AgentConfigViewProps) {
   const isAdmin = useRole() === 'admin';
   const toast = useAppToast();
+  const aiSettings = useAiSettings();
 
   const customAgents = useCustomAgents();
   const customRecord: CustomAgent | undefined = customAgents.data?.find((c) => c.id === agent.id);
@@ -276,9 +279,6 @@ export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
               onClick={() => void handleSave()}
             />
           )}
-          {onClose && (
-            <PrimeButton icon="pi pi-times" size="small" text onClick={onClose} aria-label="Close" />
-          )}
         </div>
       </div>
 
@@ -332,6 +332,8 @@ export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
         </Panel>
       )}
 
+      <AgentChatBox agent={agent} />
+
       <Accordion multiple activeIndex={[0, 2, 4]}>
         {/* 1. Agent Identity */}
         <AccordionTab header="1. Agent Identity">
@@ -344,8 +346,13 @@ export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
               <label className="mb-1 block font-medium text-muted-foreground">Identifier</label>
               <InputText value={agent.id} disabled className="w-full p-inputtext-sm font-mono" />
             </div>
-            <div className="sm:col-span-2 flex items-center justify-between rounded border p-2.5">
-              <span className="font-medium">Runtime Enabled</span>
+            <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-md border bg-muted/30 p-3">
+              <div>
+                <div className="font-medium text-foreground">Runtime Enabled</div>
+                <div className="text-[11px] text-muted-foreground">
+                  Allow this agent to be selected and executed during assessments.
+                </div>
+              </div>
               <InputSwitch
                 checked={enabled}
                 disabled={!isAdmin || agent.built === false}
@@ -392,58 +399,63 @@ export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
 
         {/* 3. Provider and Model */}
         <AccordionTab header="3. Provider and Model">
-          <div className="grid gap-3 text-xs sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block font-medium text-muted-foreground">Provider</label>
-              <Dropdown
-                value={provider}
-                options={[
-                  { label: 'System Default', value: '' },
-                  { label: 'Anthropic', value: 'anthropic' },
-                  { label: 'OpenRouter', value: 'openrouter' },
-                  { label: 'Ollama Cloud', value: 'ollama' },
-                ]}
-                onChange={(e) => setProvider(e.value)}
-                disabled={!isAdmin || !agent.usesAi}
-                className="w-full text-xs"
-              />
+          {!agent.usesAi ? (
+            <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+              This agent runs on <strong className="text-foreground">deterministic fixed rules</strong> and does not require an AI model or provider.
             </div>
-            <div>
-              <label className="mb-1 block font-medium text-muted-foreground">Model</label>
-              <InputText
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="System or agent default"
-                disabled={!isAdmin || !agent.usesAi}
-                className="w-full p-inputtext-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-muted-foreground">Temperature</label>
-              <InputNumber
-                value={temperature}
-                onValueChange={(e) => setTemperature(e.value ?? 0.2)}
-                min={0}
-                max={2}
-                step={0.1}
-                minFractionDigits={1}
-                disabled={!isAdmin || !agent.usesAi}
-                className="w-full"
-                inputClassName="p-inputtext-sm w-full"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-muted-foreground">Max Tokens</label>
-              <InputNumber
-                value={maxTokens}
-                onValueChange={(e) => setMaxTokens(e.value ?? 2048)}
-                min={256}
-                max={8192}
-                disabled={!isAdmin || !agent.usesAi}
-                className="w-full"
-                inputClassName="p-inputtext-sm w-full"
-              />
-            </div>
+          ) : (
+            <div className="grid gap-3 text-xs sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-medium text-muted-foreground">Provider</label>
+                <Dropdown
+                  value={provider}
+                  options={[
+                    { label: `System Default${aiSettings.data ? ` (${aiSettings.data.provider})` : ''}`, value: '' },
+                    ...(aiSettings.data?.providers ?? []).map((p) => ({ label: p.label, value: p.id })),
+                  ]}
+                  onChange={(e) => setProvider(e.value)}
+                  disabled={!isAdmin}
+                  className="w-full text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-muted-foreground">Model</label>
+                <InputText
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder="System or agent default"
+                  disabled={!isAdmin}
+                  className="w-full p-inputtext-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-muted-foreground">Temperature</label>
+                <InputNumber
+                  value={temperature}
+                  onValueChange={(e) => setTemperature(e.value ?? 0.2)}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  minFractionDigits={1}
+                  disabled={!isAdmin}
+                  className="w-full"
+                  inputClassName="p-inputtext-sm w-full"
+                />
+                <div className="mt-1 text-[11px] text-muted-foreground">0.0 = consistent, 1.0 = creative</div>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-muted-foreground">Max Tokens</label>
+                <InputNumber
+                  value={maxTokens}
+                  onValueChange={(e) => setMaxTokens(e.value ?? 2048)}
+                  min={256}
+                  max={8192}
+                  disabled={!isAdmin}
+                  className="w-full"
+                  inputClassName="p-inputtext-sm w-full"
+                />
+                <div className="mt-1 text-[11px] text-muted-foreground">Maximum response length</div>
+              </div>
             {customRecord && (
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-muted-foreground">Credential Reference</label>
@@ -457,6 +469,7 @@ export function AgentConfigView({ agent, onClose }: AgentConfigViewProps) {
               </div>
             )}
           </div>
+          )}
         </AccordionTab>
 
         {/* 4. Work Definition */}

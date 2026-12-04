@@ -25,7 +25,7 @@ Never on the host. Pages run the product's own JavaScript, so the browser runs i
 - the container is removed afterwards.
 
 **Sandbox target:** the browser joins the sandbox's network (`--network container:<sandbox>`) and opens `http://localhost:<port>`, just as the app sees itself. Addresses in the saved results are changed back to the app's public URL.
-**Live URL:** `localhost` / `127.0.0.1` become `host.docker.internal` (Docker Desktop). Production targets are refused before a run is created.
+**Live URL:** `localhost` / `127.0.0.1` become `host.docker.internal` (Docker Desktop). On Production targets the crawl runs read-only and only when started by hand; form submits (journeys with approval) are refused.
 
 The image (about 2 GB) is downloaded and built the first time a UI test runs. The run shows "Downloading the browser (first run only)" while that happens.
 

@@ -94,8 +94,18 @@ def test_user_management_rules(client):
 
     me = client.get("/api/v1/me").json()["id"]
     assert client.delete(f"{url}/{me}").status_code == 409  # not yourself
-    assert client.put(f"{url}/{me}", json={"role": "viewer"}).json()["detail"] == "Keep at least one active admin."
-    assert client.put(f"{url}/{me}", json={"active": False}).status_code == 409
+    # The last-admin rule needs this to be the only active admin. Other tests in the session may have
+    # added admins: switch them off for this check and back on after, or the PUT would really demote us
+    # and every later test would run as a viewer.
+    others = [u["id"] for u in client.get(url).json()["items"] if u["role"] == "admin" and u["active"] and u["id"] != me]
+    for uid in others:
+        assert client.put(f"{url}/{uid}", json={"active": False}).status_code == 200
+    try:
+        assert client.put(f"{url}/{me}", json={"role": "viewer"}).json()["detail"] == "Keep at least one active admin."
+        assert client.put(f"{url}/{me}", json={"active": False}).status_code == 409
+    finally:
+        for uid in others:
+            client.put(f"{url}/{uid}", json={"active": True})
 
     # Deactivating, or setting a new password, signs the user out everywhere.
     user = signed_in(client, "tester")

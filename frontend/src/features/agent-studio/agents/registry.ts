@@ -165,3 +165,17 @@ export function categoriesIn(items: readonly AgentSummary[]): AgentCategory[] {
   const present = new Set(items.map((a) => a.category));
   return (Object.keys(CATEGORY_LABELS) as AgentCategory[]).filter((c) => present.has(c));
 }
+
+/**
+ * Whether an agent works on `platform`. Platform ids come from the backend (GET /agents);
+ * an agent that names none (an older backend) is treated as working on all of `allPlatforms`.
+ */
+export function onPlatform(a: AgentSummary, platform: string, allPlatforms: readonly string[]): boolean {
+  const own = a.platforms?.length ? a.platforms : allPlatforms;
+  return own.includes(platform);
+}
+
+/** Works on every known platform, so it is listed under each. */
+export function isShared(a: AgentSummary, allPlatforms: readonly string[]): boolean {
+  return allPlatforms.length > 1 && allPlatforms.every((p) => onPlatform(a, p, allPlatforms));
+}

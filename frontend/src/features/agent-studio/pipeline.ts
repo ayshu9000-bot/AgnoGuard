@@ -52,6 +52,7 @@ export const STATE_TEXT: Record<Draft['state'], string> = {
   blocked: "Can't run yet",
   skipped: 'Skipped',
   cancelled: 'Cancelled',
+  'needs-input': 'Waiting for your input',
 };
 
 /** What is sent to the backend. */

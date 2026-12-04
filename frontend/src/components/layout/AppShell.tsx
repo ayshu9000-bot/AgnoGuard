@@ -2,8 +2,10 @@ import { useEffect } from 'react';
 import { Layout } from 'antd';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useLocalStorageState, useMediaQuery } from '@/lib/hooks';
+import { AgnoAssistant } from '@/components/assistant/AgnoAssistant';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV_ITEMS } from './navigation';
+import { RestartBanner } from './RestartBanner';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -35,12 +37,14 @@ export function AppShell() {
       <Sidebar collapsed={collapsed} canToggle={!isNarrow} onToggle={() => setCollapsed((c) => !c)} />
       <Layout className="min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar />
+        <RestartBanner />
         <Content id="main" className="min-h-0 flex-1 overflow-y-auto">
           <ErrorBoundary key={location.pathname}>
             <Outlet />
           </ErrorBoundary>
         </Content>
       </Layout>
+      <AgnoAssistant />
     </Layout>
   );
 }

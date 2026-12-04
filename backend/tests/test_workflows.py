@@ -191,6 +191,7 @@ def test_the_orchestrator_follows_the_workflow_and_a_report_follows(client, bugg
     from app.testing import service as testing
 
     monkeypatch.setattr(settings, "auto_run_checks", True)
+    monkeypatch.setattr(settings, "auto_agent_workflow", False)  # the fixed-adapter autorun, not the agent workflow
     monkeypatch.setattr(settings, "auto_security_scan", False)
     monkeypatch.setattr(testing, "AUTO_OPTIONS", {**testing._auto_options(), "api": {"maxSeconds": 15, "seed": 7}})
 

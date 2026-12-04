@@ -1,5 +1,8 @@
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Drawer, Empty, Space, Tabs, Typography } from 'antd';
 import { RotateCw, Server } from 'lucide-react';
+import { apiRequest } from '@/api/client';
+import { endpoints } from '@/api/endpoints';
 import { useAgentRunList, useAllRuns, useAuditLogs } from '@/api/queries';
 import { StatusTag } from '@/components/antd/small';
 import { formatRelative } from '@/lib/utils';
@@ -13,11 +16,34 @@ export function BackendLogsDrawer({ open, onHide }: BackendLogsDrawerProps) {
   const agentRuns = useAgentRunList({ limit: 30 });
   const testRuns = useAllRuns();
   const auditLogs = useAuditLogs({ limit: 40 });
+  const [backendLog, setBackendLog] = useState<string>('');
+  const [frontendLog, setFrontendLog] = useState<string>('');
+
+  const loadProcessLogs = useCallback(async () => {
+    try {
+      const [be, fe] = await Promise.all([
+        apiRequest<{ content: string }>(endpoints.systemProcessLogs('backend')),
+        apiRequest<{ content: string }>(endpoints.systemProcessLogs('frontend')),
+      ]);
+      setBackendLog(be.content || '');
+      setFrontendLog(fe.content || '');
+    } catch {
+      // Ignore transient fetch errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadProcessLogs();
+    const t = window.setInterval(() => void loadProcessLogs(), 5000);
+    return () => window.clearInterval(t);
+  }, [open, loadProcessLogs]);
 
   const refreshAll = () => {
     void agentRuns.refetch();
     void testRuns.refetch();
     void auditLogs.refetch();
+    void loadProcessLogs();
   };
 
   const runs = agentRuns.data?.items ?? [];
@@ -28,12 +54,12 @@ export function BackendLogsDrawer({ open, onHide }: BackendLogsDrawerProps) {
     <Drawer
       open={open}
       onClose={onHide}
-      width={440}
+      size={440}
       mask={false}
       title={
         <Space size="small">
           <Server className="h-4 w-4 text-primary" />
-          <span>Live Backend Logs</span>
+          <span>Live System Logs</span>
         </Space>
       }
       extra={
@@ -134,6 +160,24 @@ export function BackendLogsDrawer({ open, onHide }: BackendLogsDrawerProps) {
                   ))
                 )}
               </div>
+            ),
+          },
+          {
+            key: 'backend-console',
+            label: 'Backend Log',
+            children: (
+              <pre className="max-h-[65vh] overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
+                {backendLog || 'No backend.log output yet.'}
+              </pre>
+            ),
+          },
+          {
+            key: 'frontend-console',
+            label: 'Frontend Log',
+            children: (
+              <pre className="max-h-[65vh] overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
+                {frontendLog || 'No frontend.log output yet.'}
+              </pre>
             ),
           },
         ]}

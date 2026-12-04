@@ -159,7 +159,7 @@ def test_running_a_plan_starts_items_one_at_a_time_and_finishes(client, scripted
 
     # The running app is needed first.
     early = client.post(f"/api/v1/plans/{plan['id']}/run", json={"approved": False})
-    assert early.status_code == 409 and "isn't running" in early.json()["detail"]
+    assert early.status_code == 409 and "isn't built" in early.json()["detail"]
     client.put(f"/api/v1/products/{pid}/target", json={"url": no_spec_url, "environment": "staging", "authorized": True})
 
     started = client.post(f"/api/v1/plans/{plan['id']}/run", json={"approved": False})

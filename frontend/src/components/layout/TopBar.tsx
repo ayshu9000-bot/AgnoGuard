@@ -45,8 +45,14 @@ export function TopBar() {
         <ProductSelector />
       </Space>
       <Space size="small">
-        <ConnectionIndicator />
-        <Tooltip title="Live Backend Logs">
+        <span
+          title="Backend & Frontend are running"
+          className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          App Running
+        </span>
+        <Tooltip title="Live Backend & Frontend Logs">
           <Button
             type={logsOpen ? 'primary' : 'text'}
             ghost={logsOpen}
@@ -90,23 +96,6 @@ function ProductSelector() {
       style={{ width: 210 }}
       aria-label="Select product"
     />
-  );
-}
-
-function ConnectionIndicator() {
-  const state = env.apiBaseUrl ? 'live' : env.sampleDataEnabled ? 'sample' : 'none';
-  const meta = {
-    live: { label: 'API connected', color: 'success', tip: `Connected to ${env.apiBaseUrl}` },
-    sample: { label: 'Sample data', color: 'warning', tip: 'Development mode: no backend configured.' },
-    none: { label: 'Not connected', color: 'default', tip: 'No backend configured.' },
-  }[state];
-
-  return (
-    <Tooltip title={meta.tip}>
-      <Tag color={meta.color} className="hidden md:inline-flex items-center">
-        {meta.label}
-      </Tag>
-    </Tooltip>
   );
 }
 

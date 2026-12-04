@@ -12,8 +12,9 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import { Tag } from 'antd';
-import { Bot, CheckCircle2, Clock, GitBranch, Play, ShieldAlert, XCircle } from 'lucide-react';
+import { Bot, CheckCircle2, CircleDashed, Clock, GitBranch, Loader2, Play, ShieldAlert, XCircle, type LucideIcon } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { useTheme } from '@/state/theme';
 import type { AutonomousPlan, PlannedTaskItem } from '@/types/autonomous';
 
 interface TaskNodeData extends Record<string, unknown> {
@@ -23,6 +24,7 @@ interface TaskNodeData extends Record<string, unknown> {
   tools?: string[];
   status: string;
   requiresApproval?: boolean;
+  isSelected?: boolean;
 }
 
 export function formatAgentName(name?: string | null): string {
@@ -44,89 +46,118 @@ export function formatAgentName(name?: string | null): string {
   return clean;
 }
 
-const STATUS_TAG_COLOR: Record<string, string> = {
-  completed: 'success',
-  running: 'processing',
-  failed: 'error',
-  blocked: 'warning',
-  planned: 'default',
+type Tone = 'done' | 'failed' | 'active' | 'blocked' | 'planned';
+
+function toneOf(status: string): Tone {
+  const s = status.toLowerCase();
+  if (s === 'completed' || s === 'done' || s === 'passed') return 'done';
+  if (s === 'failed' || s === 'error') return 'failed';
+  if (s === 'running' || s === 'in_progress') return 'active';
+  if (s === 'blocked' || s === 'paused' || s === 'awaiting_approval') return 'blocked';
+  return 'planned';
+}
+
+/** Theme tokens only (no fixed hex colours), so nodes read well in light and dark mode. */
+const TONE: Record<Tone, { card: string; chip: string; icon: LucideIcon; iconClass: string; label: string; stroke: string | null }> = {
+  done: { card: 'border-success/70 bg-success/[0.05]', chip: 'bg-success/15 text-success', icon: CheckCircle2, iconClass: 'text-success', label: 'Completed', stroke: 'hsl(var(--success))' },
+  failed: { card: 'border-danger/80 bg-danger/[0.06]', chip: 'bg-danger/15 text-danger', icon: XCircle, iconClass: 'text-danger', label: 'Failed', stroke: 'hsl(var(--danger))' },
+  active: { card: 'border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.2)]', chip: 'bg-primary/15 text-primary', icon: Loader2, iconClass: 'animate-spin text-primary', label: 'Running', stroke: null },
+  blocked: { card: 'border-warning shadow-[0_0_0_4px_hsl(var(--warning)/0.18)]', chip: 'bg-warning/15 text-warning', icon: Clock, iconClass: 'text-warning', label: 'Blocked', stroke: null },
+  planned: { card: 'border-dashed border-border', chip: 'bg-muted text-muted-foreground', icon: CircleDashed, iconClass: 'text-muted-foreground', label: 'Planned', stroke: null },
 };
 
+const HANDLE = '!h-3 !w-3 !border-2 !border-card !bg-muted-foreground';
+
 function TaskNode({ data }: NodeProps<Node<TaskNodeData, 'taskNode'>>) {
-  const isWorking = data.status === 'running' || data.status === 'in_progress';
-  const tagColor = STATUS_TAG_COLOR[data.status] ?? STATUS_TAG_COLOR.planned;
+  const tone = TONE[toneOf(data.status)];
+  const StatusIcon = tone.icon;
   const agentDisplayName = formatAgentName(data.agentName);
 
   return (
     <div
-      className={`w-56 rounded-lg bg-card p-2.5 text-xs transition-all duration-300 ${
-        isWorking ? 'animate-pulse' : ''
-      }`}
-      style={{
-        // All agents components in the workflow share the exact same clean outline
-        border: '1.5px solid #cbd5e1',
-        borderColor: isWorking ? '#3b82f6' : '#cbd5e1',
-        // When active/working, display a vibrant prominent glowing aura
-        boxShadow: isWorking
-          ? '0 0 0 3px rgba(59, 130, 246, 0.45), 0 0 25px 8px rgba(59, 130, 246, 0.65)'
-          : '0 1px 3px 0 rgba(0, 0, 0, 0.06)',
-      }}
-    >
-      <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !bg-primary" />
-      <div className="flex items-start justify-between gap-1.5">
-        <span className="font-semibold leading-snug text-foreground">{data.label}</span>
-        <Tag color={tagColor} className="m-0 shrink-0 text-[10px]">
-          {data.status}
-        </Tag>
-      </div>
-      {agentDisplayName && (
-        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
-          <Bot className={`h-3 w-3 shrink-0 ${isWorking ? 'text-blue-500 animate-bounce' : 'text-primary'}`} />
-          <span className="truncate font-medium text-foreground">{agentDisplayName}</span>
-          {data.organization && (
-            <Tag className="ml-auto m-0 text-[10px]">{data.organization.toUpperCase()}</Tag>
-          )}
-        </div>
+      className={cn(
+        'relative w-[260px] cursor-pointer rounded-xl border-[1.5px] bg-card p-3 text-xs text-foreground shadow-card transition-[box-shadow,border-color,background-color] duration-300 hover:shadow-pop',
+        tone.card,
+        data.isSelected && '!border-primary ring-2 ring-primary/40',
       )}
+    >
+      <Handle type="target" position={Position.Left} className={HANDLE} />
+      <div className="flex items-start gap-2">
+        <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">{data.label}</span>
+        <StatusIcon className={cn('mt-0.5 h-4 w-4 shrink-0', tone.iconClass)} aria-hidden />
+      </div>
+      <div className="mt-2 flex items-center gap-1.5 text-[11px]">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <Bot className="h-3.5 w-3.5" aria-hidden />
+        </span>
+        <span className="min-w-0 truncate font-medium">{agentDisplayName}</span>
+        {data.organization && (
+          <span className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+            {data.organization.toUpperCase()}
+          </span>
+        )}
+      </div>
       {data.tools && data.tools.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1">
+        <div className="mt-2 flex flex-wrap gap-1">
           {data.tools.slice(0, 3).map((t) => (
-            <span key={t} className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+            <span key={t} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               {t}
             </span>
           ))}
+          {data.tools.length > 3 && <span className="px-1 py-0.5 text-[10px] text-muted-foreground">+{data.tools.length - 3}</span>}
         </div>
       )}
-      {data.requiresApproval && (
-        <div className="mt-1.5 flex items-center gap-1 text-[10px] text-amber-600">
-          <ShieldAlert className="h-3 w-3" /> Approval gated
-        </div>
-      )}
-      <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !bg-primary" />
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/70 pt-2">
+        <span className={cn('rounded-md px-1.5 py-0.5 text-[11px] font-semibold', tone.chip)}>{tone.label}</span>
+        {data.requiresApproval && (
+          <span className="flex items-center gap-1 text-[11px] font-medium text-warning">
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Approval
+          </span>
+        )}
+      </div>
+      <Handle type="source" position={Position.Right} className={HANDLE} />
     </div>
   );
 }
 
-function EndpointNode({ data }: NodeProps<Node<{ label: string; kind: 'start' | 'end'; status: string }, 'endpointNode'>>) {
-  const Icon =
-    data.kind === 'start'
-      ? Play
-      : data.status === 'completed'
-        ? CheckCircle2
-        : data.status === 'failed'
-          ? XCircle
-          : data.status === 'paused'
-            ? Clock
-            : GitBranch;
+function EndpointNode({ data }: NodeProps<Node<{ label: string; kind: 'start' | 'end'; status: string; isSelected?: boolean }, 'endpointNode'>>) {
+  const tone = data.kind === 'end' ? toneOf(data.status) : 'planned';
+  const Icon = data.kind === 'start' ? Play : tone === 'done' ? CheckCircle2 : tone === 'failed' ? XCircle : tone === 'blocked' ? Clock : GitBranch;
 
   return (
-    <div className="flex items-center gap-2 rounded-full border bg-card px-3.5 py-2 text-xs font-semibold shadow-sm">
-      {data.kind === 'end' && <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !bg-primary" />}
-      <Icon className="h-3.5 w-3.5 text-primary" />
+    <div
+      className={cn(
+        'flex cursor-pointer items-center gap-2 rounded-full border-[1.5px] bg-card px-4 py-2.5 text-[13px] font-semibold text-foreground shadow-card transition-all hover:shadow-pop',
+        data.kind === 'end' && tone === 'done' && 'border-success/70 bg-success/[0.06]',
+        data.kind === 'end' && tone === 'failed' && 'border-danger/80 bg-danger/[0.06]',
+        data.kind === 'start' && 'border-primary/60',
+        data.isSelected && '!border-primary ring-2 ring-primary/40',
+      )}
+    >
+      {data.kind === 'end' && <Handle type="target" position={Position.Left} className={HANDLE} />}
+      <span
+        className={cn(
+          'flex h-7 w-7 items-center justify-center rounded-full',
+          data.kind === 'end' && tone === 'done' ? 'bg-success/15 text-success' : data.kind === 'end' && tone === 'failed' ? 'bg-danger/15 text-danger' : 'bg-primary/10 text-primary',
+        )}
+      >
+        <Icon className="h-4 w-4" aria-hidden />
+      </span>
       <span>{data.label}</span>
-      {data.kind === 'start' && <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !bg-primary" />}
+      {data.kind === 'start' && <Handle type="source" position={Position.Right} className={HANDLE} />}
     </div>
   );
+}
+
+/** An edge drawn from a task's own result: solid in its colour once it finished, dashed before. */
+function edgeStyle(sourceStatus: string, running: boolean): Pick<Edge, 'animated' | 'style' | 'markerEnd'> {
+  const stroke = TONE[toneOf(sourceStatus)].stroke;
+  const color = stroke ?? 'hsl(var(--muted-foreground) / 0.55)';
+  return {
+    animated: running,
+    markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+    style: stroke ? { stroke, strokeWidth: 2.25 } : { stroke: color, strokeWidth: 1.5, strokeDasharray: '6 5' },
+  };
 }
 
 const nodeTypes = {
@@ -137,12 +168,18 @@ const nodeTypes = {
 export function WorkflowArchitectureGraph({
   plan,
   overallStatus,
+  selectedNodeId,
+  onSelectNode,
 }: {
   plan?: AutonomousPlan;
   overallStatus: string;
+  selectedNodeId?: string | null;
+  onSelectNode?: (nodeId: string) => void;
 }) {
+  const { theme } = useTheme();
   const { nodes, edges } = useMemo(() => {
     const tasks: PlannedTaskItem[] = plan?.tasks ?? [];
+    const statusOf = new Map(tasks.map((t) => [t.taskId, overallStatus === 'running' && t.status === 'planned' ? 'planned' : t.status]));
     const groups = new Map<number, PlannedTaskItem[]>();
     for (const t of tasks) {
       const g = t.parallelGroup ?? 1;
@@ -152,45 +189,51 @@ export function WorkflowArchitectureGraph({
     }
 
     const sortedGroups = Array.from(groups.keys()).sort((a, b) => a - b);
+    // Room for a full task card (about 150px tall, 260px wide) so parallel tasks never overlap.
+    const colWidth = 300;
+    const rowHeight = 190;
+    const centerY = 0;
     const builtNodes: Node[] = [
       {
         id: 'start',
         type: 'endpointNode',
-        position: { x: 20, y: 120 },
-        data: { label: 'Intake & Discovery', kind: 'start', status: overallStatus },
+        position: { x: 0, y: centerY + 55 },
+        data: { label: 'Intake & Discovery', kind: 'start', status: overallStatus, isSelected: selectedNodeId === 'start' },
       },
     ];
 
     const builtEdges: Edge[] = [];
-    const colWidth = 280;
-    const rowHeight = 135;
+    const running = overallStatus === 'running';
+    const firstCol = 230;
 
     sortedGroups.forEach((groupNum, colIdx) => {
       const groupTasks = groups.get(groupNum) ?? [];
-      const startY = Math.max(20, 120 - ((groupTasks.length - 1) * rowHeight) / 2);
+      const startY = centerY - ((groupTasks.length - 1) * rowHeight) / 2;
 
       groupTasks.forEach((t, rowIdx) => {
         builtNodes.push({
           id: t.taskId,
           type: 'taskNode',
-          position: { x: 240 + colIdx * colWidth, y: startY + rowIdx * rowHeight },
+          position: { x: firstCol + colIdx * colWidth, y: startY + rowIdx * rowHeight },
           data: {
             label: t.title,
             agentName: t.agentName,
             organization: t.organization,
             tools: t.tools,
-            status: overallStatus === 'running' && t.status === 'planned' ? 'planned' : t.status,
+            status: statusOf.get(t.taskId) ?? t.status,
             requiresApproval: t.requiresApproval,
+            isSelected: selectedNodeId === t.taskId,
           },
         });
 
+        const targetRunning = toneOf(statusOf.get(t.taskId) ?? '') === 'active';
         if (!t.dependsOn || t.dependsOn.length === 0) {
+          // Intake has finished once any task exists past it.
           builtEdges.push({
             id: `e-start-${t.taskId}`,
             source: 'start',
             target: t.taskId,
-            animated: overallStatus === 'running',
-            markerEnd: { type: MarkerType.ArrowClosed },
+            ...edgeStyle(toneOf(statusOf.get(t.taskId) ?? '') === 'planned' ? 'planned' : 'completed', running && targetRunning),
           });
         } else {
           for (const dep of t.dependsOn) {
@@ -198,20 +241,19 @@ export function WorkflowArchitectureGraph({
               id: `e-${dep}-${t.taskId}`,
               source: dep,
               target: t.taskId,
-              animated: overallStatus === 'running',
-              markerEnd: { type: MarkerType.ArrowClosed },
+              ...edgeStyle(statusOf.get(dep) ?? 'planned', running && targetRunning),
             });
           }
         }
       });
     });
 
-    const endX = 240 + sortedGroups.length * colWidth;
+    const endX = firstCol + sortedGroups.length * colWidth;
     builtNodes.push({
       id: 'end',
       type: 'endpointNode',
-      position: { x: endX, y: 120 },
-      data: { label: 'Release Passport', kind: 'end', status: overallStatus },
+      position: { x: endX, y: centerY + 55 },
+      data: { label: 'Release Passport', kind: 'end', status: overallStatus, isSelected: selectedNodeId === 'end' },
     });
 
     // Connect last group's tasks to Release Passport
@@ -221,29 +263,31 @@ export function WorkflowArchitectureGraph({
         id: `e-${t.taskId}-end`,
         source: t.taskId,
         target: 'end',
-        animated: overallStatus === 'running',
-        markerEnd: { type: MarkerType.ArrowClosed },
+        ...edgeStyle(statusOf.get(t.taskId) ?? 'planned', false),
       });
     }
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [plan, overallStatus]);
+  }, [plan, overallStatus, selectedNodeId]);
 
   return (
-    <div className="h-[370px] w-full rounded-lg border bg-muted/10">
+    <div className="h-[420px] w-full overflow-hidden rounded-xl border bg-muted/20">
       <ReactFlowProvider>
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          colorMode={theme}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
+          minZoom={0.3}
           proOptions={{ hideAttribution: true }}
           nodesDraggable={false}
           nodesConnectable={false}
+          onNodeClick={(_event, node) => onSelectNode?.(node.id)}
         >
-          <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls showInteractive={false} />
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="hsl(var(--muted-foreground) / 0.3)" />
+          <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
       </ReactFlowProvider>
     </div>

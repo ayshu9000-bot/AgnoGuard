@@ -17,7 +17,7 @@ router = APIRouter(tags=["reports"])
 
 # The report is our own escaped HTML, but it quotes text from the tested app: no scripts, no
 # network, no forms, no framing, even if something slipped through.
-_REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox"
+_REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox"
 
 
 def _assessment(db: Session, assessment_id: str) -> tuple[Assessment, Product]:

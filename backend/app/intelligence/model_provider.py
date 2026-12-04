@@ -80,9 +80,11 @@ class MockModelProvider(ModelProvider):
 class OllamaProvider(ModelProvider):
     """Local, self-hostable open-weight model serving via Ollama (e.g. Qwen2.5-Coder, DeepSeek-R1)."""
 
-    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5-coder:7b"):
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+    def __init__(self, base_url: str | None = None, model: str | None = None):
+        from ..config import settings
+
+        self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
+        self.model = model or settings.ai_model or "qwen2.5-coder:7b"
 
     def complete(
         self,
@@ -134,9 +136,11 @@ class OllamaProvider(ModelProvider):
 class VLLMProvider(ModelProvider):
     """High-throughput local self-hosted open-weight serving via vLLM OpenAI-compatible endpoint."""
 
-    def __init__(self, base_url: str = "http://localhost:8000/v1", model: str = "Qwen/Qwen2.5-Coder-7B-Instruct"):
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+    def __init__(self, base_url: str | None = None, model: str | None = None):
+        from ..config import settings
+
+        self.base_url = (base_url or settings.vllm_base_url).rstrip("/")
+        self.model = model or settings.ai_model or "Qwen/Qwen2.5-Coder-7B-Instruct"
 
     def complete(
         self,
@@ -232,6 +236,10 @@ class OpenRouterProvider(ModelProvider):
             usage = data.get("usage", {})
             prompt_toks = usage.get("prompt_tokens", len(prompt) // 4)
             comp_toks = usage.get("completion_tokens", len(reply) // 4)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            hint = " (no credits / plan limit)" if code == 402 else ""
+            raise RuntimeError(f"{self.label} completion failed: HTTP {code}{hint}") from exc
         except Exception as exc:
             # The status and type only: an error text could echo the request.
             raise RuntimeError(f"{self.label} completion failed: {type(exc).__name__}") from exc

@@ -75,6 +75,36 @@ def _event(event_type: str, status: str, severity: str, details: dict[str, Any],
         log.warning("Couldn't store a %s event", event_type, exc_info=True)
 
 
+def _record_langsmith(call: ModelCall, seconds: float) -> None:
+    """Opt-in, sanitized LangSmith run logging when AGNOGUARD_LANGSMITH_TRACING=true."""
+    try:
+        from ..config import settings  # noqa: PLC0415
+
+        if not settings.langsmith_tracing or settings.langsmith_api_key is None:
+            return
+        api_key = settings.langsmith_api_key.get_secret_value().strip()
+        if not api_key:
+            return
+        from langsmith import Client  # noqa: PLC0415
+
+        client = Client(api_key=api_key)
+        client.create_run(
+            name=f"model.{call.provider}",
+            run_type="llm",
+            project_name=settings.langsmith_project,
+            inputs={"provider": call.provider, "model": call.model, "prompt_version": call.prompt_version},
+            outputs={
+                "input_tokens": call.input_tokens,
+                "output_tokens": call.output_tokens,
+                "cost_usd": call.cost_usd,
+                "latency_ms": int(seconds * 1000),
+            },
+            error=clean_text(call.error, 300) if call.error else None,
+        )
+    except Exception:
+        log.debug("LangSmith run export skipped", exc_info=True)
+
+
 @contextmanager
 def model_call(provider: str, model: str, *, system: str | None = None, version: str | None = None, simulated: bool = False) -> Iterator[ModelCall]:
     call = ModelCall(provider=provider, model=model, prompt_version=prompt_version(system, version), simulated=simulated)
@@ -126,3 +156,5 @@ def model_call(provider: str, model: str, *, system: str | None = None, version:
                 _event("model.invocation.failed", "failed", "error", {**details, "error": call.error}, int(seconds * 1000))
             else:
                 _event("model.invocation.completed", "completed", "info", details, int(seconds * 1000))
+            if not simulated:
+                _record_langsmith(call, seconds)

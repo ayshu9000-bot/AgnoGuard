@@ -26,7 +26,9 @@ def test_zip_registration_and_discovery(client):
     assert product["productType"] == "Full-stack app"
     assert product["discovery"]["apiSpecs"][0]["path"] == "api/openapi.yaml"
     caps = {c["key"]: c["status"] for c in product["capabilities"]}
-    assert caps == {"ui": "needs-target", "api": "needs-target", "performance": "needs-target", "deployment": "needs-target", "security": "ready"}  # source scans need no app
+    # Build first, then test: nothing can run until the web app has been built.
+    assert set(caps.values()) == {"needs-build"} and set(caps) == {"ui", "api", "performance", "deployment", "security"}
+    assert all(c["reason"] == "Build the app first" for c in product["capabilities"])
 
     assert any(p["id"] == created["id"] for p in client.get("/api/v1/products").json()["items"])
 

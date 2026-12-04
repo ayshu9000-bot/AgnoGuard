@@ -183,6 +183,3 @@ def decide_approval(db: Session, approval_id: str, decision: str, actor_id: str)
 def get_approval(db: Session, approval_id: str) -> WorkflowApproval | None:
     return db.get(WorkflowApproval, approval_id)
 
-
-def list_approvals(db: Session, run_id: str) -> list[WorkflowApproval]:
-    return list(db.scalars(select(WorkflowApproval).where(WorkflowApproval.workflow_run_id == run_id).order_by(WorkflowApproval.created_at.desc())))

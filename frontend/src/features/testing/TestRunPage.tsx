@@ -11,6 +11,9 @@ import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
 import { SeverityBadge } from '@/components/ui/status';
 import type { TestResult, TestRunDetail } from '@/types/domain';
 import { useNow } from '@/lib/hooks';
+import { NeedsInputCard } from './NeedsInputCard';
+import { CoverageCard } from './CoverageCard';
+import { RunGuidance } from './RunGuidance';
 import { cn, durationBetween, formatDateTime } from '@/lib/utils';
 import { CAPABILITY_LABELS, ResultStatusBadge, RunStatusPill } from './RunBadges';
 
@@ -90,7 +93,7 @@ function RunView({ run }: { run: TestRunDetail }) {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold tracking-tight">{CAPABILITY_LABELS[run.capability]} {run.capability === 'security' ? 'scan' : run.capability === 'deployment' ? 'check' : 'test'}</h1>
-              <RunStatusPill status={run.status} />
+              <RunStatusPill status={run.status} summary={run.summary} />
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">
               {run.targetUrl} · {run.tool ?? '—'} {run.toolVersion ?? ''} · {formatDateTime(run.createdAt)}
@@ -106,12 +109,11 @@ function RunView({ run }: { run: TestRunDetail }) {
         </div>
       </div>
 
-      {run.status === 'blocked' && (
-        <Notice tone="warning" title={run.statusDetail ?? 'Blocked'}>
-          {BLOCKED_HELP[run.statusDetail ?? ''] ?? 'The test could not start, so nothing was tested. This is not a pass.'}
-        </Notice>
-      )}
-      {run.status === 'error' && <Notice tone="danger" title={run.statusDetail ?? 'Tool error'}>{run.error}</Notice>}
+      {run.status === 'needs-input' && <NeedsInputCard run={run} />}
+      <RunGuidance run={run} />
+      <CoverageCard run={run} />
+      {!run.guidance && run.status === 'blocked' && <Notice tone="warning" title={run.statusDetail ?? 'Could not start'}>The test could not start, so nothing was tested. This is not a pass.</Notice>}
+      {!run.guidance && run.status === 'error' && <Notice tone="danger" title={run.statusDetail ?? 'Could not finish'}>{run.error}</Notice>}
       {cancel.isError && <Notice tone="danger" title={describeError(cancel.error).message} />}
       {run.approvedBy && run.status !== 'blocked' && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -183,7 +185,13 @@ function RunView({ run }: { run: TestRunDetail }) {
         {active && run.results.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">{run.statusDetail ?? 'Running'}…</p>
         ) : shown.length === 0 ? (
-          <p className="p-4 text-sm text-muted-foreground">{filter === 'issues' ? 'No issues found.' : 'No results.'}</p>
+          <p className="p-4 text-sm text-muted-foreground">
+            {run.status !== 'completed'
+              ? 'Nothing was tested, so there is nothing to show here. This is not a pass.'
+              : filter === 'issues'
+                ? 'No issues found.'
+                : 'No results.'}
+          </p>
         ) : (
           <ul className="divide-y">
             {shown.map((r) => (
@@ -271,14 +279,6 @@ const APPROVED_LABEL: Record<string, string> = {
 };
 
 /** Plain explanations for blocked runs. Nothing was sent to the app in any of these cases. */
-const BLOCKED_HELP: Record<string, string> = {
-  'No API spec found':
-    "API testing needs an OpenAPI (Swagger) file that lists the app's endpoints. This app doesn't have one, so nothing was tested. Normal for PHP and Flask sites. Performance testing still works. To enable API testing, add an openapi.json or openapi.yaml to the repo.",
-  'Target unreachable': "The app didn't answer. Check the Sandbox card (it may have stopped) or the Live URL, then run again.",
-  'Unknown spec file.': 'The chosen spec file is not in the repository.',
-  "Spec URL must be on the target's host.": 'The spec URL must be on the same address as the app.',
-};
-
 interface EndpointStat {
   name: string;
   requests: number;

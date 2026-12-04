@@ -30,6 +30,7 @@ def get_config(_: User = Depends(current_user)) -> ConfigOut:
     """Non-secret settings the UI needs or shows. Secrets are reported only as set / not set."""
     return ConfigOut(
         max_upload_mb=settings.max_upload_mb,
+        upload_formats=[f.lower().lstrip(".") for f in settings.upload_formats],
         max_extracted_mb=settings.max_extracted_mb,
         max_files=settings.max_files,
         github_token_set=bool(settings.github_token and settings.github_token.get_secret_value().strip()),

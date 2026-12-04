@@ -28,18 +28,27 @@ class OIDCTokenClaims:
     aud: str = "agnoguard-api"
 
 
+from ..config import settings
+
+
 class OIDCProvider:
     """Enterprise OIDC authentication provider interface."""
 
     def __init__(
         self,
-        issuer_url: str = "http://localhost:8080/realms/agnoguard",
-        client_id: str = "agnoguard-client",
-        client_secret: str = "test-secret-key-32-chars-long!",
+        issuer_url: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
     ):
-        self.issuer_url = issuer_url
-        self.client_id = client_id
-        self.client_secret = client_secret
+        self.issuer_url = (issuer_url if issuer_url is not None else settings.oidc_issuer_url).strip()
+        self.client_id = (client_id if client_id is not None else settings.oidc_client_id).strip()
+        secret_from_settings = settings.oidc_client_secret.get_secret_value() if settings.oidc_client_secret else ""
+        self.client_secret = (client_secret if client_secret is not None else secret_from_settings).strip()
+
+    def _require_secret(self) -> str:
+        if not self.client_secret:
+            raise ValueError("OIDC client_secret is not configured (set AGNOGUARD_OIDC_CLIENT_SECRET).")
+        return self.client_secret
 
     def generate_token_pair(
         self,
@@ -169,7 +178,7 @@ class OIDCProvider:
         return f"{h_b64}.{p_b64}.{sig}"
 
     def _hmac_signature(self, data: str) -> str:
-        return hmac.new(self.client_secret.encode("utf-8"), data.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.new(self._require_secret().encode("utf-8"), data.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def _base64_encode(self, data: bytes) -> str:
         import base64

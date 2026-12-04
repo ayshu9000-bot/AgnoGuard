@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._helpers import run_structured_agent
 
 
 class Finding(BaseModel):
@@ -80,17 +81,45 @@ class QALeadAgent(AgentBase):
         product_context = params.get("product_context", context)
 
         prompt = (
-            "You are the QA Lead Agent for AgnoGuard. Analyze the test results and provide quality assessment. "
-            "Be specific about issues and recommend concrete actions. Output JSON matching the schema.\n\n"
+            "Analyze the test results and return ONLY valid JSON matching:\n"
+            '{"overall_quality": "excellent|good|needs-work|critical-issues", '
+            '"findings": [{"severity": "critical|high|medium|low|info", "description": "...", "recommendation": "..."}], '
+            '"recommended_actions": ["..."], "summary": "..."}\n\n'
             f"Test results summary: {test_results_summary}\n"
             f"Failed findings: {failed_findings}\n"
             f"Product context: {product_context}\n"
         )
-        raw = model.complete(prompt, max_tokens=1500, temperature=0.3)
-        return AgentOutput(
-            status="completed",
-            result={"overall_quality": "needs-work", "findings": [], "recommended_actions": [], "summary": "QA Lead analysis complete (Phase 4 skeleton)."},
-            summary="QA Lead analysis complete.",
-            provider="placeholder",
-            model="placeholder",
+
+        def _fallback() -> QALeadOutputResult:
+            fail_count = len(failed_findings)
+            has_crit = any(f.get("severity") == "critical" for f in failed_findings if isinstance(f, dict))
+            quality = "critical-issues" if has_crit else ("needs-work" if fail_count > 0 else "good")
+            items = [
+                Finding(
+                    severity=f.get("severity", "medium") if f.get("severity") in ("critical", "high", "medium", "low", "info") else "medium",
+                    description=f"[{f.get('capability', 'qa')}] {f.get('name', 'Test check failed')}"[:500],
+                    recommendation="Inspect test logs and add regression coverage for this scenario.",
+                )
+                for f in failed_findings[:20]
+                if isinstance(f, dict)
+            ]
+            actions = ["Review failed test assertions and re-run affected suites."] if fail_count else ["Maintain automated regression coverage."]
+            return QALeadOutputResult(
+                overall_quality=quality,
+                findings=items,
+                recommended_actions=actions,
+                summary=f"QA Lead evaluated {len(results)} result(s): {fail_count} failed.",
+            )
+
+        return run_structured_agent(
+            ctx=ctx,
+            model=model,
+            inp=inp,
+            system_prompt=self.definition.system_prompt or "You are the QA Lead Agent for AgnoGuard.",
+            user_prompt=prompt,
+            schema=QALeadOutputResult,
+            fallback_fn=_fallback,
+            summary_fn=lambda out: out.summary,
+            default_max_tokens=1500,
+            default_temperature=0.3,
         )

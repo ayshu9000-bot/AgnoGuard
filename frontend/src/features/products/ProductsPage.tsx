@@ -4,14 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import { Boxes, Plus } from 'lucide-react';
 import { useProducts } from '@/api/queries';
 import { DataTable, SearchFilterBar } from '@/components/antd/medium';
-import { StatusTag } from '@/components/antd/small';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { EditOnly } from '@/components/shared/EditOnly';
 import { QueryState } from '@/components/shared/QueryState';
 import { formatDateTime, formatRelative } from '@/lib/utils';
 import type { Product } from '@/types/domain';
 import { AddProductDialog } from './AddProductDialog';
-import { CapabilityBadge, ProductStatusBadge, SourceIcon } from './ProductBadges';
+import { PRODUCT_STATE_LABELS, ProductStatusBadge, SourceIcon, productState, type ProductState } from './ProductBadges';
 
 export function ProductsPage() {
   const products = useProducts();
@@ -19,6 +18,7 @@ export function ProductsPage() {
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
   const canAdd = products.data?.source === 'live';
 
   const addButton = (
@@ -31,7 +31,7 @@ export function ProductsPage() {
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 p-6">
-      <PageHeader title="Products" actions={addButton} />
+      <PageHeader title="Products" description={<ProductsSummary items={products.data?.data} />} actions={addButton} />
       <Card>
         <QueryState
           query={products}
@@ -48,7 +48,7 @@ export function ProductsPage() {
             />
           }
         >
-          {(items) => <ProductsTable items={items} search={search} onSearchChange={setSearch} typeFilter={typeFilter} onTypeChange={setTypeFilter} onSelect={(id) => navigate(`/products/${id}`)} />}
+          {(items) => <ProductsTable items={items} search={search} onSearchChange={setSearch} typeFilter={typeFilter} onTypeChange={setTypeFilter} stateFilter={stateFilter} onStateChange={setStateFilter} onSelect={(id) => navigate(`/products/${id}`)} />}
         </QueryState>
       </Card>
       <AddProductDialog open={adding} onOpenChange={setAdding} />
@@ -62,6 +62,8 @@ function ProductsTable({
   onSearchChange,
   typeFilter,
   onTypeChange,
+  stateFilter,
+  onStateChange,
   onSelect,
 }: {
   items: Product[];
@@ -69,6 +71,8 @@ function ProductsTable({
   onSearchChange: (v: string) => void;
   typeFilter: string;
   onTypeChange: (v: string) => void;
+  stateFilter: string;
+  onStateChange: (v: string) => void;
   onSelect: (id: string) => void;
 }) {
   const types = useMemo(() => Array.from(new Set(items.map((p) => p.productType))).sort(), [items]);
@@ -76,10 +80,13 @@ function ProductsTable({
     const q = search.trim().toLowerCase();
     return items.filter((p) => {
       if (typeFilter !== 'all' && p.productType !== typeFilter) return false;
+      if (stateFilter !== 'all' && productState(p) !== stateFilter) return false;
       if (!q) return true;
       return p.name.toLowerCase().includes(q) || (p.target?.url ?? '').toLowerCase().includes(q);
     });
-  }, [items, search, typeFilter]);
+  }, [items, search, typeFilter, stateFilter]);
+  // Only the statuses that exist in the list, so the filter never offers an empty choice.
+  const states = useMemo(() => Array.from(new Set(items.map(productState))), [items]);
 
   return (
     <div className="space-y-4">
@@ -95,11 +102,19 @@ function ProductsTable({
             onChange: onTypeChange,
             options: [{ label: 'All types', value: 'all' }, ...types.map((t) => ({ label: t, value: t }))],
           },
+          {
+            key: 'state',
+            placeholder: 'All statuses',
+            value: stateFilter,
+            onChange: onStateChange,
+            options: [{ label: 'All statuses', value: 'all' }, ...states.map((s: ProductState) => ({ label: PRODUCT_STATE_LABELS[s], value: s }))],
+          },
         ]}
-        showReset={search !== '' || typeFilter !== 'all'}
+        showReset={search !== '' || typeFilter !== 'all' || stateFilter !== 'all'}
         onReset={() => {
           onSearchChange('');
           onTypeChange('all');
+          onStateChange('all');
         }}
       />
 
@@ -116,16 +131,21 @@ function ProductsTable({
             dataIndex: 'name',
             sorter: (a, b) => a.name.localeCompare(b.name),
             render: (_, p) => (
-              <Space size="small">
-                <SourceIcon type={p.sourceType} />
-                <span className="font-medium">{p.name}</span>
-              </Space>
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5">
+                  <SourceIcon type={p.sourceType} />
+                </span>
+                <div className="min-w-0">
+                  <div className="font-medium">{p.name}</div>
+                  {p.target?.url && <div className="truncate font-mono text-[11px] text-muted-foreground">{p.target.url}</div>}
+                </div>
+              </div>
             ),
           },
           {
             title: 'Type',
             dataIndex: 'productType',
-            render: (v) => <StatusTag status="default" label={v} />,
+            render: (v: string) => <span className="text-sm text-muted-foreground">{v}</span>,
           },
           {
             title: 'Status',
@@ -133,24 +153,28 @@ function ProductsTable({
             render: (_, p) => <ProductStatusBadge product={p} />,
           },
           {
-            title: 'Capabilities',
+            title: 'Checks ready',
             key: 'capabilities',
-            render: (_, p) => (
-              <Space size={4} wrap>
-                {p.capabilities.map((c) => (
-                  <Tooltip key={c.key} title={`${c.label}: ${c.reason ?? 'Ready'}`}>
-                    <span>
-                      <CapabilityBadge status={c.status} />
-                    </span>
-                  </Tooltip>
-                ))}
-              </Space>
-            ),
-          },
-          {
-            title: 'Target',
-            key: 'target',
-            render: (_, p) => <span className="font-mono text-xs text-muted-foreground">{p.target?.url ?? '—'}</span>,
+            render: (_, p) => {
+              const ready = p.capabilities.filter((c) => c.status === 'ready').length;
+              return (
+                <Tooltip
+                  title={
+                    <div className="space-y-0.5">
+                      {p.capabilities.map((c) => (
+                        <div key={c.key}>
+                          {c.label}: {c.status === 'ready' ? 'Ready' : (c.reason ?? c.status)}
+                        </div>
+                      ))}
+                    </div>
+                  }
+                >
+                  <span className={ready === 0 ? 'text-xs text-muted-foreground' : 'text-xs font-medium'}>
+                    {ready} of {p.capabilities.length}
+                  </span>
+                </Tooltip>
+              );
+            },
           },
           {
             title: 'Added',
@@ -169,4 +193,14 @@ function ProductsTable({
       />
     </div>
   );
+}
+
+/** One line of counts under the title: what needs the owner's attention. */
+function ProductsSummary({ items }: { items: Product[] | undefined }) {
+  if (!items || items.length === 0) return null;
+  const count = (state: ProductState) => items.filter((p) => productState(p) === state).length;
+  const parts = [`${items.length} product${items.length === 1 ? '' : 's'}`];
+  if (count('awaiting')) parts.push(`${count('awaiting')} need${count('awaiting') === 1 ? 's' : ''} confirmation`);
+  if (count('failed')) parts.push(`${count('failed')} failed`);
+  return <>{parts.join(' · ')}</>;
 }

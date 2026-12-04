@@ -13,6 +13,9 @@ What it does, read-only:
   (logout, delete, remove, …).
 - Test-login headers are added only to requests for the app's own origin, so they never
   reach third-party sites.
+- Test login (config "login"): before the crawl it opens the login page, fills the username and
+  password, and submits that one form. Only during that step may a data-changing request go out,
+  and only to the app itself. The credentials are never written to results.json.
 - Network guard: requests that can change data (POST, PUT, PATCH, DELETE, …) are stopped in
   the browser unless the run was approved to submit forms; even then only to the app itself.
 
@@ -26,6 +29,7 @@ AgnoGuard's backend chooses (and checks) every step. Journey screenshots: out/jN
 
 import json
 import re
+import shutil
 import sys
 import time
 from collections import deque
@@ -45,6 +49,13 @@ SHOT_NAME = re.compile(r"^j\d{2}-\d{2}\.png$")
 MAX_ELEMENTS = 80
 MAX_FILL = 200
 PREFIX = "@@AG "
+USERNAME_GUESS = (
+    'input[autocomplete="username"]', 'input[type="email"]', 'input[name*="email" i]', 'input[name*="user" i]',
+    'input[id*="email" i]', 'input[id*="user" i]', 'input[name*="login" i]',
+    'input[type="tel"]', 'input[name*="phone" i]', 'input[name*="mobile" i]', 'input[id*="phone" i]', 'input[id*="mobile" i]',
+    'input[type="text"]',
+)
+SUBMIT_GUESS = ('button[type="submit"]', 'input[type="submit"]', 'form button:not([type])')
 
 # Marks the visible, usable elements of the page with data-ag-id and describes them.
 ELEMENTS_JS = """(max) => {
@@ -72,6 +83,302 @@ ELEMENTS_JS = """(max) => {
 }"""
 
 
+# Which of the rules' selectors match something visible on the page (plain data in, booleans out).
+WALL_JS = """(sels) => {
+  const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const out = {};
+  for (const [kind, list] of Object.entries(sels)) {
+    out[kind] = list.some((s) => { try { return [...document.querySelectorAll(s)].some(visible); } catch (e) { return false; } });
+  }
+  out._textInput = [...document.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit])')].some(visible);
+  out._links = [...document.querySelectorAll('a[href]')].filter((a) => visible(a) && !/^#?$/.test(a.getAttribute('href') || '')).length;
+  return out;
+}"""
+
+
+def _matches(patterns, text: str) -> bool:
+    return any(re.search(p, text, re.I) for p in patterns)
+
+
+def classify_wall(found: dict, status, requested: str, final: str, text: str, rules: dict, kinds=None):
+    """Is this page something the crawler cannot pass without the owner? Plain rules, no AI.
+    Returns {kind, reason} or None. A page that is simply the login page (opened on purpose) is not a wall;
+    being sent there from another page, an HTTP 401/403, a password field on any other page, a
+    one-time-code field or a CAPTCHA is."""
+    walls = rules.get("walls") or {}
+    for kind in rules.get("order") or []:
+        w = walls.get(kind) or {}
+        if kinds and kind not in kinds:
+            continue
+        if kind == "login":
+            if status in (w.get("statuses") or []):
+                if _matches(w.get("notWallText") or [], text):
+                    continue  # e.g. a dev server refusing this host name: a setup problem, not a sign-in
+                return {"kind": "login", "reason": f"The app answered {status}: signing in is required."}
+            if found.get("login"):
+                if _matches(w.get("notWallPaths") or [], final):
+                    continue
+                if requested != final:
+                    return {"kind": "login", "reason": f"{requested} sends you to a sign-in page ({final}).", "loginPath": final}
+                if _matches(w.get("loginPaths") or [], final):
+                    continue  # the login page itself
+                return {"kind": "login", "reason": f"{final} asks for a password."}
+            # A sign-in screen without a password field (email or phone code): a sign-in prompt, a field for it,
+            # and a sparse page. A home page with a newsletter box and many links is not one.
+            if found.get("signin") and _matches(w.get("signInText") or [], text) and int(found.get("_links") or 0) <= int(w.get("maxLinks", 5)):
+                if _matches(w.get("notWallPaths") or [], final) or (requested == final and _matches(w.get("loginPaths") or [], final)):
+                    continue
+                if found.get("phone-login") and "phone-login" in walls:
+                    return {"kind": "phone-login", "reason": f"{final} asks for a mobile number.", **({"loginPath": final} if requested != final else {})}
+                return {"kind": "login", "reason": f"{final} is a sign-in screen (email or phone).", **({"loginPath": final} if requested != final else {})}
+        elif kind == "social-login":
+            login_w = walls.get("login") or {}
+            if int(found.get("_links") or 0) <= int(w.get("maxLinks", 5)) and _matches(w.get("textPatterns") or [], text):
+                if _matches(login_w.get("notWallPaths") or [], final) or (requested == final and _matches(login_w.get("loginPaths") or [], final)):
+                    continue
+                return {"kind": "social-login", "reason": f"{final} only offers sign-in through another company (Google, Apple, …)."}
+        elif found.get(kind):
+            return {"kind": kind, "reason": f"{final} shows a {w.get('label', kind).lower()} step."}
+        elif kind == "otp" and found.get("_textInput") and _matches(w.get("textPatterns") or [], text):
+            return {"kind": "otp", "reason": f"{final} asks for a verification code."}
+    return None
+
+
+def look_for_wall(page, status, requested: str, rules: dict, kinds=None):
+    if not rules:
+        return None
+    sels = {k: (v.get("selectors") or []) for k, v in (rules.get("walls") or {}).items()}
+    sels["signin"] = (rules.get("walls") or {}).get("login", {}).get("signInSelectors") or []
+    try:
+        found = page.evaluate(WALL_JS, sels)
+        text = " ".join((page.inner_text("body", timeout=3000) or "").split())[:3000]
+    except PlaywrightError:
+        return None
+    wall = classify_wall(found, status, requested, urlparse(page.url).path or "/", text, rules, kinds)
+    if wall:
+        try:
+            wall["uiContext"] = page.evaluate(
+                """() => {
+                  const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+                  const inputs = [];
+                  for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')) {
+                    if (!visible(el)) continue;
+                    const id = el.id || '';
+                    let lbl = '';
+                    if (id) {
+                      const l = document.querySelector('label[for="' + id.replace(/"/g, '') + '"]');
+                      if (l) lbl = (l.innerText || '').trim();
+                    }
+                    if (!lbl && el.closest('label')) lbl = (el.closest('label').innerText || '').trim();
+                    inputs.push({
+                      tag: el.tagName.toLowerCase(),
+                      type: (el.getAttribute('type') || 'text').toLowerCase(),
+                      name: (el.getAttribute('name') || '').slice(0, 60),
+                      id: id.slice(0, 60),
+                      placeholder: (el.getAttribute('placeholder') || '').slice(0, 80),
+                      autocomplete: (el.getAttribute('autocomplete') || '').slice(0, 40),
+                      ariaLabel: (el.getAttribute('aria-label') || '').slice(0, 80),
+                      labelText: lbl.slice(0, 80),
+                    });
+                    if (inputs.length >= 10) break;
+                  }
+                  const headings = [...document.querySelectorAll('h1,h2,h3')].filter(visible).map((h) => (h.innerText || '').trim().slice(0, 80)).filter(Boolean).slice(0, 4);
+                  const buttons = [...document.querySelectorAll('button,[type=submit]')].filter(visible).map((b) => (b.innerText || b.value || '').trim().slice(0, 40)).filter(Boolean).slice(0, 5);
+                  return {inputs, headings, buttons};
+                }"""
+            )
+            wall["uiContext"]["pageText"] = text[:600]
+        except PlaywrightError:
+            pass
+    return wall
+
+
+# Things a person could click, as the explorer sees them: links and buttons, plus what looks clickable
+# (cursor: pointer), because single-page apps often use plain divs. Marks them data-ag-x.
+EXPLORE_JS = """(max) => {
+  const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const named = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.value || '').trim().replace(/\\s+/g, ' ');
+  const out = []; const seen = new Set();
+  const add = (el) => {
+    if (out.length >= max || seen.has(el) || !visible(el)) return;
+    const tag = el.tagName.toLowerCase();
+    if (['input', 'textarea', 'select', 'html', 'body'].includes(tag)) return;
+    const form = el.closest('form'); const type = (el.getAttribute('type') || '').toLowerCase();
+    seen.add(el); el.setAttribute('data-ag-x', String(out.length + 1));
+    out.push({id: out.length + 1, tag, role: el.getAttribute('role'), type, text: named(el).slice(0, 80), href: tag === 'a' ? el.href : null, name: el.getAttribute('name') || el.id || null,
+              inForm: !!form, submits: !!form && tag === 'button' && (type === '' || type === 'submit'), disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
+  };
+  for (const el of document.querySelectorAll('a[href], button, [role=button], [role=link], [role=tab], [role=menuitem], [onclick], summary')) add(el);
+  for (const el of document.querySelectorAll('div, span, li, img, svg')) {
+    if (out.length >= max) break;
+    if (getComputedStyle(el).cursor !== 'pointer' || seen.has(el)) continue;
+    if (el.querySelector('a[href], button') || [...seen].some((s) => s.contains(el))) continue;
+    const label = named(el);
+    if (label.length > 0 && label.length <= 60) add(el);
+  }
+  return out;
+}"""
+
+
+def screen_signature(path: str, text: str, interactive: int) -> tuple:
+    """Two screens are the same when they have the same address, the same words and the same number of controls."""
+    return (path, hash(" ".join(text.split())[:1200]), interactive)
+
+
+def pick_candidates(elements: list, rules: dict, here: str, same_origin) -> tuple[list, list]:
+    """What the explorer may click on this screen, and what it leaves alone (and why). Plain rules, no AI:
+    never something that could change data, send something or log out; never a form submit; never another
+    site; never an ordinary link to another page (the page crawl opens those)."""
+    avoid = [re.compile(p, re.I) for p in rules.get("avoid") or []]
+    limit = int(rules.get("maxLabel", 40))
+    keep, left_alone, seen = [], [], set()
+    for e in elements:
+        text = " ".join(str(e.get("text") or "").split())
+        if e.get("disabled") or not text or len(text) > limit * 2:
+            continue
+        key = (e.get("tag"), text)
+        if key in seen:
+            continue
+        seen.add(key)
+        href = e.get("href") or ""
+        if e.get("tag") == "a" and href:
+            if not same_origin(href):
+                left_alone.append({"text": text[:limit], "why": "goes to another site"})
+                continue
+            if urldefrag(href)[0] != urldefrag(here)[0]:
+                continue
+        if e.get("submits"):
+            left_alone.append({"text": text[:limit], "why": "sends a form"})
+            continue
+        if any(r.search(f"{text} {href} {e.get('name') or ''}") for r in avoid):
+            left_alone.append({"text": text[:limit], "why": "could change data, send something or log out"})
+            continue
+        keep.append({**e, "text": text})
+    return keep, left_alone
+
+
+class Explorer:
+    """Opens the screens of a single-page app that has no ordinary links: clicks one safe control at a time, notices
+    when the screen changed, records it like a page, and starts over from the page it came from. The network guard
+    still stops every data-changing request, and the browser cannot leave the site."""
+
+    def __init__(self, context, same_origin, out, rules, clicks, deadline, max_pages, pages, timeout_ms):
+        self.context, self.same_origin, self.out, self.rules = context, same_origin, out, rules
+        self.clicks_left, self.deadline, self.max_pages, self.pages, self.timeout_ms = clicks, deadline, max_pages, pages, timeout_ms
+        self.facts = {"clicked": 0, "candidates": 0, "newScreens": 0, "left": 0, "leftAlone": []}
+        self.seen_sigs: set = set()
+        self.events: dict = {}
+
+    def _out_of_budget(self) -> bool:
+        return self.clicks_left <= 0 or time.monotonic() > self.deadline or len(self.pages) >= self.max_pages
+
+    def _settle(self, page) -> None:
+        try:
+            page.wait_for_load_state("networkidle", timeout=3000)
+        except PlaywrightError:
+            pass
+        page.wait_for_timeout(int(self.rules.get("settleMs", 700)))
+
+    def _click(self, page, tag: str, text: str) -> bool:
+        match = [e for e in page.evaluate(EXPLORE_JS, 60) if e["tag"] == tag and " ".join(str(e["text"]).split()) == text]
+        if not match:
+            return False
+        page.locator(f'[data-ag-x="{match[0]["id"]}"]').first.click(timeout=self.timeout_ms)
+        self._settle(page)
+        return True
+
+    def _open(self, start_url: str, steps: list):
+        """A fresh page at `start_url`, then the clicks that lead to the screen being explored."""
+        page = self.context.new_page()
+        ev = self.events = {"consoleErrors": [], "pageErrors": [], "failedRequests": []}
+        page.on("dialog", lambda d: d.dismiss())
+        page.on("console", lambda m: m.type == "error" and len(ev["consoleErrors"]) < MAX_MESSAGES and ev["consoleErrors"].append(_short(m.text)))
+        page.on("pageerror", lambda e: len(ev["pageErrors"]) < MAX_MESSAGES and ev["pageErrors"].append(_short(e)))
+        page.on("response", lambda r: r.status >= 400 and len(ev["failedRequests"]) < MAX_MESSAGES and ev["failedRequests"].append({"url": _short(r.url), "status": r.status, "sameOrigin": self.same_origin(r.url)}))
+        page.goto(start_url, wait_until="load")
+        self._settle(page)
+        for tag, text in steps:
+            if not self._click(page, tag, text):
+                break
+        return page
+
+    def _look(self, page) -> tuple[str, str, list]:
+        els = page.evaluate(EXPLORE_JS, 60)
+        u = urlparse(page.url)
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "") + (f"#{u.fragment}" if u.fragment else "")
+        return path, page.inner_text("body", timeout=3000) or "", els
+
+    def explore(self, starts: list) -> dict:
+        queue = deque((r["url"], r["path"], [], 1) for r in starts)
+        while queue and not self._out_of_budget():
+            url, label, steps, depth = queue.popleft()
+            try:
+                queue.extend(self._explore_screen(url, label, steps, depth))
+            except PlaywrightError:
+                continue
+        return self.facts
+
+    def _explore_screen(self, start_url: str, label: str, steps: list, depth: int) -> list:
+        """Click each safe control of one screen. Returns the new screens found (to explore one level deeper)."""
+        page = self._open(start_url, steps)
+        try:
+            path, text, els = self._look(page)
+            self.seen_sigs.add(screen_signature(path, text, len(els)))
+            keep, left_alone = pick_candidates(els, self.rules, page.url, self.same_origin)
+        finally:
+            page.close()
+        known = {(x["text"], x["why"]) for x in self.facts["leftAlone"]}
+        for x in left_alone:
+            if (x["text"], x["why"]) not in known and len(self.facts["leftAlone"]) < 20:
+                self.facts["leftAlone"].append(x)
+        keep = keep[: int(self.rules.get("maxPerScreen", 12))]
+        self.facts["candidates"] += len(keep)
+        found: list = []
+        for i, cand in enumerate(keep):
+            if self._out_of_budget():
+                self.facts["left"] += len(keep) - i
+                break
+            self.clicks_left -= 1
+            self.facts["clicked"] += 1
+            started = time.monotonic()
+            try:
+                page = self._open(start_url, steps)
+            except PlaywrightError:
+                continue
+            try:
+                if not self._click(page, cand["tag"], cand["text"]) or not self.same_origin(page.url):
+                    continue
+                load_ms = round((time.monotonic() - started) * 1000)
+                new_path, new_text, new_els = self._look(page)
+                sig = screen_signature(new_path, new_text, len(new_els))
+                if sig in self.seen_sigs:
+                    continue  # nothing new on screen: a toggle, a tooltip, a screen already seen
+                self.seen_sigs.add(sig)
+                shot = self.out / f"shot-{len(self.pages) + 1:02d}.png"
+                page.screenshot(path=str(shot), full_page=False)
+                info = page.evaluate("() => ({links: document.querySelectorAll('a[href]').length, forms: document.forms.length, password: !!document.querySelector('input[type=password]')})")
+                shown = new_path if new_path != path else f"{label} › {cand['text'][:30]}"
+                self.pages.append({
+                    "url": page.url, "path": shown, "depth": depth, "linkedFrom": label, "via": "click", "trigger": cand["text"],
+                    "status": None, "loadMs": load_ms, "title": _short(page.title()), "links": int(info.get("links") or 0), "forms": int(info.get("forms") or 0),
+                    "asksLogin": bool(info.get("password")), "interactive": len(new_els), "inputs": sum(1 for e in new_els if e["tag"] in ("input", "textarea", "select")),
+                    "offers": list(dict.fromkeys(e["text"] for e in new_els if e["text"]))[:12],
+                    "consoleErrors": list(self.events["consoleErrors"]), "pageErrors": list(self.events["pageErrors"]), "failedRequests": list(self.events["failedRequests"]),
+                    "screenshot": shot.name,
+                })  # fmt: skip
+                self.facts["newScreens"] += 1
+                if depth < int(self.rules.get("maxDepth", 2)):
+                    found.append((start_url, shown, steps + [(cand["tag"], cand["text"])], depth + 1))
+            except PlaywrightError:
+                continue
+            finally:
+                try:
+                    page.close()
+                except PlaywrightError:
+                    pass
+        return found
+
+
 def _short(text: str) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
@@ -86,6 +393,8 @@ def main(config_path: str) -> None:
     cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
     out = Path(cfg["outDir"])
     out.mkdir(parents=True, exist_ok=True)
+    if cfg.get("resumeFrom"):  # the saved state of a run that stopped for the owner (copied in as read-only files)
+        shutil.copytree(cfg["resumeFrom"], out, dirs_exist_ok=True, copy_function=shutil.copyfile)
     base = cfg["baseUrl"].rstrip("/")
     origin = urlparse(base)
     max_pages, max_depth = int(cfg["maxPages"]), int(cfg["maxDepth"])
@@ -101,25 +410,38 @@ def main(config_path: str) -> None:
         u = urlparse(url)
         return (u.path or "/", u.query)
 
+    rules = cfg.get("rules") or {}
+    # Stop and wait for the owner at a sign-in, code or CAPTCHA we have no answer for (and save where we were).
+    pause_on = bool(cfg.get("pauseOnInput")) and bool(rules) and not cfg.get("skipWalls")
     pages: list[dict] = []
     skipped = {"external": 0, "stateful": [], "files": 0, "overLimit": 0}
     seen: set[tuple[str, str]] = set()
     per_path: dict[str, int] = {}
     queue: deque[tuple[str, int, str | None]] = deque([(base + cfg.get("startPath", "/"), 0, None)])
     stopped_by = "done"
+    saved: dict = {}
+    if cfg.get("resume") and (out / "pause.json").is_file():  # continue where the earlier run stopped
+        saved = json.loads((out / "pause.json").read_text(encoding="utf-8"))
+        pages, skipped = saved["pages"], saved["skipped"]
+        seen = {(k[0], k[1]) for k in saved["seen"]}
+        per_path = saved["perPath"]
+        queue = deque((q[0], q[1], q[2]) for q in saved["queue"])
+    need: dict | None = None
 
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--disable-dev-shm-usage"])
+        storage = out / "storage.json"
         context = browser.new_context(
             viewport={"width": 1280, "height": 800},
             accept_downloads=False,
             service_workers="block",
             user_agent=None,
+            storage_state=str(storage) if cfg.get("resume") and storage.is_file() else None,
         )
         context.set_default_navigation_timeout(page_timeout_ms)
         context.set_default_timeout(page_timeout_ms)
         allow_submit = bool(cfg.get("allowFormSubmit"))
-        guard = {"blocked": [], "blockedUrls": set(), "stayOnSite": False}
+        guard = {"blocked": [], "blockedUrls": set(), "stayOnSite": False, "loggingIn": False}
 
         def route_all(route, request):
             """The network guard. Plain code, so no page and no AI reply can talk its way past it."""
@@ -129,7 +451,7 @@ def main(config_path: str) -> None:
                 leaving = guard["stayOnSite"] and not own and request.is_navigation_request() and request.frame.parent_frame is None
             except PlaywrightError:
                 leaving = False
-            if (unsafe and not (allow_submit and own)) or leaving:
+            if (unsafe and not ((allow_submit or guard["loggingIn"]) and own)) or leaving:
                 if len(guard["blocked"]) < MAX_MESSAGES:
                     guard["blocked"].append({"method": request.method, "url": _short(request.url), "why": "left the site" if leaving else "changes data"})
                 guard["blockedUrls"].add(request.url)
@@ -142,7 +464,33 @@ def main(config_path: str) -> None:
         context.route("**/*", route_all)
         context.on("page", lambda pg: pg.close() if len(context.pages) > 1 else None)  # pop-ups
 
-        while queue:
+        login_result = saved.get("login")
+        asked = (saved.get("need") or {}).get("kind")
+        code = (cfg.get("input") or {}).get("code")
+        if cfg.get("resume") and asked == "otp" and code:
+            # The one-time code the owner typed goes into the page that asked for it (the cookies were restored).
+            guard["loggingIn"] = True
+            try:
+                login_result = provide_code(context, base, (saved["need"].get("path") or "/"), code, rules, out)
+                login_result["loginPath"] = (saved.get("login") or {}).get("loginPath") or login_result["loginPath"]
+            finally:
+                guard["loggingIn"] = False
+        elif cfg.get("login") and not (cfg.get("resume") and (login_result or {}).get("ok") and asked not in ("login", "phone-login")):
+            guard["loggingIn"] = True
+            try:
+                login = dict(cfg["login"])
+                if not login.get("login_path") and saved.get("need", {}).get("loginPath"):
+                    login["login_path"] = saved["need"]["loginPath"]  # the page the app sent us to
+                login_result = sign_in(context, base, login, cfg.get("startPath", "/"), out, rules if pause_on else None)
+            finally:
+                guard["loggingIn"] = False
+        if login_result and login_result.get("ok") and login_result.get("finalPath") and (not saved or asked in ("login", "phone-login", "otp")):
+            # Start where a signed-in user lands: that is where the app behind the login begins.
+            queue.appendleft((base + login_result["finalPath"], 0, None))
+        if pause_on and login_result and not login_result.get("ok"):
+            need = login_result.get("need") or {"kind": "login", "reason": login_result.get("reason") or "Signing in did not work.", "path": login_result.get("loginPath") or "/", "stage": "sign-in", "screenshot": "shot-login.png" if login_result.get("screenshot") else None}
+
+        while queue and need is None:
             if len(pages) >= max_pages:
                 stopped_by = "maxPages"
                 skipped["overLimit"] = len(queue)
@@ -192,12 +540,27 @@ def main(config_path: str) -> None:
                 record["title"] = _short(page.title())
                 info = page.evaluate(
                     "() => ({links: [...document.querySelectorAll('a[href]')].map(a => a.href),"
-                    " forms: document.forms.length})"
+                    " forms: document.forms.length, password: !!document.querySelector('input[type=password]')})"
                 )
                 record["forms"] = int(info.get("forms") or 0)
-                shot = out / f"shot-{len(pages) + 1:02d}.png"
+                record["asksLogin"] = bool(info.get("password"))
+                try:  # what the screen offers (never typed values): counted, so a one-screen app is not mistaken for a finished one
+                    els = page.evaluate(ELEMENTS_JS, MAX_ELEMENTS)
+                    record["interactive"] = len(els)
+                    record["inputs"] = sum(1 for e in els if e["tag"] in ("input", "textarea", "select"))
+                    record["offers"] = list(dict.fromkeys(e["text"] for e in els if e["text"] and e["tag"] in ("button", "a") or e["text"] and e.get("type") in ("submit", "button")))[:12]
+                except PlaywrightError:
+                    record["interactive"] = 0
+                wall = look_for_wall(page, record["status"], urlparse(url).path or "/", rules) if pause_on else None
+                shot = out / ("shot-wall.png" if wall else f"shot-{len(pages) + 1:02d}.png")
                 page.screenshot(path=str(shot), full_page=False)
                 record["screenshot"] = shot.name
+                if wall:  # nothing more can be done here without the owner: keep this page for after they answer
+                    need = {**wall, "path": urlparse(url).path or "/", "stage": "crawl", "screenshot": shot.name}
+                    queue.appendleft((url, depth, parent))
+                    seen.discard(k)
+                    page.close()
+                    break
                 links = [urldefrag(h)[0] for h in info.get("links") or [] if isinstance(h, str)]
                 record["links"] = len(links)
                 if same_origin(page.url) and depth < max_depth:
@@ -234,16 +597,179 @@ def main(config_path: str) -> None:
             except PlaywrightError:
                 pass
 
+        explore_facts = None
+        if cfg.get("explore") and need is None and pages and time.monotonic() < deadline + 5:
+            guard["stayOnSite"] = True  # the explorer cannot leave the site; data-changing requests are still stopped
+            try:
+                starts = [p for p in pages if not p.get("error") and not p.get("via") and isinstance(p.get("status"), int) and p["status"] < 400 and same_origin(p["url"]) and not p.get("asksLogin")]
+                explore_deadline = time.monotonic() + max(30.0, float(cfg["maxSeconds"]) * 0.5)
+                explore_facts = Explorer(context, same_origin, out, cfg.get("exploreRules") or {}, int(cfg.get("exploreClicks") or 0), explore_deadline, max_pages, pages, page_timeout_ms).explore(starts)
+            finally:
+                guard["stayOnSite"] = False
         version = browser.version
-        result = {"pages": pages, "skipped": skipped, "stoppedBy": stopped_by, "browser": f"Chromium {version}", "blocked": list(guard["blocked"])}
+        result = {"pages": pages, "skipped": skipped, "stoppedBy": stopped_by, "browser": f"Chromium {version}", "blocked": list(guard["blocked"]), "login": login_result, "explore": explore_facts, "explored": explore_facts is not None}
+        if need:
+            need = {**need, "pagesDone": len(pages), "pagesWaiting": len(queue)}
+            result["paused"] = need
+            state = {"need": need, "pages": pages, "skipped": skipped, "seen": [list(x) for x in seen], "perPath": per_path, "queue": [list(q) for q in queue], "login": login_result}
+            (out / "pause.json").write_text(json.dumps(state), encoding="utf-8")
+            context.storage_state(path=str(out / "storage.json"))  # the browser's cookies, so a half-finished sign-in can continue
         (out / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
-        if cfg.get("journeys"):
+        if cfg.get("journeys") and not need:
             guard["stayOnSite"] = True
             guard["blocked"].clear()
-            emit({"type": "ready", "pages": [{"path": p["path"], "title": p.get("title"), "status": p.get("status")} for p in pages[:40]]})
+            emit({"type": "ready", "pages": [{"path": p["path"], "title": p.get("title"), "status": p.get("status")} for p in pages[:40] if not p.get("via")]})
             Journeys(context, base, same_origin, guard, out, page_timeout_ms).serve()
         browser.close()
+
+
+def _first_visible(page, selectors, timeout_ms=2000):
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if loc.count() and loc.is_visible(timeout=timeout_ms):
+                return loc
+        except PlaywrightError:
+            continue
+    return None
+
+
+def sign_in(context, base: str, login: dict, start_path: str, out: Path, rules: dict | None = None) -> dict:
+    """Sign in with the test account. Returns {ok, reason, finalPath, screenshot}; never the credentials."""
+    path = login.get("login_path") or start_path or "/"
+    result = {"configured": True, "ok": False, "loginPath": path, "reason": None, "finalPath": None, "screenshot": None}
+    page = context.new_page()
+    page.on("dialog", lambda d: d.dismiss())
+    try:
+        page.goto(base + path, wait_until="load")
+        try:
+            page.wait_for_load_state("networkidle", timeout=3000)
+        except PlaywrightError:
+            pass
+        phone_val = login.get("phone")
+        pw_selectors = [login["password_field"]] if login.get("password_field") else ['input[type="password"]']
+        pw = _first_visible(page, pw_selectors)
+        if pw is None and rules and not phone_val:
+            pw = _reveal_password(page, rules, pw_selectors)
+        if pw is None and not phone_val:
+            result["reason"] = f"No password field found on {path}, even after switching to a password sign-in. The app may only sign in with an email code or another company. Set the login page, or the password field's selector."
+            return result
+        user = _first_visible(page, [login["username_field"]] if login.get("username_field") else list(USERNAME_GUESS))
+        if user is None:
+            result["reason"] = f"No username or mobile number field found on {path}. Set the username field's selector."
+            return result
+        user.fill(str(phone_val or login.get("username") or ""))
+        if pw is not None and login.get("password"):
+            pw.fill(login["password"])
+        submit = _first_visible(page, [login["submit_button"]] if login.get("submit_button") else list(SUBMIT_GUESS), timeout_ms=1000)
+        if submit is not None:
+            submit.click()
+        else:
+            (pw or user).press("Enter")
+        try:
+            page.wait_for_load_state("load", timeout=15000)
+            page.wait_for_load_state("networkidle", timeout=5000)
+        except PlaywrightError:
+            pass
+        page.wait_for_timeout(500)
+        wall = look_for_wall(page, None, urlparse(page.url).path or "/", rules, kinds=("captcha", "otp")) if rules else None
+        if wall:  # signed in so far, but the app wants a code or a CAPTCHA before it lets us in
+            shot = out / "shot-wall.png"
+            page.screenshot(path=str(shot), full_page=False)
+            result["need"] = {**wall, "path": urlparse(page.url).path or "/", "stage": "sign-in", "screenshot": shot.name}
+            result["reason"] = wall["reason"]
+            return result
+        body = " ".join((page.inner_text("body", timeout=5000) or "").split())
+        if login.get("success_text"):
+            ok = login["success_text"].lower() in body.lower()
+            why = f'"{login["success_text"]}" did not appear after signing in.'
+        else:
+            still_asks = _first_visible(page, ['input[type="password"]'], timeout_ms=500) is not None
+            ok = not still_asks
+            why = "The login form was still shown after submitting: the username or password was refused."
+        result["ok"] = ok
+        result["reason"] = None if ok else why
+        result["finalPath"] = (urlparse(page.url).path or "/") if ok else None
+        shot = out / "shot-login.png"
+        page.screenshot(path=str(shot), full_page=False)
+        result["screenshot"] = shot.name
+    except PlaywrightError as exc:
+        result["reason"] = _short(str(exc).splitlines()[0] if str(exc) else "The login page could not be used.")
+    finally:
+        try:
+            page.close()
+        except PlaywrightError:
+            pass
+    return result
+
+
+def _reveal_password(page, rules: dict, pw_selectors):
+    """Apps often show an email box first and keep the password form behind "Use password instead". Click that
+    (it only changes the sign-in screen), then look for the password field again."""
+    patterns = (rules.get("walls") or {}).get("login", {}).get("passwordToggle") or []
+    for tag in ("button", "a", '[role="button"]', '[role="tab"]', "label", "span"):
+        try:
+            for el in page.locator(tag).all()[:40]:
+                label = (el.inner_text(timeout=300) or "").strip()
+                if label and len(label) <= 60 and _matches(patterns, label) and el.is_visible():
+                    el.click(timeout=2000)
+                    page.wait_for_timeout(500)
+                    found = _first_visible(page, pw_selectors, timeout_ms=1500)
+                    if found is not None:
+                        return found
+        except PlaywrightError:
+            continue
+    return None
+
+
+def provide_code(context, base: str, path: str, code: str, rules: dict, out: Path) -> dict:
+    """Type the one-time code the owner gave into the page that asked for it. Same result shape as sign_in."""
+    result = {"configured": True, "ok": False, "loginPath": path, "reason": None, "finalPath": None, "screenshot": None}
+    page = context.new_page()
+    page.on("dialog", lambda d: d.dismiss())
+    try:
+        page.goto(base + path, wait_until="load")
+        try:
+            page.wait_for_load_state("networkidle", timeout=3000)
+        except PlaywrightError:
+            pass
+        field = _first_visible(page, (rules["walls"]["otp"].get("selectors") or []) + ['input[inputmode="numeric"]', 'input[type="text"]', 'input[type="tel"]'])
+        if field is None:
+            result["reason"] = f"{path} no longer asks for a code (the sign-in may have timed out). Sign in again."
+            result["need"] = {"kind": "login", "reason": result["reason"], "path": path, "stage": "sign-in"}
+            return result
+        field.fill(code)
+        submit = _first_visible(page, list(SUBMIT_GUESS), timeout_ms=1000)
+        if submit is not None:
+            submit.click()
+        else:
+            field.press("Enter")
+        try:
+            page.wait_for_load_state("load", timeout=15000)
+            page.wait_for_load_state("networkidle", timeout=5000)
+        except PlaywrightError:
+            pass
+        page.wait_for_timeout(500)
+        wall = look_for_wall(page, None, urlparse(page.url).path or "/", rules, kinds=("captcha", "otp"))
+        if wall:
+            shot = out / "shot-wall.png"
+            page.screenshot(path=str(shot), full_page=False)
+            result["reason"] = "The code was not accepted, or the app asks for another one."
+            result["need"] = {**wall, "reason": result["reason"], "path": urlparse(page.url).path or "/", "stage": "sign-in", "screenshot": shot.name}
+        else:
+            result["ok"], result["finalPath"] = True, urlparse(page.url).path or "/"
+            shot = out / "shot-login.png"
+            page.screenshot(path=str(shot), full_page=False)
+            result["screenshot"] = shot.name
+    except PlaywrightError as exc:
+        result["reason"] = _short(str(exc).splitlines()[0] if str(exc) else "The code page could not be used.")
+    finally:
+        try:
+            page.close()
+        except PlaywrightError:
+            pass
+    return result
 
 
 class Journeys:

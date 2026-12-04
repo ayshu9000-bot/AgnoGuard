@@ -21,7 +21,7 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Rule | How |
 |---|---|
 | Only authorised targets | A live URL needs an explicit "I'm allowed to test this app"; it's recorded with time and user. The sandbox is ours by definition. |
-| No production testing | Runs against a live URL marked Production are refused. |
+| Production is read-only and manual | Against a live URL marked Production only read-only checks run, and only when a person starts them. Load tests, write requests and form submits are refused, even approved. The test login is not used unless the run was approved. |
 | No credentials in URLs, no cloud metadata, no link-local addresses | `validate_target_url` |
 | Read-only by default | API: GET/HEAD/OPTIONS unless approved. Performance: GET only. UI: the browser's network guard stops POST/PUT/DELETE/… unless form submits are approved (then only to the app); skips logout/delete-style links; test-login headers go to the app only. |
 | AI can't act unchecked | AI journeys: the AI proposes one step as JSON; AgnoGuard checks it (element exists, text field, length, no submit without approval) and the browser checks again. The AI key stays in the backend; the AI gets redacted page text, never screenshots; page content is treated as untrusted. The AI never decides a failure. |
@@ -39,7 +39,7 @@ AgnoGuard handles untrusted code and sends real traffic to real apps. These are 
 | Gitleaks has no network | `--network none`. The others need rules or vulnerability databases; no secrets or product settings are passed in |
 | Hadolint (deployment) | Same container limits; no network; reads Dockerfiles only | are fixed (`docker.SCANNER_IMAGES`); upgrades are deliberate |
 | Reports don't carry the owner's code or secrets | Semgrep source lines, Trivy snippets and ZAP response evidence are removed before storing; Gitleaks uses `--redact`; tested with a planted secret | `security_parsers.py` |
-| The web scan is passive and non-production | ZAP baseline only spiders and reads responses; refused on Production targets; never started automatically |
+| The web scan is passive | ZAP baseline only spiders and reads responses; never started automatically (on Production too) |
 | A scanner that fails is never a pass | Errors, blocked and skipped scans stay non-passing; an unreadable report is an error, not "nothing found" |
 
 Details: [security-testing.md](security-testing.md).

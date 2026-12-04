@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 from langgraph.graph import END, START, StateGraph
 
 from ...config import settings
+from ...products.source_check import source_type_of
 from ...testing import evidence
 from ...testing.adapters.base import RunContext
 from ...testing.adapters.security_adapter import SecurityAdapter, SecurityOptions
@@ -206,14 +207,16 @@ def security_execute_node(state: EngineeringState) -> dict[str, Any]:
     new_findings: list[FindingRecord] = []
     new_provenance: dict[str, EvidenceProvenanceRecord] = {}
     
-    sandbox_ready = sandbox is not None and sandbox.status == "ready"
-    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else "http://127.0.0.1:8000"
-    
+    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else ""
+    sandbox_ready = sandbox is not None and sandbox.status in ("ready", "running") and bool(target_url)
+
     # Enforce allowed hosts on target URL
-    parsed_target = urlparse(target_url)
-    target_host = parsed_target.hostname or "127.0.0.1"
+    parsed_target = urlparse(target_url) if target_url else None
+    target_host = (parsed_target.hostname if parsed_target else None) or ""
     allowed_hosts = testing_bounds.allowed_hosts if testing_bounds else ["127.0.0.1", "localhost"]
-    host_authorized = target_host in allowed_hosts or target_host in ("127.0.0.1", "localhost", "host.docker.internal")
+    host_authorized = bool(target_host) and (
+        target_host in allowed_hosts or target_host in ("127.0.0.1", "localhost", "host.docker.internal")
+    )
     
     # Prepare SecurityOptions for adapter
     opts = SecurityOptions(
@@ -268,6 +271,7 @@ def security_execute_node(state: EngineeringState) -> dict[str, Any]:
         discovery={},
         should_cancel=lambda: False,
         product_id=product_id,
+        source_type=source_type_of(product_id),
         target_kind="sandbox",
     )
     

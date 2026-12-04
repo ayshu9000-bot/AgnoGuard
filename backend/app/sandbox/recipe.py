@@ -19,7 +19,7 @@ from .services import Service
 from .services import detect as detect_services
 
 # Pinned base images for generated Dockerfiles. The project's own version is used when it says one.
-NODE_IMAGE = "node:22.12.0-alpine"
+NODE_IMAGE = "node:22.14.0-alpine"
 PYTHON_IMAGE = "python:3.12.8-slim"
 PYTHON_IMAGES = {
     "3.8": "python:3.8.20-slim", "3.9": "python:3.9.21-slim", "3.10": "python:3.10.16-slim",
@@ -74,6 +74,7 @@ class Recipe:
     note: str | None = None
     services: list[Service] = field(default_factory=list)  # databases started next to the app
     service_env: dict[str, str] = field(default_factory=dict)  # how the app reaches them (DATABASE_URL, …)
+    ignore: list[str] = field(default_factory=list)  # extra .dockerignore lines for the generated build
 
 
 def _read(path: Path, limit: int = 512 * 1024) -> str:
@@ -259,6 +260,9 @@ def plan(root: Path, discovery: dict, legacy: bool = False) -> Recipe:
             recipe.note = f"{started} started" + (f" · {recipe.note}" if recipe.note else "")
             recipe.note = recipe.note.replace("PHP on Apache · no database started", "PHP on Apache")
     recipe.subdir = subdir
+    if (discovery or {}).get("hybrid"):
+        recipe.ignore = ["android", "ios"]  # the web image doesn't need the native projects
+        recipe.note = "Web part of a hybrid app" + (f" · {recipe.note}" if recipe.note else "")
     if subdir:
         recipe.note = f"App found in '{subdir}'" + (f" · {recipe.note}" if recipe.note else "")
     return recipe
@@ -335,13 +339,15 @@ def _node(root: Path, package: Path) -> Recipe:
     text = (
         f"FROM {NODE_IMAGES[major]}\n"
         "WORKDIR /app\n"
-        "COPY package*.json ./\n"
-        f"RUN {install} --no-audit --no-fund\n"
-        "COPY . .\n"
-        f"{build}"
-        "RUN chown -R node:node /app\n"
-        "ENV PORT=3000 HOST=0.0.0.0\n"
+        # Files are copied with their final owner: a recursive chown afterwards copies every file again
+        # (minutes for a large node_modules). The package cache is kept between builds.
+        "RUN chown node:node /app\n"
         "USER node\n"
+        "COPY --chown=node:node package*.json ./\n"
+        f"RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 {install} --no-audit --no-fund\n"
+        "COPY --chown=node:node . .\n"
+        f"{build}"
+        "ENV PORT=3000 HOST=0.0.0.0\n"
         "EXPOSE 3000\n"
         f"CMD {cmd}\n"
     )

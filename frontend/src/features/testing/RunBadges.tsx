@@ -6,12 +6,20 @@ const RUN: Record<TestRunStatus, { label: string; tone: BadgeTone }> = {
   queued: { label: 'Queued', tone: 'neutral' },
   running: { label: 'Running', tone: 'primary' },
   completed: { label: 'Completed', tone: 'success' },
-  error: { label: 'Tool error', tone: 'danger' },
-  blocked: { label: 'Blocked', tone: 'warning' },
+  error: { label: 'Could not finish', tone: 'danger' },
+  blocked: { label: 'Could not start', tone: 'warning' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },
+  'needs-input': { label: 'Waiting for you', tone: 'warning' },
 };
 
-export function RunStatusPill({ status }: { status: TestRunStatus }) {
+/** A finished run's honest outcome: passed, failed, inconclusive or partially tested (from the run's coverage). */
+const OUTCOME: Record<string, BadgeTone> = { passed: 'success', failed: 'danger', inconclusive: 'warning', partial: 'warning' };
+
+export function RunStatusPill({ status, summary }: { status: TestRunStatus; summary?: Record<string, unknown> | null }) {
+  const outcome = status === 'completed' && typeof summary?.outcome === 'string' ? summary.outcome : null;
+  if (outcome && OUTCOME[outcome] && typeof summary?.outcomeLabel === 'string') {
+    return <Badge tone={OUTCOME[outcome]}>{summary.outcomeLabel}</Badge>;
+  }
   const m = RUN[status];
   return (
     <Badge tone={m.tone}>

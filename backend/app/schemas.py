@@ -94,20 +94,60 @@ class TargetOut(Camel):
 class CapabilityOut(Camel):
     key: str
     label: str
-    status: Literal["ready", "needs-target", "needs-spec", "unavailable", "blocked"]
+    status: Literal["ready", "needs-build", "needs-target", "needs-spec", "unavailable", "blocked"]
     reason: str | None
 
 
 CheckKey = Literal["ui", "api", "performance", "security", "deployment"]
 
 
+class ActionOut(Camel):
+    """The one thing to do. kind: answer, settings, target, sandbox, run, rerun."""
+
+    kind: str
+    label: str
+
+
+class GuidanceOut(Camel):
+    """What happened, why, and what to do, in plain words (see guidance.py)."""
+
+    code: str
+    tone: Literal["info", "success", "warning", "danger"]
+    what: str
+    why: str
+    fix: str
+    action: ActionOut | None = None
+    result: Literal["waiting", "problem", "blocked", "na", "partial"]
+
+
+class ReadinessRowOut(Camel):
+    key: str
+    label: str
+    state: Literal["ok", "pending", "action", "optional", "na"]
+    text: str
+    action: ActionOut | None = None
+
+
+class AnswerOut(Camel):
+    """One answer for the whole assessment. The verdict is the report's, never made here."""
+
+    state: Literal["preparing", "running", "waiting-you", "pass", "fail", "inconclusive", "checking", "nothing"]
+    tone: Literal["info", "success", "warning", "danger"]
+    headline: str
+    verdict: Literal["pass", "fail", "inconclusive"] | None
+    tested: list[dict[str, str]]
+    not_tested: list[dict[str, Any]]
+    action: ActionOut | None = None
+
+
 class CheckOut(Camel):
     key: CheckKey
     label: str
     group: Literal["testing", "security", "deployment"]
-    status: Literal["waiting", "ready", "running", "done", "failed", "blocked", "skipped", "cancelled"]
+    status: Literal["waiting", "ready", "running", "done", "failed", "blocked", "skipped", "cancelled", "needs-input"]
     reason: str | None
     run_id: str | None
+    guidance: GuidanceOut | None = None
 
 
 class StepOut(Camel):
@@ -179,6 +219,8 @@ class AssessmentOut(Camel):
     workflow: list[WorkflowStepOut] = []
     stopped: bool = False
     """Ended with "Finish now": nothing more starts by itself."""
+    answer: AnswerOut | None = None
+    readiness: list[ReadinessRowOut] = []
 
 
 class AssessmentIn(Camel):
@@ -210,6 +252,13 @@ class ExplanationOut(Camel):
     model: str | None
 
 
+class SourceIssueOut(Camel):
+    code: str
+    title: str
+    detail: str
+    severity: Literal["error", "warning", "info"] = "warning"
+
+
 class SandboxOut(Camel):
     available: bool
     """Docker can be used on this machine."""
@@ -232,7 +281,7 @@ class ProductOut(Camel):
     risk_tier: RiskTier
     repository_url: str | None
     registered_at: datetime
-    source_type: Literal["zip", "github"]
+    source_type: Literal["zip", "github", "apk", "aab", "ipa"]
     status: Literal["queued", "processing", "ready", "failed"]
     status_detail: str | None
     discovery: dict[str, Any] | None
@@ -240,6 +289,10 @@ class ProductOut(Camel):
     capabilities: list[CapabilityOut]
     assessment: AssessmentOut | None
     sandbox: SandboxOut
+    source_issues: list[SourceIssueOut] = Field(default_factory=list)
+    """Problems with the upload, found before any build (empty, no code, nothing to run...)."""
+    intake_explanation: ExplanationOut | None = None
+    """AI-written (or built-in rules) explanation of those problems. Advisory only."""
 
 
 class GitHubProductIn(AssessmentIn):
@@ -264,9 +317,11 @@ class TargetIn(Camel):
 
 # ── AI settings ──────────────────────────────────────────────────────────────
 class AiSettingsOut(Camel):
-    provider: Literal["openrouter", "anthropic", "ollama"] = "openrouter"
+    provider: str = "openrouter"
     providers: list[dict[str, str]] = [
         {"id": "openrouter", "label": "OpenRouter"},
+        {"id": "google", "label": "Google Gemini"},
+        {"id": "openai", "label": "OpenAI"},
         {"id": "anthropic", "label": "Anthropic"},
         {"id": "ollama", "label": "Ollama Cloud"},
     ]
@@ -278,7 +333,7 @@ class AiSettingsOut(Camel):
 
 
 class ProductSettingOut(Camel):
-    scope: Literal["app", "test"]
+    scope: Literal["app", "test", "login"]
     name: str
     secret: bool
     value: str | None  # only for non-secret settings
@@ -287,7 +342,7 @@ class ProductSettingOut(Camel):
 
 
 class ProductSettingIn(Camel):
-    scope: Literal["app", "test"]
+    scope: Literal["app", "test", "login"]
     name: str = Field(min_length=1, max_length=100)
     value: str = Field(max_length=4000)
     secret: bool = True
@@ -298,10 +353,13 @@ class ProductSettingsOut(Camel):
     # Environment variables the code reads (from discovery) that have no value yet.
     suggested: list[str]
     restart_needed: bool
+    # The test-login fields the UI offers (scope "login"): name and what it is for.
+    login_fields: list[dict[str, str]] = []
 
 
 class ConfigOut(Camel):
     max_upload_mb: int
+    upload_formats: list[str]
     max_extracted_mb: int
     max_files: int
     github_token_set: bool

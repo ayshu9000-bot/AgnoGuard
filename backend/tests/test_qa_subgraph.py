@@ -182,3 +182,35 @@ def test_qa_execution_and_evidence_collection():
 def test_build_qa_subgraph_compilation():
     subgraph = build_qa_subgraph()
     assert subgraph is not None
+
+
+@pytest.mark.parametrize("source_type", ["apk", "zip"])
+def test_qa_blocked_tool_is_never_a_pass_and_adapter_gets_source_type(source_type):
+    state = create_initial_engineering_state(
+        workflow_run_id="wf_qa_blocked_01",
+        assessment_id="asmt_qa_blocked_01",
+        product_id=VALID_PID,
+        owner_id="user_qa_01",
+    )
+    state["sandbox"] = SandboxStateRecord(status="ready", target_url="http://127.0.0.1:8000")
+    state["metadata"] = {"application_profile": {"sourceType": source_type}}
+    cid = "chk_qa_ui_blocked"
+    state["check_states"] = {
+        cid: CheckStateRecord(check_execution_id=cid, capability="ui", subgraph="qa", status="planned")
+    }
+    blocked = AdapterOutcome(
+        status="blocked",
+        tool="playwright",
+        tool_version="1.0",
+        detail="Target unreachable",
+        results=[ResultData(name="Target reachability", status="blocked")],
+    )
+    module = "app.orchestration.subgraphs.qa_subgraph"
+    with patch(f"{module}.source_type_of", side_effect=RuntimeError("no database")), patch(
+        f"{module}.UiAdapter.run", return_value=blocked
+    ) as run:
+        check = qa_execute_node(state)["check_states"][cid]
+
+    assert (check.status, check.outcome) == ("blocked", "not-run")
+    assert run.call_args.args[0].discovery["sourceType"] == source_type
+

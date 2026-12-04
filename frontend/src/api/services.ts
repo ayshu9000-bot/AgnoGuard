@@ -8,6 +8,9 @@ import {
   SAMPLE_USER,
 } from '@/data/sample';
 import type {
+  AgentChatReply,
+  AgentChatTurn,
+  AgentPlatform,
   AiSettings,
   AppConfig,
   AppUser,
@@ -41,6 +44,8 @@ import type {
   WorkflowStepInput,
 } from '@/types/domain';
 import type { CommandCenterOverviewResponse } from '@/types/command-center';
+import type { AuditPage, AuditQuery, RunInputRequest } from '@/types/domain';
+import type { DeploymentApproval, DeploymentHealthCheck, DeploymentOptions, DeploymentPlan, DeploymentRecord } from '@/types/deployments';
 import type { AgentConfigVersion, AssessmentAgents } from '@/types/autonomous';
 import type {
   AgentTemplate,
@@ -116,21 +121,23 @@ export const productService = {
   reportUrl: (reportId: string, kind: 'html' | 'pdf') => apiUrl(endpoints.reportFile(reportId, kind)),
   startSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'POST' })),
   settings: (id: string, signal?: AbortSignal) => live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { signal })),
-  putSetting: (id: string, input: { scope: 'app' | 'test'; name: string; value: string; secret: boolean }) =>
+  putSetting: (id: string, input: { scope: 'app' | 'test' | 'login'; name: string; value: string; secret: boolean }) =>
     live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { method: 'PUT', body: input })),
   deleteSetting: (id: string, scope: string, name: string) =>
     live(() => apiRequest<ProductSettings>(endpoints.productSetting(id, scope, name), { method: 'DELETE' })),
   explainSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandboxExplain(id), { method: 'POST' })),
+  explainSource: (id: string) => live(() => apiRequest<Product>(endpoints.productSourceExplain(id), { method: 'POST' })),
   stopSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'DELETE' })),
   sandboxLogs: (id: string, signal?: AbortSignal) =>
     live(() => apiRequest<string>(endpoints.productSandboxLogs(id), { signal, responseType: 'text' })),
-  sandboxActivity: (id: string, signal?: AbortSignal) => live(() => apiRequest<SandboxActivity>(endpoints.productSandboxActivity(id), { signal })),
+  sandboxActivity: (id: string, full: boolean, signal?: AbortSignal) => live(() => apiRequest<SandboxActivity>(endpoints.productSandboxActivity(id, full), { signal })),
   registerGithub: (input: RegisterGithubRequest) =>
     live(() => apiRequest<Product>(endpoints.productGithub, { method: 'POST', body: input })),
   setTarget: (id: string, input: SetTargetRequest) =>
     live(() => apiRequest<Product>(endpoints.productTarget(id), { method: 'PUT', body: input })),
   clearTarget: (id: string) => live(() => apiRequest<Product>(endpoints.productTarget(id), { method: 'DELETE' })),
   rediscover: (id: string) => live(() => apiRequest<Product>(endpoints.productRediscover(id), { method: 'POST' })),
+  confirm: (id: string) => live(() => apiRequest<Product>(endpoints.productConfirm(id), { method: 'POST' })),
   remove: (id: string) => live(() => apiRequest<void>(endpoints.product(id), { method: 'DELETE' })),
 };
 
@@ -143,6 +150,9 @@ export const testRunService = {
     live(() => apiRequest<TestRun>(endpoints.productRuns(productId), { method: 'POST', body: input })),
   get: (runId: string, signal?: AbortSignal) => live(() => apiRequest<TestRunDetail>(endpoints.testRun(runId), { signal })),
   cancel: (runId: string) => live(() => apiRequest<TestRun>(endpoints.testRunCancel(runId), { method: 'POST' })),
+  /** Answer a check that stopped because the app asked for a sign-in or code. */
+  provideInput: (runId: string, input: RunInputRequest) =>
+    live(() => apiRequest<TestRun>(endpoints.testRunInput(runId), { method: 'POST', body: input })),
   artifactUrl: (runId: string, name: string) => apiUrl(endpoints.testRunArtifact(runId, name)),
 };
 
@@ -165,6 +175,29 @@ export const configService = {
   get: (signal?: AbortSignal) => live(() => apiRequest<AppConfig>(endpoints.config, { signal })),
 };
 
+export const deploymentService = {
+  options: (signal?: AbortSignal) => live(() => apiRequest<DeploymentOptions>(endpoints.deploymentOptions, { signal })),
+  list: (productId: string, signal?: AbortSignal) => live(() => apiRequest<DeploymentRecord[]>(endpoints.productDeployments(productId), { signal })),
+  plan: (input: { assessment_id: string; target_environment: string; strategy_override: string | null }) =>
+    live(() => apiRequest<DeploymentPlan>(endpoints.deploymentPlan, { method: 'POST', body: input })),
+  approve: (plan: DeploymentPlan, decision: 'approved' | 'rejected', comment: string) =>
+    live(() =>
+      apiRequest<DeploymentApproval>(endpoints.deploymentApprove, {
+        method: 'POST',
+        body: {
+          plan,
+          req: { plan_id: plan.plan_id, passport_id: plan.passport_id, target_environment: plan.target_environment, decision, comment },
+        },
+      }),
+    ),
+  /** The passport is taken from the assessment by the backend. */
+  execute: (plan: DeploymentPlan, approval: DeploymentApproval) =>
+    live(() => apiRequest<DeploymentRecord>(endpoints.deploymentExecute, { method: 'POST', body: { plan, approval } })),
+  health: (id: string) => live(() => apiRequest<DeploymentHealthCheck[]>(endpoints.deploymentHealth(id))),
+  rollback: (id: string, reason: string) =>
+    live(() => apiRequest<DeploymentRecord>(endpoints.deploymentRollback(id), { method: 'POST', body: { reason, authorized: true } })),
+};
+
 export const assessmentService = {
   list: (signal?: AbortSignal) =>
     resolve(
@@ -173,11 +206,45 @@ export const assessmentService = {
     ),
 };
 
+export interface AgentCatalog {
+  items: AgentSummary[];
+  platforms: AgentPlatform[];
+}
+
+interface AgentChatWire {
+  ok: boolean; reply: string | null; error: string | null; provider: string; model: string;
+  latency_ms: number; prompt_tokens?: number; completion_tokens?: number;
+}
+
 export const agentService = {
-  list: (signal?: AbortSignal) =>
-    resolve(
-      () => apiRequest<ListResponse<AgentSummary>>(`${endpoints.agents}?scope=all`, { signal }).then((r) => r.items),
-      () => SAMPLE_AGENTS,
+  /** Every agent plus the platforms they are grouped by. */
+  catalog: (signal?: AbortSignal) =>
+    resolve<AgentCatalog>(
+      () =>
+        apiRequest<ListResponse<AgentSummary> & { platforms?: AgentPlatform[] }>(`${endpoints.agents}?scope=all`, { signal }).then((r) => ({
+          items: r.items,
+          platforms: r.platforms ?? [],
+        })),
+      () => ({ items: SAMPLE_AGENTS, platforms: [] }),
+    ),
+  /** One message to the agent's own model: proves it is connected. Nothing is saved. */
+  chat: (id: string, input: { message: string; history: AgentChatTurn[]; productId?: string | null }) =>
+    live(() =>
+      apiRequest<AgentChatWire>(endpoints.agentChat(id), {
+        method: 'POST',
+        body: { message: input.message, history: input.history, product_id: input.productId ?? null },
+      }).then(
+        (w): AgentChatReply => ({
+          ok: w.ok,
+          reply: w.reply,
+          error: w.error,
+          provider: w.provider,
+          model: w.model,
+          latencyMs: w.latency_ms,
+          promptTokens: w.prompt_tokens,
+          completionTokens: w.completion_tokens,
+        }),
+      ),
     ),
   versions: (id: string, signal?: AbortSignal) =>
     live(() => apiRequest<ListResponse<AgentConfigVersion>>(endpoints.agentVersions(id), { signal }).then((r) => r.items)),
@@ -301,6 +368,11 @@ export const findingService = {
     live(() => apiRequest<ListResponse<Finding>>(endpoints.findings({ productId }), { signal }).then((r) => r.items)),
 };
 
+export const runtimeService = {
+  /** Is the code on disk newer than the code the backend is running? */
+  status: (signal?: AbortSignal) => live(() => apiRequest<{ startedAt: number; restartNeeded: boolean }>(endpoints.runtime, { signal })),
+};
+
 export const platformService = {
   status: (signal?: AbortSignal) =>
     resolve(
@@ -318,6 +390,11 @@ export const userService = {
 };
 
 /** Sign-in uses an HttpOnly session cookie set by the backend; the frontend never sees the token. */
+export const auditService = {
+  page: (params: AuditQuery, signal?: AbortSignal) => live(() => apiRequest<AuditPage>(endpoints.audit(params), { signal })),
+  csv: (params: AuditQuery) => live(() => apiRequest<string>(endpoints.auditExport(params), { responseType: 'text' })),
+};
+
 export const authService = {
   status: (signal?: AbortSignal) => live(() => apiRequest<AuthStatus>(endpoints.authStatus, { signal })),
   setup: (input: { name: string; email: string; password: string }) =>

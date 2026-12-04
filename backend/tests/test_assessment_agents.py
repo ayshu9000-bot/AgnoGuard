@@ -141,3 +141,29 @@ def test_the_planned_version_is_kept_after_the_prompt_changes(client: TestClient
     assert old["promptVersion"] == planned["promptVersion"]
     assert old["snapshot"]["system_prompt"] != body["parameters"]["system_prompt"]
     client.post(f"/api/v1/assessments/{started['assessmentId']}/autonomous/cancel")
+
+
+def test_an_agent_whose_model_calls_all_failed_is_not_shown_as_plainly_completed(client: TestClient):
+    """The tools ran but the AI did not: say so, with the reason, instead of a green "completed"."""
+    from app.db import SessionLocal
+    from app.orchestration.events import emit_event
+
+    product_id = _product(client)
+    started = client.post(f"/api/v1/products/{product_id}/assessments/autonomous", json={"task_prompt": "Identify security vulnerabilities"}).json()
+    aid = started["assessmentId"]
+    with SessionLocal() as db:
+        emit_event(db, assessment_id=aid, event_type="agent.started", status="running", agent_id="security-lead")
+        emit_event(db, assessment_id=aid, event_type="model.invoked", status="failed", severity="error", agent_id="security-lead", details={"error": "No usage credit"})
+        emit_event(db, assessment_id=aid, event_type="security_execution_completed", agent_id="security-lead", details={"passed": 3, "failed": 1, "blocked": 2})
+        emit_event(db, assessment_id=aid, event_type="agent.completed", status="completed", agent_id="security-lead")
+        emit_event(db, assessment_id=aid, event_type="agent.started", status="running", agent_id="evidence-auditor")
+        emit_event(db, assessment_id=aid, event_type="agent.completed", status="completed", agent_id="evidence-auditor")
+        db.commit()
+
+    by_id = {i["id"]: i for i in client.get(f"/api/v1/assessments/{aid}/agents").json()["items"]}
+    lead = by_id["security-lead"]
+    assert lead["status"] == "completed_no_ai" and lead["aiConnected"] is False and "No usage credit" in lead["aiError"]
+    assert lead["checks"] == {"passed": 3, "failed": 1, "blocked": 2} and lead["usesAi"] is True
+    assert by_id["evidence-auditor"]["usesAi"] is False  # fixed rules: the UI says "No AI", not "Default"
+    # An agent that never calls a model is simply completed.
+    assert by_id["evidence-auditor"]["status"] == "completed" and by_id["evidence-auditor"]["aiConnected"] is None

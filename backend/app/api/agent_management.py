@@ -97,7 +97,7 @@ class CustomAgentIn(BaseModel):
     role: str = Field(default="", max_length=120)
     category: Literal["planning", "testing", "security", "deployment", "monitoring"] = "testing"
 
-    provider: Literal["anthropic", "openrouter", "ollama", "vllm", "mock"] | None = None
+    provider: str | None = Field(default=None, max_length=60)
     model: str | None = Field(default=None, max_length=150)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=128, le=8192)

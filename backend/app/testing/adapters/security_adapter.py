@@ -26,6 +26,7 @@ from ...config import settings
 from ...sandbox import docker
 from .. import evidence
 from ..redact import redact
+from . import mobile_security
 from . import security_parsers as P
 from .base import AdapterOutcome, ResultData, RunContext, run_process
 from .ui_adapter import browser_url
@@ -67,7 +68,7 @@ class Scan:
 def scans(opts: SecurityOptions) -> list[Scan]:
     plan: list[Scan] = []
     if opts.secrets:
-        plan.append(Scan("gitleaks", "Secrets", ["detect", "--no-git", "--source", "/src", "--report-format", "json", "--report-path", "/tmp/report.json", "--redact", "--exit-code", "0", "--no-banner"], "/tmp/report.json", P.parse_gitleaks, network="none"))  # noqa: E501
+        plan.append(Scan("gitleaks", "Secrets", ["dir", "/src", "--report-format", "json", "--report-path", "/tmp/report.json", "--redact", "--exit-code", "0", "--no-banner"], "/tmp/report.json", P.parse_gitleaks, network="none"))  # noqa: E501
     if opts.code:
         plan.append(Scan("semgrep", "Code", ["semgrep", "scan", "--config", "p/default", "--json", "--output", "/tmp/report.json", "--metrics", "off", "--quiet", "--timeout", "30", "--max-target-bytes", "1000000", "/src"], "/tmp/report.json", P.parse_semgrep, scrub=P.scrub_semgrep))  # noqa: E501
     if opts.dependencies:
@@ -100,11 +101,22 @@ class SecurityAdapter:
         outcome = lambda status, detail=None, **kw: AdapterOutcome(status=status, tool=TOOL, tool_version=TOOL_VERSION, detail=detail, **kw)  # noqa: E731
         opts = SecurityOptions.model_validate(ctx.options)
 
-        available, why = docker.status()
-        if not available:
-            return outcome("blocked", why, results=[ResultData("Scanners", "blocked", description="Security scanners run in Docker. " + why)])
         if ctx.product_root is None or not ctx.product_root.is_dir():
             return outcome("blocked", "No source", results=[ResultData("Source", "blocked", description="There is no source code to scan.")])
+
+        is_mobile = ctx.discovery.get("applicationType") in ("mobile-app", "mobile-artifact")
+        mobile_results: list[ResultData] = []
+        mobile_art: dict[str, Any] | None = None
+        if is_mobile:
+            ctx.progress("Mobile manifest & security audit")
+            mobile_results, mobile_art = mobile_security.scan_mobile(ctx)
+
+        available, why = docker.status()
+        if not available:
+            if is_mobile and mobile_results:
+                arts = [mobile_art] if mobile_art else []
+                return outcome("completed", "Docker scanners skipped: " + why, artifacts=arts, results=mobile_results)
+            return outcome("blocked", why, results=[ResultData("Scanners", "blocked", description="Security scanners run in Docker. " + why)])
 
         plan = scans(opts)
         web = _web_scan(ctx, opts) if opts.web else None
@@ -125,8 +137,12 @@ class SecurityAdapter:
             return outcome("cancelled", "Cancelled", artifacts=_artifacts(ctx, runs, hidden))
 
         artifacts = _artifacts(ctx, runs, hidden)
+        if mobile_art:
+            artifacts.append(mobile_art)
         results, summary = to_results(runs, opts.max_findings)
-        if not any(r.status in ("ok", "skipped") for r in runs):
+        if mobile_results:
+            results = mobile_results + results
+        if not any(r.status in ("ok", "skipped") for r in runs) and not mobile_results:
             return outcome("error", "No scanner could run", artifacts=artifacts, results=results, summary=summary)
         return outcome("completed", None, artifacts=artifacts, results=results, summary=summary)
 
@@ -285,7 +301,16 @@ def to_results(runs: list[ScanRun], max_findings: int) -> tuple[list[ResultData]
         mine = sorted(by_tool.get(key, []), key=P.rank)
         shown = [f for f in mine if f.severity != "info"]
         info = len(mine) - len(shown)
-        tools.append({"name": key, "version": _VERSIONS.get(key), "status": r.status, "findings": len(shown), "info": info, "seconds": r.seconds})
+        tools.append({
+            "name": key,
+            "version": _VERSIONS.get(key),
+            "status": r.status,
+            "findings": len(shown),
+            "info": info,
+            "seconds": r.seconds,
+            "command": " ".join(r.scan.command[:4]),
+            "detail": r.detail or None,
+        })
         if r.status == "cancelled":
             continue
         if r.status in ("error", "blocked"):

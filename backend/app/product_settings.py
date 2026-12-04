@@ -1,4 +1,4 @@
-"""Per-product settings: app environment variables and test request headers.
+"""Per-product settings: app environment variables, test request headers, and the test login.
 
 Values are always encrypted at rest. Secret values are never returned by the API (only a hint),
 are passed only to that product's sandbox or tests, and are redacted from logs and evidence.
@@ -24,6 +24,18 @@ RESERVED_ENV = {"PATH", "HOME", "HOSTNAME", "PORT", "HOST", "PYTHONPATH", "LD_PR
 RESERVED_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "upgrade"}
 
 
+# The test login (scope "login"): the account the UI tests sign in with. Fixed names only.
+LOGIN_FIELDS: dict[str, str] = {
+    "username": "Username or email of a test account",
+    "password": "Its password (always stored as a secret)",
+    "login_path": "Web: the login page, e.g. /login (default: the start page)",
+    "username_field": "Optional: CSS selector (web) or text/id (mobile) of the username field",
+    "password_field": "Optional: CSS selector (web) or text/id (mobile) of the password field",
+    "submit_button": "Optional: CSS selector (web) or text (mobile) of the sign-in button",
+    "success_text": "Optional: text that is visible only after signing in, e.g. Log out",
+}
+
+
 class SettingError(ValueError):
     pass
 
@@ -40,6 +52,11 @@ def validate(scope: str, name: str, value: str) -> str:
             raise SettingError("Use a header name like Authorization or X-Api-Key.")
         if name.lower() in RESERVED_HEADERS:
             raise SettingError(f"The {name} header can't be set.")
+    elif scope == "login":
+        if name not in LOGIN_FIELDS:
+            raise SettingError(f"Use one of: {', '.join(LOGIN_FIELDS)}.")
+        if name == "login_path" and (not value.startswith("/") or value.startswith("//")):
+            raise SettingError("The login page must be a path on the app, like /login.")
     else:
         raise SettingError("Unknown scope.")
     if len(value) > MAX_VALUE:
@@ -58,6 +75,8 @@ def rows(db: Session, product_id: str, scope: str | None = None) -> list[Product
 
 def put(db: Session, product: Product, scope: str, name: str, value: str, secret: bool) -> ProductSetting:
     name = validate(scope, name, value)
+    if scope == "login" and name == "password":
+        secret = True
     row = db.get(ProductSetting, (product.id, scope, name))
     if row is None:
         if len(rows(db, product.id)) >= MAX_PER_PRODUCT:
@@ -114,3 +133,11 @@ def redact_known(text: str, secrets: list[str]) -> str:
     for s in sorted(secrets, key=len, reverse=True):
         text = text.replace(s, "[REDACTED]")
     return text
+
+
+def login_config(db: Session, product_id: str) -> dict[str, str] | None:
+    """The test login, or None unless both a username and a password are set."""
+    v = values(db, product_id, "login")
+    if not v.get("username") or not v.get("password"):
+        return None
+    return {k: v[k] for k in LOGIN_FIELDS if v.get(k)}

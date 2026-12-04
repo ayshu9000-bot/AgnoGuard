@@ -1,362 +1,331 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Alert, Button, Card, Descriptions, Empty, Input, Select, Space, Table, Tag } from 'antd';
+import { Rocket, RotateCcw, Activity } from 'lucide-react';
 import {
-  Rocket,
-  ShieldCheck,
-  AlertTriangle,
-  CheckCircle2,
-  Activity,
-  RotateCcw,
-  Clock,
-  Terminal,
-  Server,
-  Lock,
-} from 'lucide-react';
-import { Card, CardHeader } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Spinner } from '@/components/ui/feedback';
+  useApproveDeployment,
+  useAssessments,
+  useDeploymentHealth,
+  useDeploymentOptions,
+  useDeployments,
+  useExecuteDeployment,
+  usePlanDeployment,
+  useRole,
+  useRollbackDeployment,
+} from '@/api/queries';
+import { describeError } from '@/api/errors';
+import { formatRelative } from '@/lib/utils';
+import type { DeploymentApproval, DeploymentHealthCheck, DeploymentPlan, DeploymentRecord } from '@/types/deployments';
 
 export interface DeploymentOperationsViewProps {
   productId?: string | null;
 }
 
-export function DeploymentOperationsView({ productId }: DeploymentOperationsViewProps) {
-  const [selectedEnv, setSelectedEnv] = useState<'staging' | 'local' | 'production'>('staging');
-  const [selectedStrategy, setSelectedStrategy] = useState<'blue-green' | 'canary' | 'rolling'>('blue-green');
-  const [isDeploying, setIsDeploying] = useState(false);
-  const [activeTab, setActiveTab] = useState<'plan' | 'health' | 'logs' | 'history'>('plan');
+const STATUS_COLOR: Record<string, string> = {
+  healthy: 'green',
+  completed: 'green',
+  succeeded: 'green',
+  running: 'processing',
+  in_progress: 'processing',
+  pending: 'default',
+  degraded: 'orange',
+  rolled_back: 'orange',
+  failed: 'red',
+  unhealthy: 'red',
+};
+const SEVERITY_COLOR: Record<string, string> = { low: 'default', medium: 'orange', high: 'volcano', critical: 'red' };
 
-  const passportMock = {
-    passportId: 'psp_8f3a9e210b42',
-    verdict: 'PASS',
-    grade: 'A',
-    compositeScore: 94.5,
-    signature: '7021b539816d9fd1af83be17519e915fbab4464592f8c129ab64a3e1574d1aec',
-    chainRoot: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+const label = (s: string) => s.replace(/[_-]/g, ' ');
+
+/** Controlled releases for one product: plan → approve → deploy, then history, health and rollback. All real data. */
+export function DeploymentOperationsView({ productId }: DeploymentOperationsViewProps) {
+  if (!productId) {
+    return (
+      <Card size="small">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Choose a product at the top to see and plan its deployments." />
+      </Card>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <NewDeployment productId={productId} />
+      <History productId={productId} />
+    </div>
+  );
+}
+
+function NewDeployment({ productId }: { productId: string }) {
+  const role = useRole();
+  const canDeploy = role === 'admin';
+  const options = useDeploymentOptions();
+  const assessments = useAssessments();
+  const latest = useMemo(
+    () =>
+      [...(assessments.data?.data ?? [])]
+        .filter((a) => a.productId === productId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null,
+    [assessments.data, productId],
+  );
+  const [env, setEnv] = useState<string | null>(null);
+  const [strategy, setStrategy] = useState<string | null>(null);
+  const [comment, setComment] = useState('');
+  const [plan, setPlan] = useState<DeploymentPlan | null>(null);
+  const [approval, setApproval] = useState<DeploymentApproval | null>(null);
+  const makePlan = usePlanDeployment();
+  const approve = useApproveDeployment();
+  const execute = useExecuteDeployment();
+
+  const environment = env ?? options.data?.environments[0] ?? null;
+  const error = makePlan.error || approve.error || execute.error;
+  const reset = () => {
+    setPlan(null);
+    setApproval(null);
+    setComment('');
+    makePlan.reset();
+    approve.reset();
+    execute.reset();
   };
 
-  const steps = [
-    { order: 1, name: 'Pre-Deployment Validation', target: 'Passport & Policy Verification', status: 'completed' },
-    { order: 2, name: 'Container Artifact Preparation', target: 'agnoguard-core:v1.4.0', status: 'completed' },
-    { order: 3, name: 'Execute Blue-Green Cutover', target: 'Port 8001 (Green)', status: 'completed' },
-    { order: 4, name: 'Runtime Health & Startup Verification', target: 'http://127.0.0.1:8001/health', status: 'completed' },
-  ];
+  return (
+    <Card
+      size="small"
+      title={
+        <Space size="small">
+          <Rocket className="h-4 w-4 text-primary" />
+          <span>New deployment</span>
+        </Space>
+      }
+    >
+      {!latest ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This product has no assessment yet. Run one first: a deployment needs its Release Passport." />
+      ) : (
+        <div className="space-y-3 text-xs">
+          <div className="text-muted-foreground">
+            From the latest assessment ({formatRelative(latest.createdAt)}, verdict{' '}
+            <strong className="text-foreground">{latest.verdict ? latest.verdict.toUpperCase() : 'not decided yet'}</strong>).
+          </div>
 
-  const healthChecks = [
-    { type: 'HTTP Endpoint Probe', target: 'http://127.0.0.1:8001/health', status: 'healthy', latency: '12.4ms', detail: 'HTTP 200 OK' },
-    { type: 'Container Runtime', target: 'cnt_green_9a81f3', status: 'healthy', latency: '2.1ms', detail: 'Running · 0 restarts' },
-    { type: 'System Resource Utilization', target: 'Host CPU/RAM', status: 'healthy', latency: '0.5ms', detail: 'CPU 14.2% · RAM 28.5%' },
-    { type: 'Application Logs Error Rate', target: 'app_stdout_stderr', status: 'healthy', latency: '0.1ms', detail: '0 errors across 412 lines' },
-  ];
+          {!plan && (
+            <Space wrap>
+              <Select
+                size="small"
+                style={{ width: 150 }}
+                value={environment}
+                onChange={setEnv}
+                loading={options.isPending}
+                options={(options.data?.environments ?? []).map((e) => ({ value: e, label: label(e) }))}
+              />
+              <Select
+                size="small"
+                style={{ width: 190 }}
+                value={strategy ?? ''}
+                onChange={(v) => setStrategy(v || null)}
+                options={[{ value: '', label: 'Recommended strategy' }, ...(options.data?.strategies ?? []).map((s) => ({ value: s, label: label(s) }))]}
+              />
+              <Button
+                type="primary"
+                size="small"
+                disabled={!canDeploy || !environment}
+                loading={makePlan.isPending}
+                onClick={() =>
+                  makePlan.mutate({ assessment_id: latest.id, target_environment: environment!, strategy_override: strategy }, { onSuccess: setPlan })
+                }
+              >
+                Create plan
+              </Button>
+              {!canDeploy && <span className="text-muted-foreground">Only admins can deploy.</span>}
+            </Space>
+          )}
 
-  const logs = [
-    `2026-11-25T23:55:01Z [INFO] Deployment planning agent initialized for environment: ${selectedEnv} (product: ${productId || 'all'})`,
-    '2026-11-25T23:55:02Z [INFO] Release Passport psp_8f3a9e210b42 verified successfully via HMAC-SHA256 signature.',
-    '2026-11-25T23:55:03Z [INFO] Deterministic governance verdict: PASS (Score: 94.5/100 · Grade: A).',
-    '2026-11-25T23:55:04Z [INFO] Human authorization confirmed by operator: admin@example.com (Token: app_9c12a8).',
-    '2026-11-25T23:55:06Z [INFO] Launching Blue-Green staging deployment on standby port 8001.',
-    '2026-11-25T23:55:08Z [INFO] Container cnt_green_9a81f3 started. Running pre-traffic health probes.',
-    '2026-11-25T23:55:09Z [INFO] Probe http://127.0.0.1:8001/health returned 200 OK in 12.4ms.',
-    '2026-11-25T23:55:10Z [INFO] All 4 health probes passed. Switching traffic routing from 8000 to 8001.',
-    '2026-11-25T23:55:11Z [SUCCESS] Deployment completed with zero downtime. Standby version retained for rollback.',
-  ];
+          {error && <Alert type="error" showIcon message={describeError(error).title} description={describeError(error).message} />}
 
-  const history = [
-    { id: 'dep_01', version: 'v_1.4.0', env: 'staging', strategy: 'blue-green', status: 'healthy', time: '10 mins ago', author: 'admin@example.com' },
-    { id: 'dep_02', version: 'v_1.3.9', env: 'local', strategy: 'rolling', status: 'healthy', time: '2 hours ago', author: 'lead_sre@example.com' },
-    { id: 'dep_03', version: 'v_1.3.8', env: 'staging', strategy: 'canary', status: 'rolled_back', time: '1 day ago', author: 'operator@example.com' },
-  ];
+          {plan && (
+            <div className="space-y-3">
+              <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }}>
+                <Descriptions.Item label="Environment">{label(plan.target_environment)}</Descriptions.Item>
+                <Descriptions.Item label="Strategy">{label(plan.recommended_strategy)}</Descriptions.Item>
+                <Descriptions.Item label="Why" span={2}>{plan.strategy_rationale}</Descriptions.Item>
+                <Descriptions.Item label="Passport" span={2}>
+                  <span className="font-mono">{plan.passport_id}</span>
+                </Descriptions.Item>
+              </Descriptions>
+
+              {plan.risks.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-semibold">Risks</div>
+                  {plan.risks.map((r) => (
+                    <div key={r.risk_id} className="flex items-start gap-2 rounded border p-2">
+                      <Tag color={SEVERITY_COLOR[r.severity]} className="m-0 uppercase">{r.severity}</Tag>
+                      <div>
+                        <div className="text-foreground">{r.description}</div>
+                        <div className="text-muted-foreground">Mitigation: {r.mitigation}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <Table
+                size="small"
+                rowKey="step_id"
+                pagination={false}
+                dataSource={plan.steps}
+                columns={[
+                  { title: '#', dataIndex: 'order', width: 40 },
+                  { title: 'Step', dataIndex: 'name' },
+                  { title: 'Target', dataIndex: 'target', render: (t: string) => <span className="font-mono">{t}</span> },
+                  { title: 'If it fails', dataIndex: 'rollback_action' },
+                ]}
+              />
+
+              {!approval ? (
+                <Space wrap>
+                  <Input size="small" style={{ width: 260 }} placeholder="Comment (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
+                  <Button
+                    type="primary"
+                    size="small"
+                    loading={approve.isPending}
+                    onClick={() => approve.mutate({ plan, decision: 'approved', comment }, { onSuccess: setApproval })}
+                  >
+                    Approve plan
+                  </Button>
+                  <Button size="small" danger onClick={reset}>
+                    Discard
+                  </Button>
+                </Space>
+              ) : execute.data ? (
+                <Alert
+                  type={execute.data.status === 'failed' ? 'error' : 'success'}
+                  showIcon
+                  message={`Deployment ${label(execute.data.status)}`}
+                  description={execute.data.status_detail}
+                  action={<Button size="small" onClick={reset}>New plan</Button>}
+                />
+              ) : (
+                <Space wrap>
+                  <Tag color="green">Approved by {approval.decided_by}</Tag>
+                  <span className="text-muted-foreground">valid until {new Date(approval.expires_at).toLocaleString()}</span>
+                  <Button type="primary" size="small" loading={execute.isPending} onClick={() => execute.mutate({ plan, approval })}>
+                    Deploy now
+                  </Button>
+                  <Button size="small" onClick={reset}>
+                    Cancel
+                  </Button>
+                </Space>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function History({ productId }: { productId: string }) {
+  const deployments = useDeployments(productId);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const rows = deployments.data ?? [];
+  const selected = rows.find((d) => d.deployment_id === selectedId) ?? rows[0] ?? null;
 
   return (
-    <div className="space-y-6">
-      {/* 1. Header Card: Release Readiness & Passport Gate */}
-      <Card className="border-border/60 bg-gradient-to-r from-background via-muted/20 to-background p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-500" />
-              <h2 className="text-lg font-semibold tracking-tight">Controlled Release Operations</h2>
-              <Badge tone="success">
-                Passport: Verified & Valid
-              </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Deterministic release assessment, authenticated deployment execution, and automated health verification.
-            </p>
-          </div>
+    <Card size="small" title="Deployment history">
+      {deployments.isError ? (
+        <Alert type="error" showIcon message={describeError(deployments.error).message} />
+      ) : (
+        <Table<DeploymentRecord>
+          size="small"
+          rowKey="deployment_id"
+          loading={deployments.isPending}
+          dataSource={rows}
+          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No deployments yet." /> }}
+          onRow={(d) => ({ onClick: () => setSelectedId(d.deployment_id), className: 'cursor-pointer' })}
+          rowClassName={(d) => (d.deployment_id === selected?.deployment_id ? 'ant-table-row-selected' : '')}
+          columns={[
+            { title: 'Version', dataIndex: 'version', render: (v: string) => <span className="font-mono">{v}</span> },
+            { title: 'Environment', dataIndex: 'environment', render: label },
+            { title: 'Strategy', dataIndex: 'strategy', render: label },
+            { title: 'Status', dataIndex: 'status', render: (s: string) => <Tag color={STATUS_COLOR[s] ?? 'default'}>{label(s)}</Tag> },
+            { title: 'Approved by', key: 'by', render: (_, d) => d.approval?.decided_by ?? '—' },
+            { title: 'Started', dataIndex: 'started_at', render: (t: string) => (t ? formatRelative(t) : '—') },
+          ]}
+        />
+      )}
+      {selected && <DeploymentDetail key={selected.deployment_id} deployment={selected} />}
+    </Card>
+  );
+}
 
-          <div className="flex items-center gap-4">
-            <div className="rounded-lg border bg-card px-4 py-2 text-right">
-              <div className="text-xs text-muted-foreground">Release Score</div>
-              <div className="text-xl font-bold text-emerald-500">
-                {passportMock.compositeScore} <span className="text-xs text-muted-foreground">/ 100 ({passportMock.grade})</span>
-              </div>
-            </div>
-            <div className="rounded-lg border bg-card px-4 py-2 text-right">
-              <div className="text-xs text-muted-foreground">Governance Verdict</div>
-              <div className="text-xl font-bold uppercase text-emerald-500">{passportMock.verdict}</div>
-            </div>
-          </div>
-        </div>
+function DeploymentDetail({ deployment: d }: { deployment: DeploymentRecord }) {
+  const isAdmin = useRole() === 'admin';
+  const health = useDeploymentHealth();
+  const rollback = useRollbackDeployment();
+  const [reason, setReason] = useState('');
+  const checks: DeploymentHealthCheck[] = health.data ?? d.health_checks;
+  const canRollBack = isAdmin && !d.rollback && d.status !== 'rolled_back' && Boolean(d.previous_version);
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4 text-xs font-mono text-muted-foreground">
-          <span>Passport ID: {passportMock.passportId}</span>
-          <span>•</span>
-          <span className="truncate max-w-xs" title={passportMock.signature}>
-            Signature: {passportMock.signature.slice(0, 16)}…
-          </span>
-          <span>•</span>
-          <span className="truncate max-w-xs" title={passportMock.chainRoot}>
-            Merkle Root: {passportMock.chainRoot.slice(0, 16)}…
-          </span>
-        </div>
-      </Card>
-
-      {/* 2. Environment Selection & Strategy Grid */}
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card className="p-5">
-          <CardHeader title="1. Target Environment" className="p-0 pb-3" />
-          <div className="grid grid-cols-3 gap-2">
-            {(['local', 'staging', 'production'] as const).map((env) => {
-              const isLocked = env === 'production';
-              const isSelected = selectedEnv === env;
-              return (
-                <button
-                  key={env}
-                  onClick={() => !isLocked && setSelectedEnv(env)}
-                  className={`flex flex-col items-center justify-center rounded-lg border p-3 text-center transition-all ${
-                    isSelected
-                      ? 'border-primary bg-primary/10 text-primary font-medium shadow-sm'
-                      : isLocked
-                      ? 'cursor-not-allowed border-dashed bg-muted/40 text-muted-foreground opacity-60'
-                      : 'hover:bg-muted/50 text-foreground'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 capitalize text-sm">
-                    {isLocked && <Lock className="h-3 w-3 text-amber-500" />}
-                    {env}
-                  </div>
-                  <span className="text-[10px] text-muted-foreground mt-1">
-                    {env === 'local' ? 'Isolated Sandbox' : env === 'staging' ? 'Pre-Release Cluster' : 'Requires Dual-Auth'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {selectedEnv === 'production' && (
-            <p className="mt-3 text-xs text-amber-500 flex items-center gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Production deployment is locked. Multi-party SRE authorization required.
-            </p>
-          )}
-        </Card>
-
-        <Card className="p-5">
-          <CardHeader title="2. Deployment Strategy" className="p-0 pb-3" />
-          <div className="grid grid-cols-3 gap-2">
-            {(['blue-green', 'canary', 'rolling'] as const).map((strat) => {
-              const isSelected = selectedStrategy === strat;
-              return (
-                <button
-                  key={strat}
-                  onClick={() => setSelectedStrategy(strat)}
-                  className={`flex flex-col items-center justify-center rounded-lg border p-3 text-center transition-all ${
-                    isSelected
-                      ? 'border-primary bg-primary/10 text-primary font-medium shadow-sm'
-                      : 'hover:bg-muted/50 text-foreground'
-                  }`}
-                >
-                  <div className="capitalize text-sm">{strat.replace('-', ' ')}</div>
-                  <span className="text-[10px] text-muted-foreground mt-1">
-                    {strat === 'blue-green' ? 'Zero Downtime' : strat === 'canary' ? '10% Traffic Gate' : 'Sequential Rollout'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Card>
+  return (
+    <div className="mt-4 space-y-3 border-t pt-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-foreground">{d.version}</span>
+        <Tag color={STATUS_COLOR[d.status] ?? 'default'}>{label(d.status)}</Tag>
+        <span className="text-muted-foreground">{d.status_detail}</span>
       </div>
 
-      {/* 3. Action Bar: Approval & Execution Controls */}
-      <Card className="p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-            <CheckCircle2 className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold">Human Authorization Active</div>
-            <div className="text-xs text-muted-foreground">
-              Approved by <span className="font-mono text-foreground">admin@example.com</span> · Token bound to Plan SHA-256
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setActiveTab('history')}
-            className="text-amber-500 border-amber-500/40 hover:bg-amber-500/10"
-          >
-            <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-            Authorized Rollback
-          </Button>
-
-          <Button
-            size="sm"
-            onClick={() => {
-              setIsDeploying(true);
-              setTimeout(() => {
-                setIsDeploying(false);
-              }, 1200);
-            }}
-            disabled={isDeploying}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white"
-          >
-            {isDeploying ? (
-              <>
-                <Spinner className="mr-1.5 h-3.5 w-3.5" />
-                Deploying...
-              </>
-            ) : (
-              <>
-                <Rocket className="mr-1.5 h-3.5 w-3.5" />
-                Execute Deployment
-              </>
-            )}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">Health</span>
+          <Button size="small" icon={<Activity className="h-3 w-3" />} loading={health.isPending} onClick={() => health.mutate(d.deployment_id)}>
+            Check now
           </Button>
         </div>
-      </Card>
-
-      {/* 4. Tab Navigation for Plan, Health, Logs, History */}
-      <div className="flex border-b text-sm">
-        <button
-          onClick={() => setActiveTab('plan')}
-          className={`flex items-center gap-2 px-4 py-2.5 font-medium border-b-2 transition-colors ${
-            activeTab === 'plan' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Server className="h-4 w-4" />
-          Deployment Plan & Steps
-        </button>
-        <button
-          onClick={() => setActiveTab('health')}
-          className={`flex items-center gap-2 px-4 py-2.5 font-medium border-b-2 transition-colors ${
-            activeTab === 'health' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Activity className="h-4 w-4" />
-          Live Health Monitoring
-        </button>
-        <button
-          onClick={() => setActiveTab('logs')}
-          className={`flex items-center gap-2 px-4 py-2.5 font-medium border-b-2 transition-colors ${
-            activeTab === 'logs' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Terminal className="h-4 w-4" />
-          Execution Logs
-        </button>
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`flex items-center gap-2 px-4 py-2.5 font-medium border-b-2 transition-colors ${
-            activeTab === 'history' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Clock className="h-4 w-4" />
-          Deployment History
-        </button>
+        {health.isError && <Alert type="error" showIcon message={describeError(health.error).message} />}
+        <Table
+          size="small"
+          rowKey="check_id"
+          pagination={false}
+          dataSource={checks}
+          locale={{ emptyText: 'No health checks recorded. Press Check now.' }}
+          columns={[
+            { title: 'Check', dataIndex: 'check_type', render: label },
+            { title: 'Target', dataIndex: 'target', render: (t: string) => <span className="font-mono">{t}</span> },
+            { title: 'Status', dataIndex: 'status', render: (s: string) => <Tag color={STATUS_COLOR[s] ?? 'default'}>{label(s)}</Tag> },
+            { title: 'Detail', dataIndex: 'detail' },
+            { title: 'Latency', dataIndex: 'latency_ms', render: (ms: number) => `${ms.toFixed(1)} ms` },
+          ]}
+        />
       </div>
 
-      {/* Tab 1: Deployment Plan */}
-      {activeTab === 'plan' && (
-        <Card className="p-5 space-y-4">
-          <CardHeader title="Phased Deployment Execution Steps" className="p-0 pb-2" />
-          <div className="space-y-3">
-            {steps.map((s) => (
-              <div key={s.order} className="flex items-center justify-between rounded-lg border p-3 bg-card/60">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary font-semibold text-xs">
-                    {s.order}
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium">{s.name}</div>
-                    <div className="text-xs text-muted-foreground font-mono">{s.target}</div>
-                  </div>
-                </div>
-                <Badge tone="success">
-                  Ready · Verified
-                </Badge>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
+      <div className="space-y-1">
+        <div className="font-semibold">Logs</div>
+        <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded border bg-slate-950 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100">
+          {d.logs.length ? d.logs.join('\n') : 'No log lines recorded.'}
+        </pre>
+      </div>
 
-      {/* Tab 2: Health Monitoring */}
-      {activeTab === 'health' && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {healthChecks.map((hc, idx) => (
-            <Card key={idx} className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{hc.type}</span>
-                <Badge tone="success">
-                  {hc.status}
-                </Badge>
-              </div>
-              <div className="text-sm font-medium">{hc.detail}</div>
-              <div className="flex items-center justify-between text-xs text-muted-foreground font-mono pt-1 border-t">
-                <span>{hc.target}</span>
-                <span>Latency: {hc.latency}</span>
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {/* Tab 3: Execution Logs */}
-      {activeTab === 'logs' && (
-        <Card className="p-4 bg-black/95 text-emerald-400 font-mono text-xs rounded-lg border border-border/80 space-y-1 overflow-x-auto">
-          {logs.map((logLine, index) => (
-            <div key={index} className="leading-relaxed">
-              {logLine}
-            </div>
-          ))}
-        </Card>
-      )}
-
-      {/* Tab 4: History */}
-      {activeTab === 'history' && (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3">Version</th>
-                <th className="px-4 py-3">Environment</th>
-                <th className="px-4 py-3">Strategy</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Deployed By</th>
-                <th className="px-4 py-3">Time</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {history.map((h) => (
-                <tr key={h.id} className="hover:bg-muted/30">
-                  <td className="px-4 py-3 font-mono font-medium">{h.version}</td>
-                  <td className="px-4 py-3 capitalize">{h.env}</td>
-                  <td className="px-4 py-3 capitalize">{h.strategy.replace('-', ' ')}</td>
-                  <td className="px-4 py-3">
-                    <Badge tone={h.status === 'healthy' ? 'success' : 'warning'}>
-                      {h.status}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{h.author}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{h.time}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+      {d.rollback ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={`Rolled back to ${d.rollback.previous_version} by ${d.rollback.approved_by}`}
+          description={`${d.rollback.trigger_reason}${d.rollback.detail ? ` · ${d.rollback.detail}` : ''}`}
+        />
+      ) : (
+        canRollBack && (
+          <Space wrap>
+            <Input size="small" style={{ width: 280 }} placeholder="Why roll back? (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button
+              size="small"
+              danger
+              icon={<RotateCcw className="h-3 w-3" />}
+              disabled={!reason.trim()}
+              loading={rollback.isPending}
+              onClick={() => rollback.mutate({ id: d.deployment_id, reason: reason.trim() })}
+            >
+              Roll back to {d.previous_version}
+            </Button>
+            {rollback.isError && <span className="text-rose-500">{describeError(rollback.error).message}</span>}
+          </Space>
+        )
       )}
     </div>
   );

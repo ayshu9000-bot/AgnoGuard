@@ -42,6 +42,7 @@ def test_checks_start_by_themselves_in_order(client, monkeypatch, perf_target):
     from app.testing import service as testing
 
     monkeypatch.setattr(settings, "auto_run_checks", True)
+    monkeypatch.setattr(settings, "auto_agent_workflow", False)  # this file tests the fixed-adapter autorun, not the agent workflow
     monkeypatch.setattr(settings, "auto_security_scan", False)  # the source scan has its own tests (test_security_adapter.py)
     monkeypatch.setattr(testing, "AUTO_OPTIONS", {"api": {"maxSeconds": 15, "seed": 7}, "performance": {}})  # shorter API run
     pid = _register(client, "ui,api,performance,security")

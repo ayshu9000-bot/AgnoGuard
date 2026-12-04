@@ -13,6 +13,7 @@ import json
 import uuid
 from typing import Any
 
+from ..config import settings
 from .schemas import (
     DeploymentEnvironment,
     DeploymentPlan,
@@ -174,7 +175,7 @@ class DeploymentPlanningAgent:
                 order=4,
                 name="Post-Deployment Health & Startup Verification",
                 action="verify_health_probes",
-                target=f"http://127.0.0.1:{main_port}",
+                target=f"http://{settings.deployment_host}:{main_port}",
                 timeout_seconds=60,
                 rollback_action="execute_instant_traffic_rollback",
             ),

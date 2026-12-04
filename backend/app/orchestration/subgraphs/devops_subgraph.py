@@ -20,6 +20,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from ...config import settings
+from ...products.source_check import source_type_of
 from ...testing import evidence
 from ...testing.adapters.base import RunContext
 from ...testing.adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
@@ -158,11 +159,13 @@ def devops_execute_node(state: EngineeringState) -> dict[str, Any]:
     new_findings: list[FindingRecord] = []
     new_provenance: dict[str, EvidenceProvenanceRecord] = {}
     
-    sandbox_ready = sandbox is not None and sandbox.status == "ready"
-    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else "http://127.0.0.1:8000"
+    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else ""
+    sandbox_ready = sandbox is not None and sandbox.status in ("ready", "running") and bool(target_url)
     
     dockerfiles = meta.get("devops_dockerfiles", [])
+    app_profile = dict(state.get("application_profile") or {})
     discovery_dict = {
+        **app_profile,
         "containerFiles": dockerfiles,
     }
     
@@ -182,6 +185,7 @@ def devops_execute_node(state: EngineeringState) -> dict[str, Any]:
         discovery=discovery_dict,
         should_cancel=lambda: False,
         product_id=product_id,
+        source_type=source_type_of(product_id),
         target_kind="sandbox" if sandbox_ready else "live",
     )
 

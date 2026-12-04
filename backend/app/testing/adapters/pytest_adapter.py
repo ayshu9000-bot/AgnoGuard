@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from ...products.source_check import source_label
 from .. import evidence
 from .base import AdapterOutcome, ResultData, RunContext, run_process, tool_env, venv_executable
 
@@ -45,7 +46,9 @@ class PytestAdapter:
                 results=[ResultData("Test Discovery", "blocked", description="Product source directory is missing")],
             )
 
-        # Check if tests exist in product repository
+        # Check if tests exist in product source (treat uploaded files differently from git repositories)
+        label = source_label(ctx.source_type)
+
         test_paths = [p for p in (root / "tests", root / "test") if p.is_dir()]
         test_files = list(root.glob("**/test_*.py")) + list(root.glob("**/*_test.py"))
         
@@ -55,8 +58,8 @@ class PytestAdapter:
         if not test_paths and not filtered_files:
             return outcome(
                 "completed",
-                "No application tests found in repository",
-                results=[ResultData("Application Tests", "skipped", description="No test files or directories detected")],
+                f"No application tests found in the {label}",
+                results=[ResultData("Application Tests", "skipped", description=f"No Python test files or directories detected in the {label}")],
                 summary={"tests_detected": 0},
             )
 
@@ -84,10 +87,12 @@ class PytestAdapter:
         env.pop("DOCKER_CERT_PATH", None)
         env.pop("DOCKER_TLS_VERIFY", None)
         
+        log_path = ctx.work_dir / "pytest.log"
         proc = run_process(
             cmd,
             cwd=root,
-            timeout=60,  # Enforce 60s hard timeout
+            log_path=log_path,
+            timeout_s=60,  # Enforce 60s hard timeout
             env=env,
             should_cancel=ctx.should_cancel,
         )
@@ -95,14 +100,14 @@ class PytestAdapter:
         results: list[ResultData] = []
         artifacts: list[dict[str, Any]] = []
 
-        # Store test execution stdout/stderr evidence
-        log_text = f"STDOUT:\n{proc.stdout}\n\nSTDERR:\n{proc.stderr}"
+        # Store test execution output evidence
+        log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
         log_art = evidence.store_text(ctx.run_id, "pytest.log", log_text, "log", "Pytest output", secrets=ctx.secrets)
         if log_art:
             artifacts.append(log_art)
 
-        if proc.timeout:
-            results.append(ResultData("Application Tests", "error", error="Pytest execution timed out after 120s"))
+        if proc.timed_out:
+            results.append(ResultData("Application Tests", "error", error="Pytest execution timed out after 60s"))
             return outcome("error", "Test execution timed out", results=results, artifacts=artifacts)
 
         # Parse JUnit XML if produced
@@ -163,7 +168,7 @@ class PytestAdapter:
                 name="Application Tests",
                 status=status,
                 description=f"Process exited with code {proc.exit_code}",
-                error=proc.stderr if status == "failed" else None,
+                error=log_text[-500:] if status == "failed" else None,
             ))
 
         passed = sum(1 for r in results if r.status == "passed")

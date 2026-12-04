@@ -6,6 +6,7 @@ Supports self-hostable open-weight models (Ollama, vLLM) and hosted APIs (Anthro
 import os
 from typing import Any
 
+from app import ai_settings
 from app.config import settings
 from .model_provider import (
     AnthropicProvider,
@@ -37,7 +38,7 @@ OPEN_WEIGHT_MODELS = {
     },
 }
 
-SUPPORTED_PROVIDERS = ["ollama", "vllm", "openrouter", "anthropic", "mock"]
+SUPPORTED_PROVIDERS = ["ollama", "vllm", "openrouter", "google", "openai", "anthropic", "mock"]
 
 
 def get_model_provider(
@@ -46,15 +47,13 @@ def get_model_provider(
     canned_replies: dict[str, str] | None = None,
 ) -> ModelProvider:
     """Factory resolving the active ModelProvider based on environment, settings, or test overrides."""
-    provider = (provider_override or os.environ.get("AGNOGUARD_INTELLIGENCE_PROVIDER") or settings.ai_provider or "mock").lower()
+    provider = (provider_override or os.environ.get("AGNOGUARD_INTELLIGENCE_PROVIDER") or settings.ai_provider or "mock").strip().lower()
     
     # If explicitly mock or in isolated tests without API keys
     if provider == "mock":
         return MockModelProvider(canned_replies=canned_replies)
 
     if provider == "ollama" and settings.ai_api_key and settings.ai_api_key.get_secret_value().strip():
-        from app import ai_settings  # noqa: PLC0415
-
         return OpenRouterProvider(
             api_key=settings.ai_api_key.get_secret_value().strip(),
             model=model_override or ai_settings.get_model(),
@@ -74,16 +73,29 @@ def get_model_provider(
 
     key = settings.ai_api_key.get_secret_value().strip() if settings.ai_api_key else ""
     if not key:
-        # Fallback to mock if API key is not configured
-        return MockModelProvider(canned_replies=canned_replies)
+        # Never pretend: without a key every call fails with the reason, and the run shows it.
+        # Canned replies only when the mock provider is asked for by name (tests, evaluation).
+        return NotConfiguredProvider(provider)
 
     if provider == "anthropic":
         model = model_override or settings.ai_model or "claude-sonnet-4-5"
         return AnthropicProvider(api_key=key, model=model)
 
-    if provider == "openrouter":
-        model = model_override or settings.ai_model or "anthropic/claude-sonnet-4.5"
-        return OpenRouterProvider(api_key=key, model=model)
+    model = model_override or ai_settings.get_model()
+    return OpenRouterProvider(
+        api_key=key,
+        model=model,
+        url=ai_settings.chat_url(provider),
+        label=provider,
+    )
 
-    # Fallback default
-    return MockModelProvider(canned_replies=canned_replies)
+
+class NotConfiguredProvider(ModelProvider):
+    """Stands in when no model can be reached: every call fails with the reason instead of a made-up reply."""
+
+    def __init__(self, provider: str, reason: str | None = None):
+        self.provider = provider
+        self.reason = reason or f"No AI key is set for {provider}. Add AGNOGUARD_AI_API_KEY to backend/.env and restart the backend."
+
+    def complete(self, prompt: str, system: str | None = None, max_tokens: int = 1500, temperature: float = 0.0, timeout_s: float = 60.0):
+        raise RuntimeError(self.reason)

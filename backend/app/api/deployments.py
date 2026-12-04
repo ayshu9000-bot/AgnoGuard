@@ -1,7 +1,7 @@
 """Controlled Release & Deployment Operations API for AgnoGuard."""
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -25,6 +25,7 @@ from ..deployments.schemas import (
 from ..governance.passport import ReleasePassport, verify_release_passport
 from ..models import Assessment, Deployment, Product
 from ..security import User, current_user
+from .products import get_owned
 
 router = APIRouter(prefix="/deployments", tags=["deployments"])
 
@@ -47,7 +48,8 @@ class ApproveDeploymentPayload(BaseModel):
 
 class ExecuteDeploymentRequest(BaseModel):
     plan: DeploymentPlan
-    passport: ReleasePassport
+    # Omit to use the passport stored with the plan's assessment (what the UI does).
+    passport: ReleasePassport | None = None
     approval: DeploymentApprovalRecord
     current_version: str | None = None
 
@@ -55,6 +57,17 @@ class ExecuteDeploymentRequest(BaseModel):
 class ExecuteRollbackRequest(BaseModel):
     reason: str = "Operator initiated rollback"
     authorized: bool = True
+
+
+def _stored_passport(db: Session, assessment_id: str) -> dict[str, Any] | None:
+    assessment = db.get(Assessment, assessment_id)
+    return (assessment.workflow_state or {}).get("metadata", {}).get("release_passport") if assessment else None
+
+
+@router.get("/options")
+def deployment_options(_: User = Depends(current_user)) -> dict[str, list[str]]:
+    """The environments and strategies a deployment can use (the UI offers exactly these)."""
+    return {"environments": list(get_args(DeploymentEnvironment)), "strategies": list(get_args(DeploymentStrategy))}
 
 
 @router.post("/plan", response_model=DeploymentPlan)
@@ -68,9 +81,7 @@ def generate_deployment_plan(
     if not assessment:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Assessment '{req.assessment_id}' not found.")
 
-    product = db.get(Product, assessment.product_id)
-    if not product:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Product '{assessment.product_id}' not found.")
+    product = get_owned(db, assessment.product_id, user)
 
     # Retrieve Release Passport from assessment metadata
     passport_data = (assessment.workflow_state or {}).get("metadata", {}).get("release_passport")
@@ -117,10 +128,17 @@ def execute_deployment(
     user: User = Depends(current_user),
 ) -> DeploymentRecord:
     """Executes an approved deployment plan with strict pre-deployment validation."""
+    get_owned(db, req.plan.product_id, user)
+    passport = req.passport
+    if passport is None:
+        stored = _stored_passport(db, req.plan.assessment_id)
+        if not stored:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "This assessment has no Release Passport. Complete release governance first.")
+        passport = ReleasePassport.model_validate(stored)
     try:
         record = execution_service.execute_deployment(
             plan=req.plan,
-            passport=req.passport,
+            passport=passport,
             approval=req.approval,
             current_version=req.current_version,
         )
@@ -131,7 +149,7 @@ def execute_deployment(
             product_id=record.product_id,
             assessment_id=record.assessment_id,
             plan_id=record.plan_id,
-            passport_id=req.passport.passport_id,
+            passport_id=passport.passport_id,
             environment=record.environment,
             strategy=record.strategy,
             status=record.status,
@@ -168,7 +186,7 @@ def get_deployment(
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Deployment '{deployment_id}' not found.")
 
-    product = db.get(Product, d.product_id)
+    product = get_owned(db, d.product_id, user)
     p_name = product.name if product else d.product_id
 
     return DeploymentRecord(
@@ -202,7 +220,7 @@ def list_product_deployments(
     user: User = Depends(current_user),
 ) -> list[DeploymentRecord]:
     """Retrieves deployment history for a product."""
-    product = db.get(Product, product_id)
+    product = get_owned(db, product_id, user)
     p_name = product.name if product else product_id
 
     rows = db.scalars(
@@ -247,6 +265,7 @@ def trigger_rollback(
     d = db.get(Deployment, deployment_id)
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Deployment '{deployment_id}' not found.")
+    get_owned(db, d.product_id, user)
 
     if not req.authorized:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Rollback requires explicit human authorization.")
@@ -280,8 +299,11 @@ def get_deployment_live_health(
     d = db.get(Deployment, deployment_id)
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Deployment '{deployment_id}' not found.")
+    get_owned(db, d.product_id, user)
 
-    target_url = f"http://127.0.0.1:{d.port or 8000}"
+    from ..config import settings
+
+    target_url = f"http://{settings.deployment_host}:{d.port or settings.default_app_port}"
     h_http = health_monitor.check_http_endpoint(target_url)
     h_cnt = health_monitor.check_container_health(d.container_id)
     h_sys = health_monitor.check_system_metrics()

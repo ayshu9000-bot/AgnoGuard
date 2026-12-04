@@ -16,10 +16,9 @@ from typing import Any
 
 import yaml
 
-SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next", ".nuxt",
-    "target", "vendor", ".idea", ".vscode", "coverage", ".pytest_cache", ".mypy_cache", ".tox", "bin", "obj",
-}
+from ..config import settings
+
+SKIP_DIRS = frozenset(settings.exclude_dirs)  # AGNOGUARD_EXCLUDE_DIRS
 MAX_SCAN_FILES = 50_000
 MAX_READ_BYTES = 2 * 1024 * 1024
 
@@ -37,6 +36,9 @@ NPM_FRAMEWORKS = {
     "@sveltejs/kit": ("SvelteKit", "fullstack"), "vite": ("Vite", "tooling"), "express": ("Express", "backend"),
     "@nestjs/core": ("NestJS", "backend"), "fastify": ("Fastify", "backend"), "koa": ("Koa", "backend"),
     "@remix-run/react": ("Remix", "fullstack"),
+    "react-native": ("React Native", "mobile"), "expo": ("Expo", "mobile"),
+    "@capacitor/core": ("Capacitor", "mobile"), "@ionic/react": ("Ionic", "frontend"),
+    "@ionic/vue": ("Ionic", "frontend"), "@ionic/angular": ("Ionic", "frontend"),
 }
 PY_FRAMEWORKS = {
     "fastapi": ("FastAPI", "backend"), "flask": ("Flask", "backend"), "django": ("Django", "backend"),
@@ -133,6 +135,39 @@ def _env_vars(files: list[Path]) -> list[str]:
             for m in _ENV_READ.finditer(_read_text(f) or ""):
                 found.add(next(g for g in m.groups() if g))
     return sorted(found - _ENV_IGNORE)[:50]
+
+
+_WEB_DIR = re.compile(r"""webDir\s*[:=]\s*['"]([^'"]+)['"]""")
+_CAPACITOR_CONFIGS = ("capacitor.config.ts", "capacitor.config.js", "capacitor.config.json")
+
+
+def _hybrid(files: list[Path], root: Path, frameworks: dict[str, str]) -> dict[str, Any] | None:
+    """A web app packed as a mobile app (Capacitor / Ionic): it has a web part and native projects.
+
+    Read from the project's own files, so each part can be built and tested the way it is made.
+    """
+    configs = [f for f in files if f.name in _CAPACITOR_CONFIGS]
+    if not configs and "Capacitor" not in frameworks:
+        return None
+    project = configs[0].parent if configs else root
+    web_dir = None
+    if configs:
+        match = _WEB_DIR.search(_read_text(configs[0]) or "")
+        web_dir = match.group(1) if match else None
+    scripts: dict[str, Any] = {}
+    try:
+        scripts = json.loads(_read_text(project / "package.json") or "{}").get("scripts", {})
+    except json.JSONDecodeError:
+        pass
+    inside = lambda f, folder: folder in f.relative_to(project).parts[:-1] if project in f.parents else False  # noqa: E731
+    return {
+        "framework": "Capacitor" if "Capacitor" in frameworks else "Ionic",
+        "projectDir": project.relative_to(root).as_posix() or ".",
+        "webDir": web_dir,
+        "webBuildCommand": "npm run build" if "build" in scripts else None,
+        "hasAndroid": any(f.name in ("gradlew", "build.gradle", "build.gradle.kts") and inside(f, "android") for f in files),
+        "hasIos": any(f.name in ("project.pbxproj", "Podfile") and inside(f, "ios") for f in files),
+    }
 
 
 def analyze(root: Path) -> dict[str, Any]:
@@ -255,6 +290,22 @@ def analyze(root: Path) -> dict[str, Any]:
             for line in (_read_text(f) or "").splitlines():
                 if line.startswith("web:"):
                     start.append({"command": line[4:].strip()[:200], "source": "Procfile"})
+        elif name == "pubspec.yaml":
+            package_managers.add("pub")
+            text = _read_text(f) or ""
+            if "flutter" in text:
+                frameworks["Flutter"] = "mobile"
+        elif name == "AndroidManifest.xml":
+            frameworks.setdefault("Android", "mobile")
+        elif name in ("build.gradle", "build.gradle.kts"):
+            text = _read_text(f) or ""
+            if "com.android.application" in text or "org.jetbrains.kotlin.android" in text:
+                frameworks.setdefault("Android", "mobile")
+        elif name == "Podfile":
+            package_managers.add("cocoapods")
+            frameworks.setdefault("iOS", "mobile")
+        elif name == "Info.plist" and ("Payload" in rel(f) or any(p.name.endswith(".xcodeproj") for p in root.iterdir())):
+            frameworks.setdefault("iOS", "mobile")
 
     # Plain PHP sites (no framework): pages served by a PHP web server.
     if not {"Laravel", "Symfony"} & set(frameworks) and any(f.name == "index.php" for f in files):
@@ -278,15 +329,29 @@ def analyze(root: Path) -> dict[str, Any]:
 
     test_configs = []
     for f in files:
+        rpath = rel(f)
+        if ".maestro/" in rpath and f.suffix.lower() in (".yaml", ".yml"):
+            test_configs.append({"tool": "Maestro", "path": rpath})
+            continue
+        if f.name.startswith(".detoxrc"):
+            test_configs.append({"tool": "Detox", "path": rpath})
+            continue
         for stem, tool in TEST_FILES.items():
             if f.name.startswith(stem):
-                test_configs.append({"tool": tool, "path": rel(f)})
+                test_configs.append({"tool": tool, "path": rpath})
                 break
     test_configs = test_configs[:20]
 
     kinds = set(frameworks.values())
     has_html = any(f.name == "index.html" for f in files)
-    if "desktop" in kinds and not kinds & {"frontend", "backend", "fullstack"}:
+    is_mobile_binary = (root / "AndroidManifest.xml").is_file() or (root / "BundleConfig.pb").is_file() or (root / "Payload").is_dir()
+    if is_mobile_binary:
+        app_type = "mobile-artifact"
+    elif "mobile" in kinds and not kinds & {"backend", "fullstack"}:
+        app_type = "mobile-app"
+    elif "mobile" in kinds and "backend" in kinds:
+        app_type = "mobile-app"
+    elif "desktop" in kinds and not kinds & {"frontend", "backend", "fullstack"}:
         app_type = "desktop"
     elif ("frontend" in kinds and "backend" in kinds) or "fullstack" in kinds or ("backend" in kinds and has_html):
         # A backend that ships HTML pages (e.g. Flask/Django templates) serves a UI too.
@@ -300,6 +365,34 @@ def analyze(root: Path) -> dict[str, Any]:
     else:
         app_type = "unknown"
 
+    has_frontend = bool(
+        is_mobile_binary
+        or "frontend" in kinds
+        or "mobile" in kinds
+        or "fullstack" in kinds
+        or "desktop" in kinds
+        or has_html
+    )
+    has_backend = bool(("backend" in kinds or "fullstack" in kinds) and not is_mobile_binary)
+    if has_frontend and has_backend:
+        arch_scope = "full-stack"
+    elif has_frontend:
+        arch_scope = "frontend-only"
+    elif has_backend:
+        arch_scope = "backend-only"
+    else:
+        arch_scope = "unknown"
+
+    folder_entries: set[str] = set()
+    for f in files[:500]:
+        r = rel(f)
+        parts = r.split("/")
+        for depth in range(1, len(parts)):
+            folder_entries.add("/".join(parts[:depth]) + "/")
+        if len(parts) <= 3:
+            folder_entries.add(r)
+    folder_tree = sorted(folder_entries, key=lambda s: (s.count("/"), not s.endswith("/"), s))[:200]
+
     return {
         "analyzedAt": datetime.now(UTC).isoformat(),
         "fileCount": len(files),
@@ -308,6 +401,9 @@ def analyze(root: Path) -> dict[str, Any]:
         "languages": languages,
         "frameworks": sorted(frameworks),
         "applicationType": app_type,
+        "hasFrontend": has_frontend,
+        "hasBackend": has_backend,
+        "architectureScope": arch_scope,
         "packageManagers": sorted(package_managers),
         "dependencyCounts": {k: len(v) for k, v in dependencies.items()},
         "dependencies": dependencies,
@@ -316,6 +412,8 @@ def analyze(root: Path) -> dict[str, Any]:
         "runtimeApiSpec": runtime_spec,
         "testConfigs": test_configs,
         "containerFiles": container_files,
+        "hybrid": _hybrid(files, root, frameworks),
         "envVars": env_vars,
+        "folderTree": folder_tree,
         "runnable": {"status": "blocked", "reason": "Sandbox not set up"},
     }

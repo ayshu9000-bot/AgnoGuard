@@ -66,9 +66,3 @@ class BaseStorageProvider(ABC):
     ) -> list[EvidenceMetadata]:
         """Queries stored artifacts filtered by tenant and assessment."""
         pass
-
-
-def compute_sha256(data: bytes | str) -> str:
-    """Computes deterministic SHA-256 digest."""
-    b = data.encode("utf-8") if isinstance(data, str) else data
-    return hashlib.sha256(b).hexdigest()

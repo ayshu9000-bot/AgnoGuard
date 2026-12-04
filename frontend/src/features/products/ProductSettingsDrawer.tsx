@@ -11,7 +11,7 @@ interface ProductSettingsDrawerProps {
   onClose: () => void;
 }
 
-type Scope = 'app' | 'test';
+type Scope = 'app' | 'test' | 'login';
 
 export function ProductSettingsDrawer({ productId, open, onClose }: ProductSettingsDrawerProps) {
   const isAdmin = useRole() === 'admin';
@@ -30,7 +30,7 @@ export function ProductSettingsDrawer({ productId, open, onClose }: ProductSetti
     <Drawer
       open={open}
       onClose={onClose}
-      width={480}
+      size={480}
       title={
         <Space size="small">
           <Settings2 className="h-4 w-4 text-primary" />
@@ -45,9 +45,15 @@ export function ProductSettingsDrawer({ productId, open, onClose }: ProductSetti
           onChange={setScope}
           options={[
             { value: 'app', label: 'App Environment Variables' },
-            { value: 'test', label: 'Test Authentication Headers' },
+            { value: 'test', label: 'Test Headers' },
+            { value: 'login', label: 'Test Login' },
           ]}
         />
+
+        {scope === 'login' ? (
+          <TestLoginForm productId={productId} canEdit={isAdmin} />
+        ) : (
+        <>
 
         <Typography.Paragraph type="secondary" className="text-xs">
           {scope === 'app'
@@ -124,8 +130,112 @@ export function ProductSettingsDrawer({ productId, open, onClose }: ProductSetti
             />
           </div>
         )}
+        </>
+        )}
       </div>
     </Drawer>
+  );
+}
+
+/** The account UI tests sign in with: web (browser) and mobile (Maestro). Fields come from the backend. */
+function TestLoginForm({ productId, canEdit }: { productId: string; canEdit: boolean }) {
+  const query = useProductSettings(productId);
+  const put = usePutSetting(productId);
+  const remove = useDeleteSetting(productId);
+  const fields = query.data?.loginFields ?? [];
+  const saved = new Map((query.data?.items ?? []).filter((s) => s.scope === 'login').map((s) => [s.name, s]));
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const main = fields.filter((f) => ['username', 'password', 'login_path'].includes(f.name));
+  const advanced = fields.filter((f) => !main.includes(f));
+  const ready = saved.has('username') && saved.has('password');
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    setBusy(true);
+    try {
+      for (const f of fields) {
+        if (!(f.name in draft)) continue;
+        const value = draft[f.name].trim();
+        if (value) await put.mutateAsync({ scope: 'login', name: f.name, value, secret: f.name === 'password' });
+        else if (saved.has(f.name)) await remove.mutateAsync({ scope: 'login', name: f.name });
+      }
+      setDraft({});
+    } catch (ex) {
+      setErr(describeError(ex).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = (f: { name: string; description: string }) => {
+    const s = saved.get(f.name);
+    const isPw = f.name === 'password';
+    return (
+      <label key={f.name} className="block space-y-1">
+        <span className="font-medium text-foreground">{f.name.replace(/_/g, ' ')}</span>
+        <Input
+          size="small"
+          type={isPw ? 'password' : 'text'}
+          disabled={!canEdit}
+          value={draft[f.name] ?? (isPw ? '' : s?.value ?? '')}
+          placeholder={isPw && s ? `Saved (${s.hint ?? '••••'}). Type to replace.` : f.description}
+          onChange={(e) => setDraft((d) => ({ ...d, [f.name]: e.target.value }))}
+          className="font-mono"
+        />
+      </label>
+    );
+  };
+
+  return (
+    <form onSubmit={(e) => void save(e)} className="space-y-3 text-xs">
+      <Alert
+        type={ready ? 'success' : 'info'}
+        showIcon
+        message={ready ? 'Test login is set' : 'No test login yet'}
+        description={
+          ready
+            ? 'UI tests sign in with this account first: in the browser for web apps, on the emulator for mobile apps. If signing in fails, the run says so.'
+            : 'When the app asks users to sign in, add a test account here so the tests can reach the pages behind the login.'
+        }
+      />
+      {err && <Alert type="error" showIcon message={err} />}
+      {main.map(field)}
+      {advanced.length > 0 && (
+        <div>
+          <button type="button" className="text-primary hover:underline" onClick={() => setShowAdvanced((v) => !v)}>
+            {showAdvanced ? 'Hide' : 'Show'} optional settings (field selectors, success text)
+          </button>
+          {showAdvanced && <div className="mt-2 space-y-3">{advanced.map(field)}</div>}
+        </div>
+      )}
+      {canEdit && (
+        <div className="flex justify-end gap-2">
+          {ready && (
+            <Button
+              size="small"
+              danger
+              loading={busy}
+              onClick={() => {
+                setBusy(true);
+                Promise.all([...saved.keys()].map((name) => remove.mutateAsync({ scope: 'login', name })))
+                  .catch((ex) => setErr(describeError(ex).message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Remove login
+            </Button>
+          )}
+          <Button type="primary" size="small" htmlType="submit" loading={busy} disabled={Object.keys(draft).length === 0}>
+            Save login
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }
 

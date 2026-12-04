@@ -16,10 +16,6 @@ import httpx
 
 from . import ai_settings
 
-PROVIDER_URLS = {
-    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
-    "anthropic": "https://api.anthropic.com/v1/chat/completions",  # Anthropic's OpenAI-compatible endpoint
-}
 PROVIDER_URL: str | None = None  # tests point this at a scripted model
 ALLOWED_FIELDS = {"messages", "tools", "tool_choice", "temperature", "max_tokens", "max_completion_tokens", "parallel_tool_calls", "response_format", "stop", "top_p"}
 MAX_TOKENS = 4096
@@ -88,11 +84,13 @@ def complete(token: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         clean["max_tokens"] = MAX_TOKENS
     provider = ai_settings.get_provider()
     try:
-        url = PROVIDER_URL or (ai_settings.chat_url("ollama") if provider == "ollama" else PROVIDER_URLS.get(provider, PROVIDER_URLS["openrouter"]))
-    except RuntimeError as exc:  # an address that isn't https: the key is not sent
+        # The same address and headers the assistant uses. An unsupported provider or a non-https address is
+        # refused here, so the key is never sent to a guessed or insecure place.
+        url = PROVIDER_URL or ai_settings.chat_url(provider)
+    except RuntimeError as exc:
         raise ProxyError(503, str(exc)) from exc
     try:
-        r = httpx.post(url, json=clean, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, timeout=TIMEOUT_S)
+        r = httpx.post(url, json=clean, headers=ai_settings.chat_headers(provider, key), timeout=TIMEOUT_S)
     except httpx.HTTPError as exc:
         raise ProxyError(502, f"Couldn't reach the AI provider: {type(exc).__name__}") from exc
     try:

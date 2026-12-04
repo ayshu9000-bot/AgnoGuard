@@ -13,9 +13,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import BACKEND_DIR
 from ..db import SessionLocal, get_db
 from ..models import AuditLog, AgentWorkflowRun, ExecutionEvent, TestRun
 from ..security import User, current_user
+from ..testing.redact import redact
 
 router = APIRouter(prefix="/system", tags=["system-logs"])
 
@@ -267,3 +269,20 @@ def system_events_recent(
 
     items.sort(key=lambda e: e.get("ts", ""), reverse=True)
     return {"items": items[:limit]}
+
+
+@router.get("/process-logs")
+def get_process_logs(
+    target: str = Query("backend", pattern="^(backend|frontend)$"),
+    lines: int = Query(120, ge=10, le=500),
+    _: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return separate tail logs for backend/backend.log or frontend/frontend.log."""
+    path = (BACKEND_DIR / "backend.log") if target == "backend" else (BACKEND_DIR.parent / "frontend" / "frontend.log")
+    if not path.is_file():
+        return {"target": target, "exists": False, "content": f"No {target}.log file found yet."}
+    try:
+        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+        return {"target": target, "exists": True, "content": redact("\n".join(raw_lines), limit=20000)}
+    except OSError as exc:
+        return {"target": target, "exists": False, "content": f"Unable to read {target}.log: {exc}"}

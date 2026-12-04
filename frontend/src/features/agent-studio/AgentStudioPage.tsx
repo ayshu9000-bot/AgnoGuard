@@ -24,11 +24,13 @@ function parseMode(requested: string | null): Mode {
 
 export function AgentStudioPage() {
   const [params, setParams] = useSearchParams();
-  const mode = parseMode(params.get('tab'));
+  // `mode` is what the Live links (Workflow panel, Live view) write; `tab` is what the tabs write.
+  const mode = parseMode(params.get('tab') ?? params.get('mode'));
 
   const setMode = (next: string) => {
     setParams(
       (p) => {
+        p.delete('mode');
         if (next === 'agents') p.delete('tab');
         else p.set('tab', next);
         return p;

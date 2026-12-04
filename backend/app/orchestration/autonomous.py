@@ -150,9 +150,19 @@ def _checks_for_domains(domains: list[str]) -> list[str]:
     return checks or ["security"]
 
 
-def build_execution_plan(db: Session, product: Product, task_prompt: str, user_id: str = "system") -> dict[str, Any]:
+def build_execution_plan(
+    db: Session,
+    product: Product,
+    task_prompt: str,
+    user_id: str = "system",
+    focus_domains: list[str] | None = None,
+) -> dict[str, Any]:
     """Inspect ApplicationProfile + live AgentRegistry to generate a grounded Orchestrator plan."""
     domains, needs_active_approval = _infer_domains(task_prompt, product)
+    if focus_domains:
+        valid = [d.strip().lower() for d in focus_domains if d and d.strip().lower() in ("qa", "security", "devops")]
+        if valid:
+            domains = list(dict.fromkeys(valid))
     registered = {a["id"]: a for a in agent_registry_mod.listing(db)}
     configs = {
         c.agent_id: c
@@ -164,6 +174,7 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
     }
 
     discovery = dict(product.discovery or {})
+    discovery["sourceType"] = product.source_type
     app_profile: dict[str, Any] = {}
     try:
         pdir = product_dir(product.id)
@@ -171,6 +182,7 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
             app_profile = analyze_application(pdir).model_dump()
     except Exception as exc:
         log.debug("analyze_application fallback to discovery: %s", exc)
+    app_profile["sourceType"] = product.source_type
 
     # Ingest architecture knowledge & retrieve persistent project memory context
     project_context = ""
@@ -193,9 +205,10 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
     seen_agents: set[str] = set()
     missing_prereqs: list[str] = []
 
+    is_mobile_pkg = (product.source_type or "").lower() in ("apk", "aab", "ipa")
     if product.status != "ready":
         missing_prereqs.append(f"Product source status is '{product.status}' (must be 'ready').")
-    if ("qa" in domains or needs_active_approval) and not (product.target_url or (product.sandbox and product.sandbox.status == "running")):
+    if ("qa" in domains or needs_active_approval) and not is_mobile_pkg and not (product.target_url or (product.sandbox and product.sandbox.status == "running")):
         missing_prereqs.append("No live target URL or running sandbox; runtime UI/API/DAST checks may be skipped or blocked.")
 
     # Approved tool whitelist to prevent arbitrary shell command executions
@@ -262,23 +275,96 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
             )
         return ok, info
 
-    # Orchestrator always leads
+    # Specialized Intake Inspector + Stack Discovery + Master Orchestrator always lead
+    _add_agent("intake-inspector-agent")
+    _add_agent("stack-discovery-agent")
     _add_agent("orchestrator-agent")
 
     q_lower = task_prompt.lower()
+    is_form_query = any(w in q_lower for w in ("form", "input", "submit", "signup", "login", "checkout", "field"))
+    is_ui_only = any(w in q_lower for w in ("form", "ui", "screen", "button", "page", "flow", "navigation")) and not any(
+        w in q_lower for w in ("performance", "load", "stress", "locust")
+    )
+    is_api_only = any(w in q_lower for w in ("api", "endpoint", "rest", "graphql", "swagger", "openapi")) and not any(
+        w in q_lower for w in ("ui", "form", "screen", "page", "browser")
+    )
+    is_perf_query = any(w in q_lower for w in ("performance", "load", "stress", "latency", "locust", "throughput"))
+
+    focus_goals: list[str] = [task_prompt[:180]] if task_prompt.strip() else []
+    focus_capabilities: list[str] = []
+    if is_ui_only:
+        focus_capabilities = ["ui", "unit_test"]
+    elif is_api_only:
+        focus_capabilities = ["api", "unit_test"]
+    elif is_perf_query:
+        focus_capabilities = ["performance", "api"]
+
+    # Optional AI-assisted tailoring of task titles & reasoning (fast fallback to deterministic rules)
+    ai_tailored: dict[str, dict[str, str]] = {}
+    try:
+        from app import ai_client, ai_settings
+        if ai_settings.get_api_key():
+            plan_sys = (
+                "You tailor AgnoGuard QA/Security task titles to match the user's exact test request. "
+                'Return ONLY compact JSON: {"discoveryTitle": "...", "runtimeTitle": "...", "reasoning": "..."}'
+            )
+            plan_usr = (
+                f"User Request: {task_prompt}\n"
+                f"App Type: {(app_profile or discovery).get('applicationType', 'web')}\n"
+                f"Domains: {', '.join(domains)}"
+            )
+            raw_plan, _ = ai_client.chat(plan_sys, plan_usr, max_tokens=220, timeout_s=8)
+            start_i, end_i = raw_plan.find("{"), raw_plan.rfind("}")
+            if start_i != -1 and end_i > start_i:
+                parsed = json.loads(raw_plan[start_i : end_i + 1])
+                if isinstance(parsed, dict):
+                    ai_tailored["qa"] = {
+                        "discovery": str(parsed.get("discoveryTitle") or "")[:90],
+                        "runtime": str(parsed.get("runtimeTitle") or "")[:90],
+                        "reasoning": str(parsed.get("reasoning") or "")[:200],
+                    }
+    except Exception as exc:
+        log.debug("Deterministic workflow plan fallback: %s", exc)
+
     for dom in domains:
         for tpl in _DOMAIN_TASKS.get(dom, []):
             if tpl["taskId"] == "tsk_sec_dast" and not needs_active_approval:
                 continue
             ok, info = _add_agent(tpl["agentId"])
-            
-            # Context-aware task reasoning
-            task_reason = f"Scheduled for {dom.upper()} verification."
-            if "api" in q_lower and ("api" in tpl["tools"] or "schemathesis" in tpl["tools"]):
+
+            custom_title = tpl["title"]
+            custom_tools = list(tpl["tools"])
+            task_reason = f"Tailored for: {task_prompt[:90]}"
+
+            if tpl["taskId"] == "tsk_qa_discovery":
+                if ai_tailored.get("qa", {}).get("discovery"):
+                    custom_title = ai_tailored["qa"]["discovery"]
+                elif is_form_query:
+                    custom_title = "Discover Application Forms, Routes & Inputs"
+                elif is_api_only:
+                    custom_title = "Discover API Endpoints & Schemas"
+            elif tpl["taskId"] == "tsk_qa_runtime":
+                if ai_tailored.get("qa", {}).get("runtime"):
+                    custom_title = ai_tailored["qa"]["runtime"]
+                elif is_form_query:
+                    custom_title = "Form Validation & Interactive UI Flow Testing"
+                    custom_tools = ["playwright", "pytest"]
+                elif is_api_only:
+                    custom_title = "API Endpoint & Schema Verification"
+                    custom_tools = ["schemathesis", "pytest"]
+                elif is_perf_query:
+                    custom_title = "Load & Latency Performance Testing"
+                    custom_tools = ["locust", "schemathesis"]
+
+            if ai_tailored.get("qa", {}).get("reasoning") and dom == "qa":
+                task_reason = ai_tailored["qa"]["reasoning"]
+            elif is_form_query:
+                task_reason = "Focused on discovering and testing all application forms and input flows."
+            elif "api" in q_lower and ("api" in custom_tools or "schemathesis" in custom_tools):
                 task_reason = "High priority: user specifically requested API endpoint verification."
             elif "security" in q_lower and dom == "security":
                 task_reason = "High priority: user requested security and vulnerability auditing."
-            elif "performance" in q_lower and "locust" in tpl["tools"]:
+            elif is_perf_query and "locust" in custom_tools:
                 task_reason = "High priority: user requested load and latency performance testing."
 
             raw_agent_name = (info["name"] if info else tpl.get("agentName")) or tpl["agentId"]
@@ -287,6 +373,8 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
             tasks.append(
                 {
                     **tpl,
+                    "title": custom_title,
+                    "tools": custom_tools,
                     "agentName": clean_agent_name,
                     "status": "planned" if ok else "blocked",
                     "eligible": ok,
@@ -344,6 +432,9 @@ def build_execution_plan(db: Session, product: Product, task_prompt: str, user_i
         "taskPrompt": task_prompt,
         "domains": domains,
         "needsApproval": needs_active_approval,
+        "focusGoals": focus_goals,
+        "focusCapabilities": focus_capabilities,
+        "allowFormSubmit": is_form_query,
         "applicationProfile": app_profile or discovery,
         "selectedAgents": selected_agents,
         "tasks": tasks,
@@ -359,14 +450,28 @@ def start_autonomous_assessment(
     task_prompt: str,
     owner_email: str,
     user_id: str,
+    assessment: Assessment | None = None,
+    auto_start: bool = False,
+    focus_domains: list[str] | None = None,
 ) -> dict[str, Any]:
     """Validate source, create Assessment + AgentWorkflowRun, emit initial events, and enqueue execution."""
     if product.status != "ready" or not product.source_root:
         raise ValueError(f"Product source is not ready for assessment (status: {product.status}).")
 
-    plan = build_execution_plan(db, product, task_prompt, user_id)
+    from ..products import source_check
+    from ..workspace import product_dir
+
+    ws_root = product_dir(product.id) / product.source_root
+    if not ws_root.is_dir():
+        ws_root = product_dir(product.id)
+    source_err = source_check.validate_source_for_run(product.source_type, product.discovery, ws_root)
+    if source_err:
+        raise ValueError(source_err)
+
+    plan = build_execution_plan(db, product, task_prompt, user_id, focus_domains=focus_domains)
     checks = _checks_for_domains(plan["domains"])
-    assessment = assessments.create(db, product, checks, owner_email, user_id)
+    if assessment is None:
+        assessment = assessments.create(db, product, checks, owner_email, user_id)
 
     correlation_id = f"cor_{uuid.uuid4().hex[:12]}"
     run = AgentWorkflowRun(
@@ -374,12 +479,12 @@ def start_autonomous_assessment(
         product_id=product.id,
         mode="langgraph",
         owner_id=user_id,
-        status="paused",
-        awaiting="plan_approval",
+        status="queued" if auto_start else "paused",
+        awaiting=None if auto_start else "plan_approval",
         state_summary={
-            "phase": "awaiting_approval",
-            "currentStage": "Awaiting Plan Approval",
-            "progress": 5,
+            "phase": "queued" if auto_start else "awaiting_approval",
+            "currentStage": "Starting Execution" if auto_start else "Awaiting Plan Approval",
+            "progress": 10 if auto_start else 5,
             "correlationId": correlation_id,
             "startedAt": utcnow().isoformat(),
             "plan": plan,
@@ -461,44 +566,54 @@ def start_autonomous_assessment(
             details={"title": t["title"], "tools": t["tools"], "dependsOn": t["dependsOn"], "requiresApproval": t["requiresApproval"]},
         )
 
-    approval = approval_service.request_approval(
-        db,
-        run.id,
-        "start_autonomous_execution",
-        {"productId": product.id, "taskPrompt": task_prompt, "domains": plan["domains"]},
-        user_id,
-    )
-    summary = dict(run.state_summary or {})
-    summary["pendingApprovals"] = [
-        {
-            "approvalId": approval.id,
-            "action": "start_autonomous_execution",
-            "subject": {"taskPrompt": task_prompt, "domains": plan["domains"]},
-            "expiresAt": approval.expires_at.isoformat() if approval.expires_at else None,
-        }
-    ]
-    run.awaiting_ref = approval.id
-    run.state_summary = summary
-    db.commit()
+    approval = None  # only requested when a person must approve the start
+    if auto_start:
+        jobs.enqueue(
+            db,
+            "orchestration.autonomous",
+            user_id,
+            product_id=product.id,
+            payload={"workflow_run_id": run.id},
+        )
+    else:
+        approval = approval_service.request_approval(
+            db,
+            run.id,
+            "start_autonomous_execution",
+            {"productId": product.id, "taskPrompt": task_prompt, "domains": plan["domains"]},
+            user_id,
+        )
+        summary = dict(run.state_summary or {})
+        summary["pendingApprovals"] = [
+            {
+                "approvalId": approval.id,
+                "action": "start_autonomous_execution",
+                "subject": {"taskPrompt": task_prompt, "domains": plan["domains"]},
+                "expiresAt": approval.expires_at.isoformat() if approval.expires_at else None,
+            }
+        ]
+        run.awaiting_ref = approval.id
+        run.state_summary = summary
+        db.commit()
 
-    emit_event(
-        db,
-        assessment_id=assessment.id,
-        workflow_run_id=run.id,
-        organization="security",
-        agent_id="policy-engine",
-        event_type="approval.requested",
-        status="awaiting_approval",
-        severity="warning",
-        correlation_id=correlation_id,
-        details={"approvalId": approval.id, "action": "start_autonomous_execution", "domains": plan["domains"]},
-    )
+        emit_event(
+            db,
+            assessment_id=assessment.id,
+            workflow_run_id=run.id,
+            organization="security",
+            agent_id="policy-engine",
+            event_type="approval.requested",
+            status="awaiting_approval",
+            severity="warning",
+            correlation_id=correlation_id,
+            details={"approvalId": approval.id, "action": "start_autonomous_execution", "domains": plan["domains"]},
+        )
 
     return {
         "assessmentId": assessment.id,
         "workflowRunId": run.id,
         "status": run.status,
-        "approvalId": approval.id,
+        "approvalId": approval.id if approval else None,
         "plan": plan,
     }
 
@@ -633,6 +748,9 @@ def _sync_summary_and_events(
         plan["applicationProfile"] = meta["application_profile"]
     if "audit_report" in meta:
         results["auditReport"] = meta["audit_report"]
+    if "halt_reason" in meta:
+        results["haltReason"] = meta["halt_reason"]
+        summary["error"] = meta["halt_reason"]
     if "risk_score" in meta:
         results["riskScore"] = meta["risk_score"]
     if "release_passport" in meta:
@@ -795,6 +913,28 @@ def _stream_graph(
                 )
                 return {"status": "paused", "approvalId": approval.id}
 
+            if last_verdict is None and summary.get("phase") == "failed":
+                err_msg = str((summary.get("results") or {}).get("haltReason") or summary.get("error") or "Workflow stopped due to a node failure.")
+                run.status = "failed"
+                run.error = err_msg[:2000]
+                run.finished_at = utcnow()
+                summary["finishedAt"] = run.finished_at.isoformat()
+                run.state_summary = summary
+                db.commit()
+                emit_event(
+                    db,
+                    assessment_id=run.assessment_id,
+                    workflow_run_id=run.id,
+                    organization="devops",
+                    agent_id="orchestrator-agent",
+                    event_type="workflow.halted",
+                    status="failed",
+                    severity="error",
+                    correlation_id=correlation_id,
+                    details={"error": err_msg},
+                )
+                return {"status": "failed", "error": err_msg}
+
             # Completed! Persist verdict & passport on Assessment
             assessment = db.get(Assessment, run.assessment_id)
             if assessment is not None and last_verdict in ("pass", "fail", "inconclusive"):
@@ -842,6 +982,9 @@ def _stream_graph(
                 index_assessment_memory(db, run.assessment_id)
             except Exception as mem_exc:
                 log.debug("Failed to index completed assessment memory: %s", mem_exc)
+
+            from app import reports
+            reports.build_for_autonomous_safely(db, run.product_id, run.assessment_id, run.owner_id)
 
             return {"status": "completed", "verdict": last_verdict}
 
@@ -896,8 +1039,10 @@ def _job_run_autonomous(db: Session, job: jobs.Job) -> None:
     product = db.get(Product, run.product_id)
     summary = dict(run.state_summary or {})
     plan = summary.get("plan") or {}
+    from app.products.service import effective_target
+
     sb_status = product.sandbox.status if (product and product.sandbox) else "not_started"
-    sb_url = (product.sandbox.url if (product and product.sandbox) else None) or (product.target_url if product else None)
+    sb_url = effective_target(product) if product else None
 
     approvals_map: dict[str, ApprovalRequestRecord] = {}
     if plan.get("needsApproval"):
@@ -929,7 +1074,14 @@ def _job_run_autonomous(db: Session, job: jobs.Job) -> None:
         },
     )
     valid_sb = sb_status if sb_status in ("not_started", "building", "starting", "running", "failed", "stopped") else "not_started"
-    state["sandbox"] = state["sandbox"].model_copy(update={"status": valid_sb})
+    if sb_url and valid_sb == "not_started":
+        valid_sb = "running"
+    state["sandbox"] = state["sandbox"].model_copy(update={"status": valid_sb, "target_url": sb_url})
+    state["application_profile"] = {
+        **(plan.get("applicationProfile") or {}),
+        **(product.discovery or {}),
+        "sourceType": product.source_type,
+    }
     state["approvals"] = approvals_map
     if plan.get("domains"):
         state["selected_domains"] = list(plan["domains"])  # organizations the Orchestrator chose
@@ -1086,7 +1238,7 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
         aid = ev.get("agentId")
         if not aid:
             continue
-        rec = life.setdefault(aid, {"state": None, "startedAt": None, "finishedAt": None, "modelCalls": 0, "toolCalls": 0, "lastEvent": None, "lastEventAt": None})
+        rec = life.setdefault(aid, {"state": None, "startedAt": None, "finishedAt": None, "modelCalls": 0, "modelOk": 0, "modelErrors": [], "toolCalls": 0, "checks": {"passed": 0, "failed": 0, "blocked": 0}, "lastEvent": None, "lastEventAt": None})
         kind = ev["eventType"]
         if kind in _LIFECYCLE:
             # A later "skipped" never hides real work recorded before it.
@@ -1098,8 +1250,21 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
                 rec["finishedAt"] = ev["timestamp"]
         elif kind == "model.invoked":
             rec["modelCalls"] += 1
+            d = ev.get("details") or {}
+            if ev.get("status") == "completed" and not d.get("simulated"):
+                rec["modelOk"] += 1
+            elif d.get("simulated"):
+                rec["modelErrors"].append("The reply was simulated, not from a real model.")
+            else:
+                rec["modelErrors"].append(str(d.get("error") or "The model call failed."))
         elif kind == "tool.executed":
             rec["toolCalls"] += 1
+        elif kind.endswith("_execution_completed"):
+            # What the agent's checks found: passed, failed, or could not run (blocked).
+            d = ev.get("details") or {}
+            for k in ("passed", "failed", "blocked"):
+                if isinstance(d.get(k), int):
+                    rec["checks"][k] += d[k]
         rec["lastEvent"], rec["lastEventAt"] = kind, ev["timestamp"]
 
     run_status = run.status if run else "unknown"
@@ -1114,6 +1279,9 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
             state = "failed" if run_status == "failed" else "not_run"  # it never finished
         if state in ("running", "completed", "failed"):
             status = state
+            # Finished, but every model call failed: the tools ran, the AI did not. Say so.
+            if state == "completed" and rec.get("modelCalls") and not rec.get("modelOk"):
+                status = "completed_no_ai"
         elif sel is not None:
             if sel.get("status") == "disabled":
                 status = "disabled"
@@ -1147,6 +1315,14 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
             "startedAt": rec.get("startedAt"),
             "finishedAt": rec.get("finishedAt"),
             "modelCalls": rec.get("modelCalls", 0),
+            "modelOk": rec.get("modelOk", 0),
+            # None: it made no model call. True: at least one real reply. False: none got through.
+            "aiConnected": (rec.get("modelOk", 0) > 0) if rec.get("modelCalls") else None,
+            "aiError": (rec.get("modelErrors") or [None])[-1],
+            # False: fixed rules, never an AI model.
+            "usesAi": bool(a.get("usesAi", True)),
+            # Totals of the agent's own checks in this run: passed / failed / could not run.
+            "checks": dict(rec.get("checks") or {"passed": 0, "failed": 0, "blocked": 0}),
             "toolCalls": rec.get("toolCalls", 0),
             "lastEvent": rec.get("lastEvent"),
             "lastEventAt": rec.get("lastEventAt"),

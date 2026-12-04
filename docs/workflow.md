@@ -91,7 +91,7 @@ The Assessment card always starts with one sentence saying what is happening or 
 | Running | A test run is in progress |
 | Done | The last run finished. Its results decide pass or fail, not this label. |
 | Error | The last run's tool failed |
-| Blocked | Can't run; the reason is shown (no sandbox or live URL, production, not available yet) |
+| Blocked | Can't run; the reason is shown (no sandbox or live URL, a load test on production, not available yet) |
 | Skipped | Doesn't apply (for example UI testing on an API-only service) |
 
 A check is never shown as passed because it couldn't run. Blocked, skipped and errored checks stay visible.

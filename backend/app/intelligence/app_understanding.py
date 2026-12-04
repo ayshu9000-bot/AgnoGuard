@@ -187,8 +187,10 @@ def analyze_application(repo_path: Path | str, run_id: str | None = None) -> App
     # Enhance with intelligence reasoning if available
     try:
         task_prompt = (
-            "Analyze this repository structure and synthesize the architecture type and executive summary. "
-            "Return valid JSON matching the ApplicationProfile schema."
+            "Analyze this application structure and synthesize the architecture type and executive summary. "
+            "Explicitly classify whether it is full-stack (frontend + backend), frontend-only, backend-only, or mobile "
+            "(.apk/.aab/.ipa/Flutter/React Native). Note: HTML/CSS templates with Python/Node backends are web full-stack, "
+            "not mobile. Return valid JSON matching the ApplicationProfile schema."
         )
         context = {
             "languages": langs,

@@ -14,7 +14,8 @@ def test_register_public_repo(client):
     r = client.post("/api/v1/products/github", json={"repositoryUrl": "https://github.com/octocat/Hello-World", **ASSESS})
     assert r.status_code == 201, r.text
     product = wait_ready(client, r.json()["id"], timeout=90)
-    assert product["status"] == "ready", product
+    # This repository holds only a README: the download works, and the user is told there is no code to test.
+    assert product["status"] == "failed" and "No code files were found in the repository" in product["statusDetail"], product
     assert product["repositoryUrl"] == "https://github.com/octocat/Hello-World"
     assert product["discovery"]["fileCount"] >= 1
 

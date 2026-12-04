@@ -13,30 +13,44 @@ const STATUS: Record<AssessmentAgentStatus, { label: string; color: string }> = 
   waiting: { label: 'Waiting', color: 'gold' },
   running: { label: 'Running', color: 'processing' },
   completed: { label: 'Completed', color: 'green' },
+  completed_no_ai: { label: 'Done · AI not connected', color: 'orange' },
   failed: { label: 'Failed', color: 'red' },
   not_run: { label: 'Not run', color: 'default' },
   not_selected: { label: 'Not selected', color: 'default' },
   disabled: { label: 'Disabled', color: 'orange' },
 };
 
-type TabKey = 'all' | 'selected' | 'running' | 'completed' | 'failed' | 'waiting' | 'not_selected' | 'disabled';
+type TabKey = 'selected' | 'running' | 'completed' | 'failed' | 'no_ai' | 'waiting';
 
 const TABS: { key: TabKey; label: string; match: (a: AssessmentAgentItem) => boolean }[] = [
-  { key: 'all', label: 'All', match: () => true },
-  { key: 'selected', label: 'Selected', match: (a) => a.selected },
-  { key: 'running', label: 'Running', match: (a) => a.status === 'running' },
-  { key: 'completed', label: 'Completed', match: (a) => a.status === 'completed' },
-  { key: 'failed', label: 'Failed', match: (a) => a.status === 'failed' },
-  { key: 'waiting', label: 'Waiting', match: (a) => a.status === 'waiting' || a.status === 'selected' },
-  { key: 'not_selected', label: 'Not Selected', match: (a) => a.status === 'not_selected' },
-  { key: 'disabled', label: 'Disabled', match: (a) => a.status === 'disabled' },
+  { key: 'selected', label: 'Assigned', match: (a) => a.selected },
+  { key: 'running', label: 'Running', match: (a) => a.selected && a.status === 'running' },
+  { key: 'completed', label: 'Completed', match: (a) => a.selected && a.status === 'completed' },
+  { key: 'failed', label: 'Failed', match: (a) => a.selected && a.status === 'failed' },
+  { key: 'no_ai', label: 'AI not connected', match: (a) => a.selected && a.aiConnected === false },
+  { key: 'waiting', label: 'Waiting', match: (a) => a.selected && (a.status === 'waiting' || a.status === 'selected') },
 ];
 
 const ORDER: Record<AssessmentAgentStatus, number> = {
-  running: 0, failed: 1, waiting: 2, selected: 3, completed: 4, not_run: 5, not_selected: 6, disabled: 7,
+  running: 0, failed: 1, completed_no_ai: 1, waiting: 2, selected: 3, completed: 4, not_run: 5, not_selected: 6, disabled: 7,
 };
 
 export const orgLabel = (org: string | null) => ORGANIZATION_LABELS[org as AgentOrganization] ?? org ?? '—';
+
+/** One plain line: what the agent's own checks found, e.g. "1 passed · 1 couldn't run". */
+export function checksLine(a: AssessmentAgentItem): string | null {
+  const c = a.checks;
+  if (!c || c.passed + c.failed + c.blocked === 0) return null;
+  return [c.passed && `${c.passed} passed`, c.failed && `${c.failed} failed`, c.blocked && `${c.blocked} couldn't run`].filter(Boolean).join(' · ');
+}
+
+/** What the AI did for this agent in this run, in words. */
+export function aiLine(a: AssessmentAgentItem): { text: string; tone: 'muted' | 'ok' | 'warn' } {
+  if (a.usesAi === false) return { text: 'No AI · fixed rules', tone: 'muted' };
+  if (a.aiConnected === true) return { text: `AI used${a.model ? ` · ${a.model}` : ''}`, tone: 'ok' };
+  if (a.aiConnected === false) return { text: 'AI not connected', tone: 'warn' };
+  return { text: a.executed ? 'AI not called in this run' : a.model || 'Default model', tone: 'muted' };
+}
 
 export function AgentStatusTag({ status }: { status: AssessmentAgentStatus }) {
   const s = STATUS[status] ?? { label: status, color: 'default' };
@@ -45,11 +59,14 @@ export function AgentStatusTag({ status }: { status: AssessmentAgentStatus }) {
 
 export function AssessmentAgents({ assessmentId, events }: { assessmentId: string; events: ExecutionEventItem[] }) {
   const query = useAssessmentAgents(assessmentId);
-  const [tab, setTab] = useState<TabKey>('all');
+  const [tab, setTab] = useState<TabKey>('selected');
   const [openId, setOpenId] = useState<string | null>(null);
 
   const items = useMemo(
-    () => [...(query.data?.items ?? [])].sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name)),
+    () =>
+      [...(query.data?.items ?? [])]
+        .filter((a) => a.selected)
+        .sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name)),
     [query.data],
   );
   const open = items.find((a) => a.id === openId) ?? null;
@@ -63,9 +80,7 @@ export function AssessmentAgents({ assessmentId, events }: { assessmentId: strin
   return (
     <div className="space-y-2">
       <Space size={6} wrap>
-        <Tag>Registered {counts.registered}</Tag>
-        <Tag>Enabled {counts.enabled}</Tag>
-        <Tag color="blue">Selected {counts.selected}</Tag>
+        <Tag color="blue">Assigned {counts.selected}</Tag>
         <Tag color="green">Executed {counts.executed}</Tag>
       </Space>
 
@@ -73,7 +88,7 @@ export function AssessmentAgents({ assessmentId, events }: { assessmentId: strin
         size="small"
         activeKey={tab}
         onChange={(k) => setTab(k as TabKey)}
-        items={TABS.map((t) => ({ key: t.key, label: `${t.label} (${items.filter(t.match).length})` }))}
+        items={TABS.filter((t) => t.key === 'selected' || items.some(t.match)).map((t) => ({ key: t.key, label: `${t.label} (${items.filter(t.match).length})` }))}
       />
 
       <DataTable<AssessmentAgentItem>
@@ -89,34 +104,45 @@ export function AssessmentAgents({ assessmentId, events }: { assessmentId: strin
             render: (_, a) => (
               <div className="leading-tight">
                 <div className="font-medium text-foreground">{a.name}</div>
-                <div className="font-mono text-[11px] text-muted-foreground">{a.id}</div>
+                <div className="text-[11px] text-muted-foreground">{orgLabel(a.organization)}</div>
               </div>
             ),
           },
-          { title: 'Organization', dataIndex: 'organization', render: (o: string | null) => <Tag>{orgLabel(o)}</Tag> },
           {
-            title: 'Task',
+            title: 'What It Checks',
             dataIndex: 'tasks',
-            render: (t: string[]) => (t.length ? <span className="text-xs">{t.join(' · ')}</span> : <span className="text-muted-foreground">—</span>),
+            render: (t: string[]) => (t.length ? <span className="text-xs text-foreground">{t.join(' · ')}</span> : <span className="text-muted-foreground">—</span>),
           },
           {
-            title: 'Model',
+            title: 'LLM',
             dataIndex: 'model',
-            render: (_, a) => <span className="font-mono text-xs">{a.model || 'Default'}{a.provider ? ` · ${a.provider}` : ''}</span>,
+            width: 170,
+            render: (_, a) => {
+              const ai = aiLine(a);
+              const color = ai.tone === 'ok' ? 'text-emerald-500' : ai.tone === 'warn' ? 'text-orange-400' : 'text-muted-foreground';
+              return <span className={`text-xs ${color}`}>{ai.text}</span>;
+            },
           },
           {
-            title: 'Tools',
-            dataIndex: 'tools',
-            render: (tools: string[]) => (
-              <Space size={4} wrap>
-                {tools.slice(0, 3).map((t) => (
-                  <Tag key={t} className="font-mono text-[11px]">{t}</Tag>
-                ))}
-                {tools.length > 3 && <Tag>+{tools.length - 3}</Tag>}
-              </Space>
+            title: 'Status & Outcome',
+            dataIndex: 'status',
+            width: 190,
+            render: (s: AssessmentAgentStatus, a) => (
+              <div className="space-y-0.5">
+                {s === 'completed' && (a.checks?.blocked || a.checks?.failed) ? (
+                  <Tag color={a.checks?.failed ? 'red' : 'orange'}>{a.checks?.failed ? 'Done · problems found' : 'Done · not everything ran'}</Tag>
+                ) : (
+                  <AgentStatusTag status={s} />
+                )}
+                {checksLine(a) && <div className="text-[10px] leading-tight text-muted-foreground">{checksLine(a)}</div>}
+                {a.aiConnected === false && a.aiError && (
+                  <div className="max-w-[220px] text-[10px] leading-tight text-orange-400" title={a.aiError}>
+                    {a.aiError}
+                  </div>
+                )}
+              </div>
             ),
           },
-          { title: 'Status', dataIndex: 'status', width: 120, render: (s: AssessmentAgentStatus) => <AgentStatusTag status={s} /> },
           {
             title: '',
             key: 'view',
@@ -130,7 +156,7 @@ export function AssessmentAgents({ assessmentId, events }: { assessmentId: strin
         ]}
       />
 
-      <Drawer open={!!open} width={620} onClose={() => setOpenId(null)} title={open?.name} destroyOnHidden>
+      <Drawer open={!!open} size={620} onClose={() => setOpenId(null)} title={open?.name} destroyOnHidden>
         {open && <AgentConfigDrawerBody agent={open} events={events.filter((e) => e.agentId === open.id)} />}
       </Drawer>
     </div>

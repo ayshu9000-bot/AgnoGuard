@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import interrupt
+from langgraph.types import RetryPolicy, interrupt
 
 from app.config import settings
 from .checkpoints import get_checkpointer
@@ -342,15 +342,21 @@ def master_qa_node(state: EngineeringState) -> dict[str, Any]:
     
     out_checks = dict(plan_upd.get("check_states", {}))
     out_checks.update(exec_upd.get("check_states", {}))
-    
+    meta = dict(exec_upd.get("metadata", {}))
+    failed_chk = next((c for c in out_checks.values() if getattr(c, "status", None) == "failed"), None)
+    next_phase = "auditing"
+    if failed_chk is not None:
+        next_phase = "failed"
+        meta["halt_reason"] = f"QA node failed ({failed_chk.capability}): {failed_chk.error or failed_chk.detail or 'Execution error'}"
+
     return {
         "check_states": out_checks,
         "findings": exec_upd.get("findings", []),
         "evidence_provenance": exec_upd.get("evidence_provenance", {}),
         "agent_executions": exec_upd.get("agent_executions", {}),
         "trace_events": disc_upd.get("trace_events", []) + plan_upd.get("trace_events", []) + exec_upd.get("trace_events", []),
-        "metadata": exec_upd.get("metadata", {}),
-        "phase": "auditing",
+        "metadata": meta,
+        "phase": next_phase,
     }
 
 
@@ -520,22 +526,30 @@ def build_master_graph(checkpointer: Any = None):
     """Builds and compiles the authoritative LangGraph StateGraph on EngineeringState."""
     workflow = StateGraph(EngineeringState)
 
-    workflow.add_node("orchestrator_intake", master_intake_node)
-    workflow.add_node("security_organization", master_security_node)
-    workflow.add_node("devops_organization", master_devops_node)
+    node_retry = RetryPolicy(max_attempts=2, initial_interval=0.5)
+    workflow.add_node("orchestrator_intake", master_intake_node, retry_policy=node_retry)
+    workflow.add_node("security_organization", master_security_node, retry_policy=node_retry)
+    workflow.add_node("devops_organization", master_devops_node, retry_policy=node_retry)
     workflow.add_node("sandbox_manager", master_sandbox_manager_node)
     workflow.add_node("human_approval_gate", master_human_approval_gate_node)
-    workflow.add_node("qa_organization", master_qa_node)
+    workflow.add_node("qa_organization", master_qa_node, retry_policy=node_retry)
     workflow.add_node("collaboration", master_collaboration_node)
     workflow.add_node("evidence_auditor", master_evidence_auditor_node)
     workflow.add_node("governance", master_governance_node)
 
-    # Execution flow:
+    def _halt_or(next_node: str):
+        def _router(state: EngineeringState) -> str:
+            if state.get("phase") == "failed":
+                return END
+            return next_node
+        return _router
+
+    # Execution flow (fail-fast: if any organization node sets phase='failed', halt immediately at END)
     # START -> orchestrator_intake -> security_organization -> devops_organization -> sandbox_manager
     workflow.add_edge(START, "orchestrator_intake")
     workflow.add_edge("orchestrator_intake", "security_organization")
-    workflow.add_edge("security_organization", "devops_organization")
-    workflow.add_edge("devops_organization", "sandbox_manager")
+    workflow.add_conditional_edges("security_organization", _halt_or("devops_organization"), {"devops_organization": "devops_organization", END: END})
+    workflow.add_conditional_edges("devops_organization", _halt_or("sandbox_manager"), {"sandbox_manager": "sandbox_manager", END: END})
 
     # Conditional routing from sandbox_manager:
     # If approval needed -> human_approval_gate; else -> qa_organization
@@ -564,7 +578,7 @@ def build_master_graph(checkpointer: Any = None):
             "governance": "governance",
         },
     )
-    workflow.add_edge("qa_organization", "collaboration")
+    workflow.add_conditional_edges("qa_organization", _halt_or("collaboration"), {"collaboration": "collaboration", END: END})
     workflow.add_edge("collaboration", "evidence_auditor")
     workflow.add_edge("evidence_auditor", "governance")
     workflow.add_edge("governance", END)

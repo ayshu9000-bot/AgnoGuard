@@ -65,6 +65,10 @@ export function useExecutionStream(source: StreamSource) {
 
     setConnection('connecting');
     const stream = new EventSource(apiUrl(endpoints.assessmentEvents(assessmentId)), { withCredentials: true });
+    // Set once the run is terminal. The stream is NOT closed right away: closing drops events the
+    // server already sent (node results of the same batch, the verdict once the report is built).
+    // The server ends the stream itself when everything is final.
+    let finished = false;
 
     stream.onopen = () => setConnection('open');
     stream.onmessage = (message: MessageEvent<string>) => {
@@ -75,14 +79,14 @@ export function useExecutionStream(source: StreamSource) {
         dispatch({ type: 'rejected' });
         return;
       }
-      // Close once the run is terminal so EventSource does not reconnect and replay.
-      if (accept(raw)) {
-        stream.close();
-        setConnection('closed');
-      }
+      if (accept(raw)) finished = true;
     };
     stream.onerror = () => {
-      if (stream.readyState === EventSource.CLOSED) {
+      if (finished) {
+        // The server ended a finished run: stop here, or EventSource would reconnect and replay it.
+        stream.close();
+        setConnection('closed');
+      } else if (stream.readyState === EventSource.CLOSED) {
         setConnection('error');
         setError('The execution event stream was closed. Check the assessment ID and your permissions.');
       } else {

@@ -33,7 +33,11 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [touched, setTouched] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const MAX_MB = useAppConfig().data?.maxUploadMb ?? DEFAULT_MAX_MB;
+  const appConfig = useAppConfig().data;
+  const MAX_MB = appConfig?.maxUploadMb ?? DEFAULT_MAX_MB;
+  // The accepted file types come from the backend (AGNOGUARD_UPLOAD_FORMATS); until they load the server decides.
+  const formats = appConfig?.uploadFormats ?? [];
+  const formatList = formats.map((f) => `.${f}`).join(', ');
   const zip = useRegisterZip();
   const github = useRegisterGithub();
   const mutation = source === 'zip' ? zip : github;
@@ -43,9 +47,9 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
     file:
       source === 'zip'
         ? !file
-          ? 'Choose a .zip file'
-          : !file.name.toLowerCase().endsWith('.zip')
-            ? 'Must be a .zip file'
+          ? `Choose a file${formatList ? `: ${formatList}` : ''}`
+          : formats.length > 0 && !formats.some((f) => file.name.toLowerCase().endsWith(`.${f}`))
+            ? `Must be one of: ${formatList}`
             : file.size > MAX_MB * 1024 * 1024
               ? `Max ${MAX_MB} MB`
               : null
@@ -152,14 +156,14 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
                   )}
                 </Field>
               ) : (
-                <Field label="ZIP file" error={touched ? errors.file : null}>
+                <Field label="Package / ZIP file" error={touched ? errors.file : null}>
                   {(id) => (
                     <>
                       <input
                         id={id}
                         ref={fileInput}
                         type="file"
-                        accept=".zip,application/zip"
+                        accept={formats.length > 0 ? formatList.replace(/ /g, '') : undefined}
                         className="sr-only"
                         onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                       />
@@ -177,7 +181,7 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
                             {file.name} <span className="text-muted-foreground">· {(file.size / 1024 / 1024).toFixed(1)} MB</span>
                           </span>
                         ) : (
-                          <span className="text-muted-foreground">Choose a .zip (max {MAX_MB} MB)</span>
+                          <span className="text-muted-foreground">Choose {formatList || 'a file'} (max {MAX_MB} MB)</span>
                         )}
                       </button>
                     </>

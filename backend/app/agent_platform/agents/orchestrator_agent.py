@@ -9,6 +9,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._helpers import run_structured_agent
 
 
 class Recommendation(BaseModel):
@@ -72,18 +73,35 @@ class OrchestratorAgent(AgentBase):
         available_specialists = params.get("available_specialists", specialists)
 
         prompt = (
-            "You are the Orchestrator Agent for AgnoGuard. Read the assessment summary and recommend which specialists "
-            "to invoke. Be concise. Do not claim to have run any tests. Output JSON matching the schema.\n\n"
+            "Read the assessment summary and recommend which specialists to invoke. "
+            "Return ONLY valid JSON matching:\n"
+            '{"recommendations": [{"specialist": "qa-lead|security-lead|devops-lead|testing-agent|failure-explainer|ui-journeys|api-actions", "reason": "...", "priority": "high|medium|low"}], '
+            '"overall_assessment": "..."}\n\n'
             f"Assessment summary: {assessment_summary}\n"
             f"Check states: {check_states_param}\n"
             f"Available specialists: {available_specialists}\n"
         )
-        raw = model.complete(prompt, max_tokens=1000, temperature=0.3)
-        # Phase 4 skeleton: return a placeholder until the full parsing/validation is wired.
-        return AgentOutput(
-            status="completed",
-            result={"recommendations": [], "overall_assessment": "Orchestrator agent run completed (Phase 4 skeleton)."},
-            summary="Orchestrator advisory complete.",
-            provider="placeholder",
-            model="placeholder",
+
+        def _fallback() -> OrchestratorOutputResult:
+            recs = [
+                Recommendation(specialist="qa-lead", reason="Verify API, UI, and functional coverage.", priority="high"),
+                Recommendation(specialist="security-lead", reason="Run SAST, secrets, and dependency audits.", priority="high"),
+                Recommendation(specialist="devops-lead", reason="Assess container and deployment readiness.", priority="medium"),
+            ]
+            return OrchestratorOutputResult(
+                recommendations=recs,
+                overall_assessment=f"{assessment_summary} Recommended QA, Security, and DevOps lead reviews.",
+            )
+
+        return run_structured_agent(
+            ctx=ctx,
+            model=model,
+            inp=inp,
+            system_prompt=self.definition.system_prompt or "You are the Orchestrator Agent for AgnoGuard.",
+            user_prompt=prompt,
+            schema=OrchestratorOutputResult,
+            fallback_fn=_fallback,
+            summary_fn=lambda out: out.overall_assessment,
+            default_max_tokens=1000,
+            default_temperature=0.3,
         )

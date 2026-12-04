@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from .db import Base
 
@@ -185,6 +185,13 @@ class Assessment(Base):
     owner_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+    @validates("checks")
+    def _checks_are_a_list(self, _key: str, value: Any) -> list[str]:
+        """Always a list of check keys: "api,ui" is split, never iterated letter by letter."""
+        if isinstance(value, str):
+            return [c.strip() for c in value.split(",") if c.strip()]
+        return list(value or [])
+
 
 class Report(Base):
     """A report for an assessment: the policy verdict, findings, per-check summary and evidence
@@ -271,7 +278,7 @@ class TestRun(Base):
     assessment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     capability: Mapped[str] = mapped_column(String(20))  # ui | api | performance
-    # queued | running | completed | error | blocked | cancelled
+    # queued | running | completed | error | blocked | cancelled | needs-input (waiting for the owner)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     status_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
     target_url: Mapped[str] = mapped_column(String(500))
@@ -283,6 +290,9 @@ class TestRun(Base):
     metrics: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     artifacts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A run that stopped for something only the owner has (a sign-in, a code): what it asked for, how many
+    # times it has asked, and whether it is being continued. No secrets. None when the run never waited.
+    pause: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     owner_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

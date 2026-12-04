@@ -1,11 +1,11 @@
 ﻿import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Drawer, Empty, Space, Tabs, Tag } from 'antd';
-import { useAgents } from '@/api/queries';
+import { useAgentPlatforms, useAgents } from '@/api/queries';
 import { DataTable, SearchFilterBar } from '@/components/antd/medium';
 import type { BadgeTone } from '@/components/ui/badge';
 import { QueryState } from '@/components/shared/QueryState';
-import type { AgentDevelopmentStatus, AgentOrganization, AgentRuntimeBadgeStatus, AgentSummary } from '@/types/domain';
+import type { AgentDevelopmentStatus, AgentOrganization, AgentPlatform, AgentRuntimeBadgeStatus, AgentSummary } from '@/types/domain';
 import { AgentConfigView } from './agents/AgentConfigView';
 import {
   CATEGORY_LABELS,
@@ -14,6 +14,8 @@ import {
   enabled,
   filterAgents,
   isFiltered,
+  isShared,
+  onPlatform,
   ORGANIZATION_LABELS,
   organizationOf,
   RUNTIME_STATUS_TONE,
@@ -61,19 +63,30 @@ const ORG_OPTIONS = [
 
 export function AgentsPanel() {
   const agents = useAgents();
+  const platforms = useAgentPlatforms().data ?? [];
   return (
     <QueryState
       query={agents}
       isEmpty={(items) => (items ?? []).length === 0}
       empty={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No agents" />}
     >
-      {(items) => <Registry items={items ?? []} />}
+      {(items) => <Registry items={items ?? []} platforms={platforms} />}
     </QueryState>
   );
 }
 
-function Registry({ items: merged }: { items: AgentSummary[] }) {
+function Registry({ items: all, platforms }: { items: AgentSummary[]; platforms: AgentPlatform[] }) {
   const [params, setParams] = useSearchParams();
+
+  // Web and mobile agents are listed apart. Platforms and their names come from the backend.
+  const platformIds = useMemo(() => platforms.map((p) => p.id), [platforms]);
+  const requested = params.get('platform');
+  const platform = platformIds.includes(requested ?? '') ? requested! : (platformIds[0] ?? null);
+  const merged = useMemo(
+    () => (platform ? all.filter((a) => onPlatform(a, platform, platformIds)) : all),
+    [all, platform, platformIds],
+  );
+  const platformLabel = (id: string) => platforms.find((p) => p.id === id)?.label ?? id;
 
   const filters: Filters = {
     query: params.get('q') ?? '',
@@ -85,7 +98,7 @@ function Registry({ items: merged }: { items: AgentSummary[] }) {
   };
 
   const selectedId = params.get('agent');
-  const selected = merged.find((a) => a.id === selectedId) ?? null;
+  const selected = all.find((a) => a.id === selectedId) ?? null;
 
   const counts = useMemo(() => {
     let implemented = 0;
@@ -139,6 +152,18 @@ function Registry({ items: merged }: { items: AgentSummary[] }) {
 
   return (
     <div className="space-y-3">
+      {platforms.length > 1 && platform && (
+        <Tabs
+          type="card"
+          activeKey={platform}
+          onChange={(k) => set('platform', k)}
+          items={platforms.map((p) => ({
+            key: p.id,
+            label: `${p.label} agents (${all.filter((a) => onPlatform(a, p.id, platformIds)).length})`,
+          }))}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3">
         <SearchFilterBar
           searchValue={filters.query}
@@ -200,6 +225,11 @@ function Registry({ items: merged }: { items: AgentSummary[] }) {
                 <div className="font-medium text-foreground">
                   {a.name}
                   {a.custom && <Tag className="ml-2" bordered={false}>Custom</Tag>}
+                  {isShared(a, platformIds) && (
+                    <Tag className="ml-2" bordered={false} color="cyan" title={`Also listed under ${platformIds.filter((id) => id !== platform).map(platformLabel).join(', ')}`}>
+                      Shared
+                    </Tag>
+                  )}
                 </div>
                 <div className="font-mono text-[11px] text-muted-foreground">{a.id}</div>
               </div>
@@ -249,7 +279,7 @@ function Registry({ items: merged }: { items: AgentSummary[] }) {
 
       <Drawer
         open={!!selected}
-        width={680}
+        size={680}
         onClose={() => set('agent', null)}
         title={selected ? `${selected.name} — Configuration` : 'Agent Configuration'}
       >

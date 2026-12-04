@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._helpers import run_structured_agent
 
 
 class OperationalFinding(BaseModel):
@@ -82,17 +83,48 @@ class DevOpsLeadAgent(AgentBase):
         product_context = params.get("product_context", context)
 
         prompt = (
-            "You are the DevOps Lead Agent for AgnoGuard. Analyze operational and infrastructure findings. "
-            "Assess deployment readiness and recommend improvements. Output JSON matching the schema.\n\n"
+            "Analyze operational and infrastructure findings and return ONLY valid JSON matching:\n"
+            '{"operational_health": "healthy|degraded|at-risk|critical", '
+            '"findings": [{"category": "infrastructure|deployment|monitoring|performance|compliance|other", "severity": "critical|high|medium|low|info", "description": "...", "impact": null, "recommendation": "..."}], '
+            '"infrastructure_recommendations": ["..."], "deployment_blockers": ["..."], "summary": "..."}\n\n'
             f"Operational findings: {operational_findings}\n"
             f"Infrastructure context: {infrastructure_context}\n"
             f"Product context: {product_context}\n"
         )
-        raw = model.complete(prompt, max_tokens=1500, temperature=0.3)
-        return AgentOutput(
-            status="completed",
-            result={"operational_health": "healthy", "findings": [], "infrastructure_recommendations": [], "deployment_blockers": [], "summary": "DevOps Lead analysis complete (Phase 4 skeleton)."},
-            summary="DevOps Lead analysis complete.",
-            provider="placeholder",
-            model="placeholder",
+
+        def _fallback() -> DevOpsLeadOutputResult:
+            count = len(operational_findings)
+            sevs = [str(f.get("severity", "medium")).lower() for f in operational_findings if isinstance(f, dict)]
+            health = "critical" if "critical" in sevs else ("at-risk" if "high" in sevs else ("degraded" if count > 0 else "healthy"))
+            items = [
+                OperationalFinding(
+                    category="deployment" if f.get("capability") == "deployment" else ("performance" if f.get("capability") == "performance" else "infrastructure"),
+                    severity=f.get("severity", "medium") if f.get("severity") in ("critical", "high", "medium", "low", "info") else "medium",
+                    description=f"[{f.get('capability', 'devops')}] {f.get('name', 'Operational check failed')}"[:500],
+                    recommendation="Verify container healthcheck, resource limits, and startup configuration.",
+                )
+                for f in operational_findings[:20]
+                if isinstance(f, dict)
+            ]
+            blockers = [f.get("name", "Deployment readiness check failed") for f in operational_findings[:5] if isinstance(f, dict) and f.get("severity") in ("critical", "high")]
+            recs = ["Resolve deployment blockers before production rollout."] if blockers else ["Container and operational checks look ready."]
+            return DevOpsLeadOutputResult(
+                operational_health=health,
+                findings=items,
+                infrastructure_recommendations=recs,
+                deployment_blockers=blockers,
+                summary=f"DevOps Lead evaluated {count} operational finding(s); health: {health}.",
+            )
+
+        return run_structured_agent(
+            ctx=ctx,
+            model=model,
+            inp=inp,
+            system_prompt=self.definition.system_prompt or "You are the DevOps Lead Agent for AgnoGuard.",
+            user_prompt=prompt,
+            schema=DevOpsLeadOutputResult,
+            fallback_fn=_fallback,
+            summary_fn=lambda out: out.summary,
+            default_max_tokens=1500,
+            default_temperature=0.3,
         )

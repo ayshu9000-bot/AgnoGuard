@@ -89,8 +89,6 @@ def diff(prev: dict[str, Any] | None, cur: dict[str, Any], assessment_id: str, s
     if prev is None:
         event("execution.started", assessmentId=assessment_id, graph=cur["graph"])
         prev = {"status": None, "verdict": None, "message": None, "nodes": {}, "runs": {}, "findings": {}}
-    if cur["status"] != prev["status"] or cur["verdict"] != prev["verdict"]:
-        event("assessment.status", status=cur["status"], verdict=cur["verdict"], message=cur["message"])
     for node_id, (status, message) in cur["nodes"].items():
         if prev["nodes"].get(node_id, ("pending", None)) != (status, message):  # a node starts as pending
             event("node.status", nodeId=node_id, status=status, message=message)
@@ -103,6 +101,10 @@ def diff(prev: dict[str, Any] | None, cur: dict[str, Any], assessment_id: str, s
     for finding_id, (cap, severity, title) in cur["findings"].items():
         if finding_id not in prev["findings"]:
             event("finding.recorded", nodeId=cap, findingId=finding_id, severity=severity, title=title)
+    # Last: a viewer may stop listening once the status is final, so every node update of this
+    # batch must already have been sent.
+    if cur["status"] != prev["status"] or cur["verdict"] != prev["verdict"]:
+        event("assessment.status", status=cur["status"], verdict=cur["verdict"], message=cur["message"])
     return out
 
 

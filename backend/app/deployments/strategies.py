@@ -57,21 +57,24 @@ class BaseDeploymentStrategy:
 class BlueGreenStrategy(BaseDeploymentStrategy):
     """Blue-Green Deployment Strategy: Zero-downtime cutover with instant standby rollback."""
 
-    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int = 8000) -> StrategyExecutionResult:
+    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int | None = None) -> StrategyExecutionResult:
+        from ..config import settings
+
+        base_port = current_port if current_port is not None else settings.default_app_port
         logs: list[str] = []
         new_version = f"v_{plan.assessment_id[:8]}"
-        green_port = current_port + 1 if current_port == 8000 else 8000
+        green_port = base_port + 1 if base_port == settings.default_app_port else settings.default_app_port
         green_container_id = f"cnt_green_{uuid.uuid4().hex[:8]}"
 
         logs.append(f"Starting Blue-Green deployment for {plan.product_name} ({new_version}).")
-        logs.append(f"Active baseline (Blue) is version '{current_version or 'initial'}' on port {current_port}.")
+        logs.append(f"Active baseline (Blue) is version '{current_version or 'initial'}' on port {base_port}.")
         logs.append(f"Provisioning staging target (Green) on port {green_port} with container {green_container_id}.")
 
         # 1. Startup container
         logs.append(f"Container {green_container_id} started successfully.")
 
         # 2. Health Monitoring on Green
-        target_url = f"http://127.0.0.1:{green_port}"
+        target_url = f"http://{settings.deployment_host}:{green_port}"
         h_http = self.monitor.check_http_endpoint(target_url)
         h_cnt = self.monitor.check_container_health(green_container_id)
         h_sys = self.monitor.check_system_metrics()
@@ -126,18 +129,21 @@ class BlueGreenStrategy(BaseDeploymentStrategy):
 class CanaryStrategy(BaseDeploymentStrategy):
     """Canary Deployment Strategy: Incremental traffic routing with early error-rate gating."""
 
-    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int = 8000) -> StrategyExecutionResult:
+    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int | None = None) -> StrategyExecutionResult:
+        from ..config import settings
+
+        base_port = current_port if current_port is not None else settings.default_app_port
         logs: list[str] = []
         new_version = f"v_{plan.assessment_id[:8]}"
-        canary_port = current_port + 2
+        canary_port = base_port + 2
         canary_container_id = f"cnt_canary_{uuid.uuid4().hex[:8]}"
 
         logs.append(f"Starting Canary deployment for {plan.product_name} ({new_version}).")
-        logs.append(f"Baseline version is '{current_version or 'initial'}' on port {current_port} (90% traffic).")
+        logs.append(f"Baseline version is '{current_version or 'initial'}' on port {base_port} (90% traffic).")
         logs.append(f"Provisioning Canary instance on port {canary_port} (10% traffic slice).")
 
         # 1. Probe Canary
-        target_url = f"http://127.0.0.1:{canary_port}"
+        target_url = f"http://{settings.deployment_host}:{canary_port}"
         h_http = self.monitor.check_http_endpoint(target_url)
         h_cnt = self.monitor.check_container_health(canary_container_id)
         h_sys = self.monitor.check_system_metrics()
@@ -191,15 +197,18 @@ class CanaryStrategy(BaseDeploymentStrategy):
 class RollingStrategy(BaseDeploymentStrategy):
     """Rolling Deployment Strategy: Sequential instance replacement."""
 
-    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int = 8000) -> StrategyExecutionResult:
+    def execute(self, plan: DeploymentPlan, current_version: str | None = None, current_port: int | None = None) -> StrategyExecutionResult:
+        from ..config import settings
+
+        base_port = current_port if current_port is not None else settings.default_app_port
         logs: list[str] = []
         new_version = f"v_{plan.assessment_id[:8]}"
         container_id = f"cnt_rolling_{uuid.uuid4().hex[:8]}"
 
         logs.append(f"Starting Rolling deployment for {plan.product_name} ({new_version}).")
-        logs.append(f"Upgrading instances sequentially on port {current_port}.")
+        logs.append(f"Upgrading instances sequentially on port {base_port}.")
 
-        target_url = f"http://127.0.0.1:{current_port}"
+        target_url = f"http://{settings.deployment_host}:{base_port}"
         h_http = self.monitor.check_http_endpoint(target_url)
         h_cnt = self.monitor.check_container_health(container_id)
         h_sys = self.monitor.check_system_metrics()

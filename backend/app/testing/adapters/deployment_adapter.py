@@ -63,23 +63,34 @@ class DeploymentAdapter:
 
     def run(self, ctx: RunContext) -> AdapterOutcome:
         outcome = lambda status, detail=None, **kw: AdapterOutcome(status=status, tool=TOOL, tool_version=TOOL_VERSION, detail=detail, **kw)  # noqa: E731
+        if ctx.discovery.get("applicationType") in ("mobile-app", "mobile-artifact"):
+            root = ctx.product_root
+            if not (root and root.is_dir()):
+                return outcome("completed", None, results=[ResultData("Mobile readiness", "blocked", description="No mobile source or package found.")])
+            if ctx.discovery.get("applicationType") == "mobile-artifact":
+                return outcome("completed", None, results=[mobile_package_signing(root)])
+            return outcome("completed", None, results=mobile_source_readiness(root))
+
         opts = DeploymentOptions.model_validate(ctx.options)
         hidden = [s for s in ctx.secrets + list(ctx.headers.values()) if s]
         results: list[ResultData] = []
 
         # ── Running app ─────────────────────────────────────────────────────
-        ctx.progress("Checking the running app")
-        base = ctx.target_url.rstrip("/")
-        started = time.monotonic()
-        home = _get(base + "/", ctx.headers, opts.request_timeout)
-        if isinstance(home, str):
-            return outcome("blocked", "Target unreachable", results=[ResultData("Target reachability", "blocked", description=f"No response from {ctx.target_url}")])
-        if ctx.target_kind == "sandbox":
-            results.append(ResultData("App builds and starts", "passed", code="DEP-START", description="AgnoGuard built the app and started it in the sandbox, and it answers requests."))
+        base = ctx.target_url.strip().rstrip("/")
+        if not base:
+            results.append(ResultData("Target reachability", "blocked", code="DEP-URL", description="No Live URL or running sandbox URL was provided, so live endpoint health could not be probed."))
         else:
-            results.append(ResultData("App builds and starts", "skipped", code="DEP-START", description="A Live URL was tested, so the build and start from source weren't checked."))
-        results.append(_home_result(home, ctx.target_url, int((time.monotonic() - started) * 1000)))
-        results.append(_health_result(base, opts, ctx.headers))
+            ctx.progress("Checking the running app")
+            started = time.monotonic()
+            home = _get(base + "/", ctx.headers, opts.request_timeout)
+            if isinstance(home, str):
+                return outcome("blocked", "Target unreachable", results=[ResultData("Target reachability", "blocked", description=f"No response from {ctx.target_url}")])
+            if ctx.target_kind == "sandbox":
+                results.append(ResultData("App builds and starts", "passed", code="DEP-START", description="AgnoGuard built the app and started it in the sandbox, and it answers requests."))
+            else:
+                results.append(ResultData("App builds and starts", "skipped", code="DEP-START", description="A Live URL was tested, so the build and start from source weren't checked."))
+            results.append(_home_result(home, ctx.target_url, int((time.monotonic() - started) * 1000)))
+            results.append(_health_result(base, opts, ctx.headers))
 
         # ── Source ──────────────────────────────────────────────────────────
         if ctx.product_root is None or not ctx.product_root.is_dir():
@@ -205,13 +216,13 @@ def source_results(root: Path, ceiling: Path, discovery: dict[str, Any]) -> list
     container = discovery.get("containerFiles") or []
     has_dockerfile = any(Path(c).name == "Dockerfile" for c in container)
     if has_dockerfile:
-        ok("Dockerfile", "DEP-DOCKERFILE", "The repository has a Dockerfile.")
+        ok("Dockerfile", "DEP-DOCKERFILE", "The source has a Dockerfile.")
         if _exists(roots, ".dockerignore", "*/.dockerignore"):
             ok(".dockerignore", "DEP-DOCKERIGNORE", "A .dockerignore keeps .git, node_modules and local files out of the image.")
         else:
             gap(".dockerignore", "DEP-DOCKERIGNORE", "low", "No .dockerignore, so the image build copies everything: .git, node_modules, local .env files.", "Add a .dockerignore listing .git, node_modules, .env and test data.")
     else:
-        gap("Dockerfile", "DEP-DOCKERFILE", "medium", "The repository has no Dockerfile. AgnoGuard generated one for the sandbox, but that isn't yours to deploy.", "Add a Dockerfile (or another documented way to build and run the app).")
+        gap("Dockerfile", "DEP-DOCKERFILE", "medium", "The source has no Dockerfile. AgnoGuard generated one for the sandbox, but that isn't yours to deploy.", "Add a Dockerfile (or another documented way to build and run the app).")
         skip(".dockerignore", "DEP-DOCKERIGNORE", "No Dockerfile, so nothing to check.")
 
     managers = set(discovery.get("packageManagers") or [])
@@ -259,7 +270,7 @@ def source_results(root: Path, ceiling: Path, discovery: dict[str, Any]) -> list
         gap("Continuous integration", "DEP-CI", "low", "No CI pipeline was found, so nothing builds and tests every change before it ships.", "Add a pipeline (GitHub Actions, GitLab CI, …) that builds and runs the tests.")
 
     if discovery.get("testConfigs") or _exists(roots, "tests", "test", "__tests__", "*/tests", "*/__tests__", "spec"):
-        ok("Automated tests", "DEP-TESTS", "The repository contains automated tests.")
+        ok("Automated tests", "DEP-TESTS", "The source contains automated tests.")
     else:
         gap("Automated tests", "DEP-TESTS", "low", "No automated tests were found.", "Add tests for the main flows, and run them in CI.")
 
@@ -279,3 +290,72 @@ def lint_results(run: Any) -> list[ResultData]:
     if not listed:
         return [ResultData("Dockerfile lint", "passed", code="DEP-LINT", description="Hadolint found no problems in the Dockerfile.")]
     return [ResultData(f"Dockerfile: {f.title}"[:200], "failed", f.severity, f.rule, f"{f.rule} · Hadolint", expected=f.fix or None, actual=f.location) for f in listed[:50]]
+
+
+# ── Mobile ───────────────────────────────────────────────────────────────────
+_APK_SIG_BLOCK = b"APK Sig Block 42"  # v2/v3 signatures sit in this block, not in META-INF
+_JAR_SIGNATURE = ("*.RSA", "*.DSA", "*.EC")
+_SKIP_MOBILE = {"node_modules", ".git", "build", ".gradle", "Pods"}
+
+
+def _has_jar_signature(root: Path) -> bool:
+    meta = root / "META-INF"
+    return meta.is_dir() and any(next(meta.glob(p), None) for p in _JAR_SIGNATURE)
+
+
+def _has_apk_signing_block(apk: Path) -> bool:
+    """Stream the file: the block can be anywhere before the central directory."""
+    tail = b""
+    with open(apk, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            if _APK_SIG_BLOCK in tail + chunk:
+                return True
+            tail = chunk[-len(_APK_SIG_BLOCK) :]
+    return False
+
+
+def mobile_package_signing(root: Path) -> ResultData:
+    """Is the uploaded .apk / .aab / .ipa signed? `root` is the unpacked package."""
+    if (root / "Payload").is_dir():
+        apps = [a for a in (root / "Payload").glob("*.app") if a.is_dir()]
+        signed = bool(apps) and all((a / "_CodeSignature" / "CodeResources").is_file() for a in apps)
+        profile = any((a / "embedded.mobileprovision").is_file() for a in apps)
+        how = "code signature" + (" and provisioning profile" if profile else ", no provisioning profile")
+        return ResultData("Mobile package signing", "passed" if signed else "failed", severity=None if signed else "high", code="DEP-MOBILE-SIGN",
+                          description=f"iOS app has a {how}." if signed else "The iOS app has no code signature (_CodeSignature/CodeResources), so it can't be installed or released.")  # fmt: skip
+    if (root / "BundleConfig.pb").is_file():
+        signed = _has_jar_signature(root)
+        return ResultData("Mobile package signing", "passed" if signed else "failed", severity=None if signed else "high", code="DEP-MOBILE-SIGN",
+                          description="App bundle is signed (META-INF)." if signed else "The app bundle is not signed; Google Play rejects unsigned bundles.")  # fmt: skip
+    apk = root.parent / "artifact.apk"
+    v1 = _has_jar_signature(root)
+    v2 = apk.is_file() and _has_apk_signing_block(apk)
+    schemes = ", ".join(s for s, ok in (("v1 (JAR)", v1), ("v2/v3 (APK Signature Scheme)", v2)) if ok)
+    signed = v1 or v2
+    return ResultData("Mobile package signing", "passed" if signed else "failed", severity=None if signed else "high", code="DEP-MOBILE-SIGN",
+                      description=f"APK is signed: {schemes}." if signed else "The APK has no v1 or v2/v3 signature, so Android won't install it.")  # fmt: skip
+
+
+def _mobile_files(root: Path, pattern: str) -> list[Path]:
+    return [p for p in root.rglob(pattern) if p.is_file() and not _SKIP_MOBILE & set(p.relative_to(root).parts)][:20]
+
+
+def mobile_source_readiness(root: Path) -> list[ResultData]:
+    """Build and release setup of a mobile source repository."""
+    results: list[ResultData] = []
+    gradle = _mobile_files(root, "build.gradle*")
+    pubspec = (root / "pubspec.yaml").is_file()
+    xcode = any(p.suffix in (".xcodeproj", ".xcworkspace") for p in root.rglob("*.xc*") if not _SKIP_MOBILE & set(p.relative_to(root).parts))
+    rn = (root / "package.json").is_file() and any(k in (root / "package.json").read_text(encoding="utf-8", errors="ignore") for k in ('"react-native"', '"expo"'))
+    found = [n for n, ok in (("Gradle", bool(gradle)), ("Flutter", pubspec), ("Xcode", xcode), ("React Native/Expo", rn)) if ok]
+    results.append(ResultData("Mobile build configuration", "passed" if found else "failed", severity=None if found else "medium", code="DEP-MOBILE-BUILD",
+                              description=f"Build setup found: {', '.join(found)}." if found else "No Gradle, Flutter, Xcode or React Native build setup was found."))  # fmt: skip
+    if gradle:
+        text = "\n".join(g.read_text(encoding="utf-8", errors="ignore") for g in gradle)
+        release_signing = re.search(r"signingConfigs\s*\{[^}]*\brelease\b", text, re.S) is not None
+        results.append(ResultData("Android release signing", "passed" if release_signing else "failed", severity=None if release_signing else "low", code="DEP-MOBILE-RELEASE-SIGN",
+                                  description="A release signingConfig is defined in Gradle." if release_signing else "No release signingConfig in Gradle: release builds need signing set up (or Play App Signing)."))  # fmt: skip
+        versioned = re.search(r"versionCode", text) is not None
+        results.append(ResultData("Android version code", "passed" if versioned or pubspec else "failed", severity=None if versioned or pubspec else "low", code="DEP-MOBILE-VERSION",
+                                  description="The app version is set." if versioned or pubspec else "No versionCode in Gradle; each release needs a higher versionCode."))  # fmt: skip
+    return results

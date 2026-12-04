@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Box, FileText, Loader2, Lock, Play, RotateCw, Settings2, Sparkles, Square } from 'lucide-react';
-import { useExplainSandbox, useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
+import { useExplainSandbox, useExplainSource, useSandboxLogs, useStartSandbox, useStopSandbox } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { EditOnly } from '@/components/shared/EditOnly';
@@ -120,8 +120,19 @@ export function SandboxCard({ product, onOpenSettings }: { product: Product; onO
 const OWNER_LABEL = { repo: 'Fix in your repository', agnoguard: 'AgnoGuard limitation', both: 'Fix in repo or AgnoGuard' } as const;
 
 /** AI-written explanation of the failure. Advisory: it never changes any status. */
-export function ExplanationBox({ productId, explanation: e }: { productId: string; explanation: FailureExplanation | null }) {
-  const again = useExplainSandbox(productId);
+export function ExplanationBox({
+  productId,
+  explanation: e,
+  subject = 'sandbox',
+}: {
+  productId: string;
+  explanation: FailureExplanation | null;
+  /** sandbox: why the build failed. intake: what is wrong with the upload. */
+  subject?: 'sandbox' | 'intake';
+}) {
+  const sandboxAgain = useExplainSandbox(productId);
+  const sourceAgain = useExplainSource(productId);
+  const again = subject === 'intake' ? sourceAgain : sandboxAgain;
   const retry = (
     <EditOnly>
       <Button variant="ghost" size="sm" onClick={() => again.mutate(undefined)} disabled={again.isPending || e?.status === 'pending'}>
@@ -135,7 +146,7 @@ export function ExplanationBox({ productId, explanation: e }: { productId: strin
   if (e.status === 'pending')
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> AI is reading the logs…
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> {subject === 'intake' ? 'AI is checking the upload…' : 'AI is reading the logs…'}
       </p>
     );
   if (e.status === 'failed' || !e.content)
@@ -152,7 +163,7 @@ export function ExplanationBox({ productId, explanation: e }: { productId: strin
     <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-          <Sparkles className="h-3 w-3" aria-hidden /> {rules ? 'Log check' : 'AI explanation'}
+          <Sparkles className="h-3 w-3" aria-hidden /> {rules ? (subject === 'intake' ? 'Upload check' : 'Log check') : 'AI explanation'}
         </span>
         <Badge tone={c.owner === 'agnoguard' ? 'info' : 'warning'}>{OWNER_LABEL[c.owner]}</Badge>
       </div>

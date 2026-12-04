@@ -19,7 +19,7 @@ The same vulnerability found by OSV-Scanner and Trivy is listed once.
 - **It needs no sandbox and no Live URL.** It reads the source, so it works for libraries and desktop apps too.
 - **It starts by itself** when the assessment includes Security and the source is ready (after API, UI and performance). Turn off with `AGNOGUARD_AUTO_SECURITY_SCAN=false`.
 - **Run** on the product page opens a dialog: pick the scans, and optionally **Running app**. The first run downloads the scanner images (about 3.2 GB for the source scans, plus 3.4 GB for ZAP the first time you scan the running app).
-- The running-app scan is **passive**: it opens pages and reads responses (a one-minute spider). It never attacks, never sends data-changing requests, and is refused on Production targets. It is never started automatically.
+- The running-app scan is **passive**: it opens pages and reads responses (a one-minute spider). It never attacks and never sends data-changing requests. It is never started automatically, on Production or anywhere else.
 
 ## Results
 

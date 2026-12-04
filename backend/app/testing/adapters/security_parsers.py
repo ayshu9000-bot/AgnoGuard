@@ -74,12 +74,37 @@ def parse_gitleaks(text: str) -> list[Finding] | None:
     data = _load(text) if text.strip() else []
     if not isinstance(data, list):
         return None
-    out = []
+    out: list[Finding] = []
+    per_file_rule: dict[tuple[str, str], int] = {}
     for r in data:
+        if not isinstance(r, dict):
+            continue
         rule = str(r.get("RuleID") or "secret")
-        loc = f"{clean_path(str(r.get('File') or ''))}:{r.get('StartLine')}"
-        # The matched text is never copied: only the rule and where it is.
-        out.append(Finding("gitleaks", "secret", "high", rule, str(r.get("Description") or "Possible secret").strip()[:200], loc, "", "Remove it from the code, rotate the secret, and load it from an environment variable.", key=f"secret:{loc}"))
+        file_path = clean_path(str(r.get("File") or ""))
+        line = r.get("StartLine")
+        col = r.get("StartColumn")
+        loc = f"{file_path}:{line}" + (f":{col}" if col is not None else "")
+        bucket = (file_path, rule)
+        count = per_file_rule.get(bucket, 0) + 1
+        per_file_rule[bucket] = count
+        if count > 5:
+            continue
+        desc = str(r.get("Description") or "Possible secret").strip()[:200]
+        match_preview = str(r.get("Match") or "").strip()[:80]
+        detail = f"Match: {match_preview}" if match_preview else ""
+        out.append(
+            Finding(
+                "gitleaks",
+                "secret",
+                "high",
+                rule,
+                desc,
+                loc,
+                detail,
+                "Remove it from the code, rotate the secret, and load it from an environment variable.",
+                key=f"secret:{rule}:{loc}",
+            )
+        )
     return out
 
 

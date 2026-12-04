@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 ResultStatus = Literal["passed", "failed", "error", "blocked", "unsupported", "inconclusive", "skipped"]
-OutcomeStatus = Literal["completed", "error", "blocked", "cancelled"]
+OutcomeStatus = Literal["completed", "error", "blocked", "cancelled", "needs-input"]
 
 
 @dataclass
@@ -27,6 +27,8 @@ class ResultData:
     screenshot: str | None = None
     error: str | None = None
     duration_ms: int | None = None
+    standard_ref: str | None = None
+    validation_status: Literal["verified", "potential", "inconclusive", "blocked", "not_tested"] | None = None
 
 
 @dataclass
@@ -39,6 +41,8 @@ class AdapterOutcome:
     summary: dict[str, Any] = field(default_factory=dict)
     metrics: dict[str, Any] | None = None
     artifacts: list[dict[str, Any]] = field(default_factory=list)
+    # "needs-input" only: what the app asked for (see testing/needs_input.py). The run waits and is saved.
+    pause: dict[str, Any] | None = None
 
 
 @dataclass
@@ -55,11 +59,22 @@ class RunContext:
     # The product's secret values: removed from everything stored as evidence.
     secrets: list[str] = field(default_factory=list)
     product_id: str = ""
+    # "github" for a repository link; "zip", "apk", "aab" or "ipa" for an uploaded file.
+    source_type: str = ""
     # "sandbox" when the target is the product built and run by AgnoGuard, "live" for an authorised Live URL.
     target_kind: str = "live"
     # Sandbox runs: the container whose network a browser joins, and the app's URL inside it.
     sandbox_network: str | None = None
     sandbox_inner_url: str | None = None
+    # The product's test login (product_settings.login_config), or None. Never written to evidence.
+    login: dict[str, str] | None = None
+    # Why a configured login was not used (e.g. production target without approval).
+    login_note: str | None = None
+    # Continuing a run that stopped for the owner: the saved state is put back into the browser, and what
+    # the owner typed (e.g. password, one-time code) is passed in values. skip_walls = stop asking, record walls as before.
+    resuming: bool = False
+    input_values: dict[str, str] = field(default_factory=dict)
+    skip_walls: bool = False
     # Shows what the run is doing right now (e.g. "Downloading the browser").
     progress: Callable[[str], None] = lambda _detail: None
 
@@ -103,6 +118,15 @@ class ProcessResult:
     seconds: float
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kill a process and its children. On Windows, killing a .bat wrapper or emulator.exe alone
+    leaves the real program (java, qemu) running."""
+    if os.name == "nt" and proc.poll() is None:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+    proc.kill()
+    proc.wait(timeout=10)
+
+
 def run_process(
     cmd: list[str],
     cwd: Path,
@@ -126,8 +150,7 @@ def run_process(
                 last_check = now
                 cancelled = should_cancel()
             if timed_out or cancelled:
-                proc.kill()
-                proc.wait(timeout=10)
+                kill_tree(proc)
                 break
             time.sleep(0.2)
     return ProcessResult(proc.returncode if not (timed_out or cancelled) else None, timed_out, cancelled, time.monotonic() - start)

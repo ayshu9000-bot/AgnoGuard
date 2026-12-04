@@ -149,10 +149,13 @@ def test_adapter_blocks_without_docker(monkeypatch, tmp_path):
 
 
 # ── Real scans (Docker; the first run downloads the scanner images) ──────────
+_TEST_AWS_ID = "AKIA" + "IOSFODNN7EXAMPLE"
+_TEST_AWS_SECRET = "wJalrXUtnFEMI/K7MDENG" + "/bPxRfiCYEXAMPLEKEY"
+
 VULNERABLE = {
     "requirements.txt": "django==2.2.0\nrequests==2.19.0\n",
     "app.py": "import subprocess, yaml\n\n\ndef run(cmd, doc):\n    subprocess.call(cmd, shell=True)\n    return eval(doc), yaml.load(doc)\n",
-    "config.py": 'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\nAWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"\n',
+    "config.py": f'AWS_ACCESS_KEY_ID = "{_TEST_AWS_ID}"\nAWS_SECRET_ACCESS_KEY = "{_TEST_AWS_SECRET}"\n',
     "Dockerfile": "FROM python:3.12\nCOPY . /app\nCMD [\"python\", \"/app/app.py\"]\n",
 }
 
@@ -164,7 +167,7 @@ def _docker_ready() -> bool:
 @pytest.mark.skipif(not _docker_ready(), reason="Docker not available")
 def test_real_scan_finds_the_planted_problems(client, monkeypatch, tmp_path):
     from app.config import settings
-    from tests.conftest import make_zip, wait_ready, wait_run
+    from tests.conftest import make_zip, mark_built, wait_ready, wait_run
 
     monkeypatch.setattr(settings, "auto_run_checks", False)
     r = client.post("/api/v1/products/zip", files={"file": ("vuln.zip", make_zip({f"proj/{k}": v for k, v in VULNERABLE.items()}), "application/zip")},
@@ -172,7 +175,10 @@ def test_real_scan_finds_the_planted_problems(client, monkeypatch, tmp_path):
     pid = r.json()["id"]
     wait_ready(client, pid)
     caps = {c["key"]: c for c in client.get(f"/api/v1/products/{pid}").json()["capabilities"]}
-    assert caps["security"]["status"] == "ready"  # needs no sandbox and no live URL
+    assert caps["security"]["status"] == "needs-build"  # build first, then test
+    mark_built(pid)
+    caps = {c["key"]: c for c in client.get(f"/api/v1/products/{pid}").json()["capabilities"]}
+    assert caps["security"]["status"] == "ready"  # once built, the source scan needs no live URL
 
     started = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "security", "options": {"maxSeconds": 900}})
     assert started.status_code == 201, started.text
@@ -188,7 +194,7 @@ def test_real_scan_finds_the_planted_problems(client, monkeypatch, tmp_path):
     # The secret value is nowhere in the stored evidence or the results.
     stored = Path(__import__("app.testing.evidence", fromlist=["x"]).evidence_root()) / run["id"]
     blob = "".join(p.read_text(encoding="utf-8", errors="replace") for p in stored.glob("*") if p.is_file()) + json.dumps(results)
-    assert "AKIAIOSFODNN7EXAMPLE" not in blob and "wJalrXUtnFEMI/K7MDENG" not in blob
+    assert _TEST_AWS_ID not in blob and _TEST_AWS_SECRET[:22] not in blob
     # No scanner container is left behind.
     time.sleep(1)
     assert not [c for c in docker.leftover_containers() if "sec-" in c]
@@ -205,9 +211,9 @@ def test_real_web_scan_of_a_live_url(client, monkeypatch, no_spec_url):
                     data={"name": "web", "checks": "security", "ownerEmail": "owner@example.com"})  # fmt: skip
     pid = r.json()["id"]
     wait_ready(client, pid)
-    # A source scan needs no target; the running-app scan does.
+    # Nothing is tested before the app is built.
     refused = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "security", "options": {"web": True}})
-    assert refused.status_code == 409 and "sandbox or live URL" in refused.json()["detail"]
+    assert refused.status_code == 409 and "Build the app first" in refused.json()["detail"]
     client.put(f"/api/v1/products/{pid}/target", json={"url": no_spec_url, "environment": "staging", "authorized": True})
     started = client.post(f"/api/v1/products/{pid}/test-runs", json={"capability": "security", "options": {"web": True, "webMinutes": 1, "secrets": False, "code": False, "dependencies": False, "config": False}})
     assert started.status_code == 201, started.text
@@ -223,6 +229,7 @@ def test_security_check_starts_by_itself_and_is_blocked_without_docker(client, m
     from tests.conftest import make_zip, wait_ready, wait_run
 
     monkeypatch.setattr(settings, "auto_run_checks", True)
+    monkeypatch.setattr(settings, "auto_agent_workflow", False)  # the fixed-adapter autorun, not the agent workflow
     monkeypatch.setattr(settings, "auto_security_scan", True)
     monkeypatch.setattr(docker, "status", lambda: (False, "Docker not running"))
     r = client.post("/api/v1/products/zip", files={"file": ("s.zip", make_zip({"p/main.py": "print(1)\n"}), "application/zip")},

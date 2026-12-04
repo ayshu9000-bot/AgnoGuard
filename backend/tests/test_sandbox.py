@@ -41,7 +41,7 @@ def test_node_start_script(tmp: Path):
     write(tmp, {"package.json": json.dumps({"scripts": {"start": "node server.js", "build": "tsc"}}), "package-lock.json": "{}"})
     r = plan(tmp, {})
     assert r.kind == "node" and r.ports[0] == 3000
-    assert "FROM node:22.12.0-alpine" in r.dockerfile
+    assert "FROM node:22.14.0-alpine" in r.dockerfile
     assert "npm ci" in r.dockerfile and "npm run build" in r.dockerfile
     assert "USER node" in r.dockerfile and 'CMD ["npm", "start"]' in r.dockerfile
 
@@ -175,9 +175,9 @@ def test_compatibility_mode(tmp: Path):
         ({".nvmrc": "lts/gallium"}, "node:16.20.2-alpine"),
         ({".node-version": "v20.11.0"}, "node:20.18.1-alpine"),
         ({"engines": {"node": "^14.17.0"}}, "node:14.21.3-alpine"),
-        ({"engines": {"node": ">=16"}}, "node:22.12.0-alpine"),
+        ({"engines": {"node": ">=16"}}, "node:22.14.0-alpine"),
         ({"engines": {"node": "15.x"}}, "node:16.20.2-alpine"),  # nearest supported, not lower
-        ({}, "node:22.12.0-alpine"),
+        ({}, "node:22.14.0-alpine"),
     ],
 )
 def test_node_version_from_the_project(tmp: Path, files, image):

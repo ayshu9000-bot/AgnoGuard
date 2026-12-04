@@ -28,7 +28,7 @@ export function RunsCard({ productId }: { productId: string }) {
             <li key={r.id}>
               <Link to={`/runs/${r.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/40">
                 <span className="w-24 shrink-0 font-medium">{CAPABILITY_LABELS[r.capability]}</span>
-                <RunStatusPill status={r.status} />
+                <RunStatusPill status={r.status} summary={r.summary} />
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{summaryLine(r)}</span>
                 <span className="shrink-0 text-xs text-muted-foreground" title={formatDateTime(r.createdAt)}>
                   {formatRelative(r.createdAt)}

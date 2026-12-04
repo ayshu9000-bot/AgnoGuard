@@ -18,4 +18,4 @@ class ModelProviderFactory:
             return AnthropicProvider(api_key=key)
         if name == "ollama":
             return OllamaCloudProvider(api_key=key)
-        return OpenRouterProvider(api_key=key)
+        return OpenRouterProvider(api_key=key, base_url=ai_settings.chat_url(name))

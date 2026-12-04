@@ -58,7 +58,6 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
           {!collapsed && (
             <div className="min-w-0 leading-tight">
               <div className="text-sm font-semibold tracking-tight">AgnoGuard</div>
-              <div className="truncate text-[11px] text-muted-foreground">Engineering Command Center</div>
             </div>
           )}
         </div>

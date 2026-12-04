@@ -1,4 +1,4 @@
-﻿"""The agents AgnoGuard has, and the ones planned.
+"""The agents AgnoGuard has, and the ones planned.
 
 Built agents really exist in the code. Planned ones are shown as planned: nothing here runs them.
 Every agent follows the same rules: it proposes, fixed code checks and decides; the AI never sets
@@ -44,21 +44,34 @@ class AgentDef:
     summary: str
     rule: str
     inspired_by: str | None = None  # the AWS service the pattern comes from
+    # Which kind of product the agent works on: "web" (sites and APIs), "mobile" (Android/iOS apps), or both.
+    platforms: tuple[str, ...] = ("web", "mobile")
+
+
+PLATFORMS: tuple[dict[str, str], ...] = (
+    {"id": "web", "label": "Web application"},
+    {"id": "mobile", "label": "Mobile application"},
+)
 
 
 AGENTS: tuple[AgentDef, ...] = (
     # ── Built Engineering Lead & Core Agents ──
     AgentDef("orchestrator-agent", "Orchestrator Agent", "planning", True, True, "Master Engineering Orchestrator coordinating all organizations.", "Full lifecycle coordination."),
+    AgentDef("intake-inspector-agent", "Upload & Intake Inspector Agent", "planning", True, True, "Inspects uploaded files, archives, and mobile packages before build to detect damaged, empty, or non-code uploads.", "Pre-build intake validation and AI fix guidance."),
+    AgentDef("stack-discovery-agent", "Stack & Architecture Discovery Agent", "planning", True, True, "Detects languages, frameworks, runtime, start commands, and application type across repositories and uploaded files.", "Stack fingerprinting only. Never modifies code."),
     AgentDef("qa-lead", "QA Lead Agent", "testing", True, True, "Plans, executes, and verifies functional, API, browser, and performance testing suites.", "Proposes tests and validates coverage."),
     AgentDef("security-lead", "Security Lead Agent", "security", True, True, "Discovers vulnerabilities, scans secrets and dependencies, and performs authorized penetration testing.", "SAST, DAST, SCA and secrets audit."),
     AgentDef("devops-lead", "DevOps Lead Agent", "deployment", True, True, "Evaluates container readiness, configures progressive delivery, and maintains production health.", "Container and deployment verification."),
     AgentDef("evidence-auditor", "Evidence Auditor Agent", "security", True, False, "Audits evidence packages and verifies integrity against cryptographic policies.", "Fixed rules. No AI."),
     AgentDef("testing-agent", "Testing Agent", "planning", True, True, "Plain request to a checked test plan.", "Proposes only. You approve. Limits enforced."),
-    AgentDef("ui-journeys", "UI Journey Agent", "testing", True, True, "Uses the app like a visitor.", "Every step checked. No form sent without approval."),
+    AgentDef("ui-journeys", "UI Journey Agent", "testing", True, True, "Uses the web app in a browser like a visitor.", "Every step checked. No form sent without approval.", platforms=("web",)),
     AgentDef("failure-explainer", "Failure Explainer Agent", "monitoring", True, True, "Explains a failed build.", "Advisory. Never changes a result."),
     AgentDef("api-actions", "API Action Agent", "testing", True, False, "Follows an id from a list to its item, from the API spec.", "GET only. Sends no data. Fixed code.", "Bedrock Agents"),
     AgentDef("orchestrator", "Orchestrator Agent", "planning", True, False, "Runs the checks in order.", "Fixed code. No AI."),
     AgentDef("policy-engine", "Policy Engine Agent", "security", True, False, "PASS, FAIL or INCONCLUSIVE.", "Fixed rules. No AI."),
+    # ── Mobile apps (testing/adapters/mobile_ui_adapter.py, mobile_security.py) ──
+    AgentDef("mobile-ui", "Mobile UI Agent", "testing", True, True, "Writes Maestro flows and taps through the Android app on an emulator.", "Runs only in the isolated emulator. Every step checked.", platforms=("mobile",)),
+    AgentDef("mobile-security", "Mobile Security Agent", "security", True, False, "Checks AndroidManifest.xml and iOS Info.plist for risky settings.", "Read-only. Fixed rules. No AI.", platforms=("mobile",)),
     # ── Planned, AWS-inspired ──
     AgentDef("remediation", "Remediation Agent", "security", False, True, "Finding to fix, as a diff.", "Diff only. The scanner must confirm the fix.", "Amazon Q Developer"),
     AgentDef("upgrade", "Upgrade Agent", "deployment", False, True, "Moves old packages and runtimes forward.", "Builds and tests in the sandbox. Diff only.", "Amazon Q Code Transformation"),
@@ -160,7 +173,7 @@ def listing(db: Session) -> list[dict]:
             "assignedTools": assigned_tools,
             "currentObjective": objective, "assessmentId": None, "productName": product.name if product else None,
             "startedAt": None, "lastEvent": event,
-            "built": a.built, "usesAi": a.uses_ai, "summary": a.summary, "rule": a.rule, "inspiredBy": a.inspired_by,
+            "built": a.built, "usesAi": a.uses_ai, "summary": a.summary, "rule": a.rule, "inspiredBy": a.inspired_by, "platforms": list(a.platforms),
             "systemPrompt": effective_prompt, "defaultSystemPrompt": default_prompt,
         })  # fmt: skip
     return out
@@ -186,6 +199,6 @@ def inventory(db: Session) -> list[dict]:
             "currentObjective": None, "assessmentId": None, "productName": None, "startedAt": None,
             "lastEvent": None if on else ("Planned" if planned else "Turned off"),
             "built": not planned, "usesAi": True, "summary": c.description or c.purpose, "rule": "; ".join(c.restrictions or []),
-            "inspiredBy": None, "systemPrompt": c.system_prompt, "defaultSystemPrompt": c.system_prompt,
+            "inspiredBy": None, "platforms": [p["id"] for p in PLATFORMS], "systemPrompt": c.system_prompt, "defaultSystemPrompt": c.system_prompt,
         })  # fmt: skip
     return items

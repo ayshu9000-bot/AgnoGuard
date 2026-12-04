@@ -4,7 +4,7 @@ from app import agents, ai_settings
 
 from .conftest import signed_in
 
-BUILT = {"testing-agent", "ui-journeys", "failure-explainer", "api-actions", "orchestrator", "policy-engine"}
+BUILT = {"orchestrator-agent", "qa-lead", "security-lead", "devops-lead", "evidence-auditor", "mobile-ui", "mobile-security", "testing-agent", "ui-journeys", "failure-explainer", "api-actions", "orchestrator", "policy-engine"}
 PLANNED = {"remediation", "upgrade", "developer", "reachability", "ops"}
 
 

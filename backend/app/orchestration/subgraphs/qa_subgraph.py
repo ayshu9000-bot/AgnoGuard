@@ -20,7 +20,9 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from ...config import settings
+from ...products.source_check import discovery_of, source_type_of
 from ...testing import evidence
+from ...testing import service as testing_service
 from ...testing.adapters.base import RunContext
 from ...testing.adapters.locust_adapter import LocustAdapter
 from ...testing.adapters.pytest_adapter import PytestAdapter
@@ -157,17 +159,39 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
     new_findings: list[FindingRecord] = []
     new_provenance: dict[str, EvidenceProvenanceRecord] = {}
     
-    # Check sandbox readiness for runtime tests
-    sandbox_ready = sandbox is not None and sandbox.status == "ready"
-    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else "http://127.0.0.1:8000"
+    # Check sandbox or Live URL readiness for web runtime tests (mobile UI runs on Android Emulator, no web sandbox needed)
+    # "application_profile" is not an EngineeringState key, so LangGraph drops it from the state:
+    # read the intake's profile from metadata, and the source type from the stored product.
+    metadata = state.get("metadata") or {}
+    app_profile = dict(
+        state.get("application_profile")
+        or metadata.get("application_profile")
+        or (metadata.get("plan") or {}).get("applicationProfile")
+        or {}
+    )
+    try:
+        stored_source_type, stored_discovery = source_type_of(product_id), discovery_of(product_id)
+    except Exception as exc:  # database unreachable: fall back to the profile
+        log.warning("Could not read the stored analysis of product %s: %s", product_id, exc)
+        stored_source_type, stored_discovery = "", {}
+    source_type = str(stored_source_type or app_profile.get("sourceType") or "").lower()
+    app_profile = {**app_profile, **stored_discovery}  # what the product analysis found (frameworks, hybrid parts)
+    is_hybrid = bool(app_profile.get("hybrid"))
+    app_type = str(app_profile.get("applicationType") or "").lower()
+    is_mobile = source_type in ("apk", "aab", "ipa") or app_type in ("mobile-app", "mobile-artifact")
+
+    target_url = sandbox.target_url if (sandbox and sandbox.target_url) else ""
+    sandbox_ready = sandbox is not None and sandbox.status in ("ready", "running") and bool(target_url)
     
     for chk in qa_checks:
         cid = chk.check_execution_id
         cap = chk.capability
         
-        # Runtime tests require a healthy sandbox
+        # Web runtime tests require a healthy sandbox or Live URL; mobile UI runs on Android Emulator
         is_runtime = cap in ("api", "performance", "ui")
-        if is_runtime and not sandbox_ready:
+        # A hybrid app's UI is tested in the browser too, so it needs the web sandbox like any web app.
+        needs_web_sandbox = is_runtime and not (is_mobile and not is_hybrid and cap == "ui")
+        if needs_web_sandbox and not sandbox_ready:
             infra_reason = (
                 f"Infrastructure blocker: sandbox not ready (status: {sandbox.status if sandbox else 'none'}). "
                 "Runtime tests cannot proceed without a healthy environment."
@@ -193,24 +217,38 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
         max_concurrency = testing_bounds.max_concurrency if testing_bounds else 10
         max_duration = testing_bounds.max_duration_seconds if testing_bounds else 60
         
+        plan = state.get("execution_plan") or {}
+        focus_goals = [str(g) for g in (plan.get("focusGoals") or []) if g][:5]
+        allow_form_submit = bool(plan.get("allowFormSubmit"))
+
         options: dict[str, Any] = {
             "rate_per_second": min(max_rps, 20),
             "max_seconds": min(max_duration, 60),
             "users": min(max_concurrency, 10),
             "duration_seconds": min(max_duration, 60),
             "max_pages": 5,
+            "source_type": source_type,
+            "goals": focus_goals,
+            "allow_form_submit": allow_form_submit,
+            "journeys": True,
         }
         
+        if cap == "ui":  # opening the screens of a single-page app by clicking needs more time than an API check
+            options["max_seconds"] = max(options["max_seconds"], 120)
+
         ctx = RunContext(
             run_id=tool_run_id,
             target_url=target_url,
             options=options,
             work_dir=work_dir,
             product_root=root,
-            discovery={},
+            # The adapters choose mobile or web tooling from this.
+            discovery={**app_profile, "sourceType": source_type},
             should_cancel=lambda: False,
             product_id=product_id,
+            source_type=source_type,
             target_kind="sandbox",
+            **testing_service.agent_run_context(product_id, cap, target_url),
         )
         
         try:
@@ -234,6 +272,16 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
             
             check_outcome: CheckOutcome = "not-passed" if (has_failures or has_errors) else "passed"
             check_status: CheckStatus = "failed" if has_errors else "done"
+            # A check that could not run is never a pass.
+            could_not_run = outcome.status in ("blocked", "cancelled") or any(r.status == "blocked" for r in outcome.results)
+            if could_not_run and not (has_failures or has_errors):
+                check_outcome, check_status = "not-run", "blocked"
+            if outcome.status == "needs-input":
+                # The app asked for a sign-in or code. Not a pass, not a failure: it waits for the owner on a real
+                # run (product page), and the saved browser state lets it continue from where it stopped.
+                parked = testing_service.park_for_input(workflow_run_id, product_id, tool_run_id, cap, target_url, options, outcome)
+                check_outcome, check_status = "not-run", "waiting" if parked else "blocked"
+                outcome.detail = f"Waiting for your input: {outcome.detail}" if parked else outcome.detail
             
             updated_checks[cid] = CheckStateRecord(
                 check_execution_id=cid,

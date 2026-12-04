@@ -25,7 +25,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from ... import ai_client, ai_settings
 from ...config import settings
 from ...sandbox import docker
-from .. import evidence
+from .. import coverage as coverage_of
+from .. import evidence, needs_input
 from ..redact import redact
 from . import ui_browser_use
 from .base import AdapterOutcome, ResultData, RunContext
@@ -67,6 +68,9 @@ class UiTestOptions(BaseModel):
     journey_seconds: int = Field(300, ge=60, le=900, alias="journeySeconds")
     goals: list[str] = Field(default_factory=list, max_length=5)
     allow_form_submit: bool = Field(False, alias="allowFormSubmit")
+    # Open the screens of a single-page app by clicking safe controls (never log out, delete, send or submit).
+    explore: bool = True
+    max_clicks: int = Field(25, ge=0, le=100, alias="maxClicks")
     # Which AI agent runs the journeys; None = AGNOGUARD_UI_AGENT (Browser Use by default).
     agent: Literal["browser-use", "agnoguard"] | None = None
 
@@ -109,6 +113,13 @@ class UiAdapter:
         return TOOL_VERSION
 
     def run(self, ctx: RunContext) -> AdapterOutcome:
+        native_app = ctx.discovery.get("applicationType") in ("mobile-app", "mobile-artifact") or str(ctx.discovery.get("sourceType") or "").lower() in ("apk", "aab", "ipa")
+        # A hybrid app with a running web part is tested in the browser; the emulator tests its Android build.
+        has_web_address = ctx.target_url.startswith(("http://", "https://"))  # never "mobile app" or another label
+        if native_app and not (ctx.discovery.get("hybrid") and has_web_address):
+            from . import mobile_ui_adapter
+
+            return mobile_ui_adapter.run_mobile_ui(ctx)
         outcome = lambda status, detail=None, **kw: AdapterOutcome(status=status, tool=TOOL, tool_version=TOOL_VERSION, detail=detail, **kw)  # noqa: E731
         opts = UiTestOptions.model_validate(ctx.options)
 
@@ -153,10 +164,20 @@ class UiAdapter:
             "outDir": "/tmp/agnoguard-out",
             "journeys": use_journeys,
             "allowFormSubmit": use_journeys and opts.allow_form_submit and not use_bu,
+            # A sign-in, code or CAPTCHA the crawler can't pass stops the run and waits for the owner.
+            "rules": needs_input.crawler_rules(),
+            "explore": opts.explore and opts.max_clicks > 0,
+            "exploreClicks": opts.max_clicks,
+            "exploreRules": json.loads((Path(__file__).resolve().parent.parent / "explore_rules.json").read_text(encoding="utf-8")),
+            "pauseOnInput": settings.pause_for_input,
+            "skipWalls": ctx.skip_walls,
+            "resume": ctx.resuming,
+            "resumeFrom": "/tmp/agnoguard-resume" if ctx.resuming else None,
         }
-        (work / "config-public.json").write_text(json.dumps({**config, "headers": sorted(ctx.headers)}, indent=2), encoding="utf-8")
-        config_path = work / "config.json"  # with header values; deleted with the work folder and the container
-        config_path.write_text(json.dumps({**config, "headers": ctx.headers}), encoding="utf-8")
+        public_login = {"configured": True, "loginPath": ctx.login.get("login_path") or opts.start_path} if ctx.login else {"configured": False}
+        (work / "config-public.json").write_text(json.dumps({**config, "headers": sorted(ctx.headers), "login": public_login}, indent=2), encoding="utf-8")
+        config_path = work / "config.json"  # with header values and the login; deleted with the work folder and the container
+        config_path.write_text(json.dumps({**config, "headers": ctx.headers, "login": ctx.login, "input": ctx.input_values}), encoding="utf-8")
 
         name = f"agnoguard-ui-{ctx.run_id.replace('_', '-')}"
         ctx.progress("Opening pages")
@@ -169,6 +190,12 @@ class UiAdapter:
                 return outcome("error", "Browser couldn't start", results=[ResultData("Browser", "error", error=redact(created.stderr[-1500:]))])
             for src, dest in ((CRAWLER, "/tmp/ui_crawler.py"), (config_path, "/tmp/agnoguard-ui.json")):
                 if docker.run(["cp", str(src), f"{name}:{dest}"], timeout=60).returncode != 0:
+                    return outcome("error", "Browser couldn't start")
+            if ctx.resuming:  # the pages done so far, what is left and the browser's cookies go back in
+                saved_out = work / "resume-out"
+                if not needs_input.restore(ctx.run_id, saved_out):
+                    return outcome("error", "The saved state of this run is gone", results=[ResultData("Continue", "error", error="The run stopped for input, but its saved state was deleted. Start the check again.")])
+                if docker.run(["cp", str(saved_out) + "/.", f"{name}:/tmp/agnoguard-resume"], timeout=120).returncode != 0:
                     return outcome("error", "Browser couldn't start")
             session = BrowserSession([docker.cli() or "docker", "start", "--attach", "--interactive", name], work / "browser.log", docker.env())
             try:
@@ -213,10 +240,25 @@ class UiAdapter:
             data = json.loads(results_file.read_text(encoding="utf-8"))
         except ValueError:
             return outcome("error", "Browser output unreadable", artifacts=artifacts)
+        wait = needs_input.need_from_crawler(data.get("paused"))
+        if wait:  # stop here: save where we are; the run continues when the owner answers
+            needs_input.save_pause(ctx.run_id, work / "out")
+            wall_shot = work / "out" / "shot-wall.png"
+            if wait["screenshot"] and wall_shot.is_file() and wall_shot.stat().st_size <= MAX_SHOT_BYTES:
+                with open(wall_shot, "rb") as fh:
+                    if fh.read(8) == PNG_MAGIC:
+                        art = evidence.store_file(ctx.run_id, wall_shot, "ui-shot-wall.png", "screenshot", "Screenshot · where it stopped", sanitize=False)
+                        if art:
+                            artifacts.append(art)
+            return outcome("needs-input", wait["reason"], artifacts=artifacts, pause=wait)
         shots = _store_screenshots(ctx.run_id, work / "out", data.get("pages") or [])
         artifacts += list(shots.values())
+        login_shot = _store_login_screenshot(ctx.run_id, work / "out", data.get("login"))
+        if login_shot:
+            artifacts.append(login_shot)
+            shots["shot-login.png"] = login_shot
         artifacts.append(evidence.store_text(ctx.run_id, "ui-results.json", json.dumps(_public_paths(data, base, ctx.target_url), indent=2), "report", "Pages visited", secrets=hidden))
-        results, summary = to_results(data, shots)
+        results, summary = to_results(data, shots, login_note=ctx.login_note)
         if not data.get("pages"):
             return outcome("error", "No pages opened", artifacts=artifacts, summary=summary, results=[ResultData("Crawl", "error", error="The browser opened no pages. Nothing was tested.")])
         summary["browser"] = data.get("browser")
@@ -246,8 +288,16 @@ class UiAdapter:
             results += journey_results(records, jshots)
             public = _public_paths({"journeys": records}, base, ctx.target_url)
             artifacts.append(evidence.store_text(ctx.run_id, "ui-journeys.json", json.dumps(public, indent=2), "report", "AI journeys (steps)", secrets=hidden))
+        # How much of the app was really reached, and one honest outcome (never "passed" just because the tool finished).
+        login_gap = any(r.code == "UI-LOGIN" and r.status in ("blocked", "inconclusive") for r in results)
+        cov = coverage_of.build(data, records, bool(opts.journeys), use_journeys, journey_note, login_gap)
+        results.append(coverage_of.result(cov))
+        result_outcome = coverage_of.outcome(results, cov)
         jr = [r for r in results if r.name.startswith("Journey: ")]
         summary.update({
+            "coverage": cov,
+            "outcome": result_outcome,
+            "outcomeLabel": guidance_outcome_label(result_outcome),
             "journeys": len(jr),
             "journeysPassed": sum(r.status == "passed" for r in jr),
             "journeysFailed": sum(r.status == "failed" for r in jr),
@@ -342,8 +392,48 @@ def _public_paths(data: dict[str, Any], inner_base: str, public_base: str) -> di
 
 
 # ── Results ──────────────────────────────────────────────────────────────────
-def to_results(data: dict[str, Any], shots: dict[str, dict[str, Any]]) -> tuple[list[ResultData], dict[str, Any]]:
-    results: list[ResultData] = []
+def _store_login_screenshot(run_id: str, out: Path, login: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not login or login.get("screenshot") != "shot-login.png":
+        return None
+    src = out / "shot-login.png"
+    if not src.is_file() or src.stat().st_size > MAX_SHOT_BYTES:
+        return None
+    with open(src, "rb") as fh:
+        if fh.read(8) != PNG_MAGIC:
+            return None
+    return evidence.store_file(run_id, src, "ui-shot-login.png", "screenshot", "Screenshot · after signing in", sanitize=False)
+
+
+def login_results(data: dict[str, Any], shots: dict[str, dict[str, Any]], login_note: str | None = None) -> list[ResultData]:
+    """What happened with signing in: passed, blocked (refused or not found), or not set while pages ask for it."""
+    login = data.get("login")
+    shot = shots.get("shot-login.png")
+    walls = sorted({str(p.get("path") or "/") for p in data.get("pages") or [] if p.get("asksLogin")})
+    if login and login.get("configured"):
+        if login.get("ok"):
+            return [ResultData(
+                name="Login", status="passed", code="UI-LOGIN",
+                description=f"Signed in with the test account on {login.get('loginPath')}; the pages after it were tested signed in (landed on {login.get('finalPath')}).",
+                evidence=[shot["name"]] if shot else [], screenshot=shot["name"] if shot else None,
+            )]  # fmt: skip
+        return [ResultData(
+            name="Login", status="blocked", severity="high", code="UI-LOGIN",
+            description="Login failed, so only the pages open without signing in were tested.",
+            expected="Signed in with the product's test login", actual=str(login.get("reason") or "Login failed"),
+            evidence=[shot["name"]] if shot else [], screenshot=shot["name"] if shot else None,
+        )]  # fmt: skip
+    if walls:
+        why = login_note or "No test login is set for this product."
+        return [ResultData(
+            name="Needs a test login", status="blocked", code="UI-LOGIN",
+            description=f"{why} These pages ask for a password, so what is behind them was not tested:\n" + "\n".join(walls[:20])
+                        + "\nAdd a username and password under the product's Test login to test them.",
+        )]  # fmt: skip
+    return []
+
+
+def to_results(data: dict[str, Any], shots: dict[str, dict[str, Any]], login_note: str | None = None) -> tuple[list[ResultData], dict[str, Any]]:
+    results: list[ResultData] = login_results(data, shots, login_note)
     counts = {"pages": 0, "brokenPages": 0, "jsErrors": 0, "failedRequests": 0, "forms": 0}
     for p in data.get("pages") or []:
         counts["pages"] += 1
@@ -446,6 +536,12 @@ def to_results(data: dict[str, Any], shots: dict[str, dict[str, Any]]) -> tuple[
         "blockedRequests": len(blocked),
     }
     return results, summary
+
+
+def guidance_outcome_label(code: str) -> str:
+    from ... import guidance
+
+    return guidance.catalog()["coverage"]["outcomes"][code]
 
 
 def _reachable(url: str, headers: dict[str, str]) -> bool:

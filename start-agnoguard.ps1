@@ -23,7 +23,14 @@ foreach ($port in @(8000, 5173)) {
     }
 }
 
-# 3. Start Backend
+# 3. The database first: starts Docker Desktop and the PostgreSQL container when needed
+& (Join-Path $PSScriptRoot "ensure-database.ps1")
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "AgnoGuard can't start without its database. Fix the problem above, then run this again."
+    exit 1
+}
+
+# 3b. Start Backend
 $backendDir = Join-Path $PSScriptRoot "backend"
 $uvicornExe = Join-Path $backendDir ".venv\Scripts\uvicorn.exe"
 # First run: create backend\.env (AI key, upload size, limits) from the documented example.

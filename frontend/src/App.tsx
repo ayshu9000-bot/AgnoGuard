@@ -7,6 +7,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ApiError, shouldRetry } from '@/api/errors';
 import { queryKeys } from '@/api/queries';
 import { AuthGate } from '@/features/auth/AuthGate';
+import { AuditLogPage } from '@/features/audit/AuditLogPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { AppShell } from '@/components/layout/AppShell';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -79,6 +80,7 @@ export function App() {
                     <Routes>
                       <Route element={<AppShell />}>
                         <Route path="admin/users" element={<UsersPage />} />
+                        <Route path="audit-log" element={<AuditLogPage />} />
                         <Route index element={<OverviewPage />} />
                         <Route path="products" element={<ProductsPage />} />
                         <Route path="products/:productId" element={<ProductDetailPage />} />

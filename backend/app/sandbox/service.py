@@ -23,15 +23,57 @@ from ..jobs import JobCancelled, enqueue, handler
 from ..models import Job, Product, Sandbox, utcnow
 from ..testing.adapters.base import run_process
 from ..testing.redact import redact
-from . import docker
+from . import build_progress, docker
 from .recipe import DOCKERIGNORE, LEGACY_SIGNATURES, Unsupported, plan
 from .services import LABELS as SERVICE_LABELS
 
 log = logging.getLogger("agnoguard.sandbox")
 
 RUNTIME_CHECKS = {"ui", "api", "performance", "deployment"}
-NO_WEB_SERVER = {"library", "desktop"}
+NO_WEB_SERVER = {"library", "desktop", "mobile-app", "mobile-artifact"}
 ACTIVE = ("building", "starting")
+
+
+def build_state(product: Product) -> str:
+    """not-needed | waiting | building | built | failed: where the app's build stands.
+
+    Nothing is built when the owner tests a live URL, or when the upload is already built
+    (an .apk) or has nothing that runs. A stopped sandbox has to be built and started again.
+    """
+    if product.target_url and product.target_authorized_at:
+        return "not-needed"
+    if not needs_web_server(product.discovery):
+        return "not-needed"
+    status = product.sandbox.status if product.sandbox else None
+    if status in ACTIVE:
+        return "building"
+    if status == "running":
+        return "built"
+    return "failed" if status == "failed" else "waiting"
+
+
+def build_blocker(product: Product) -> str | None:
+    """Why testing can't start yet because the app isn't built, or None (built, or nothing to build)."""
+    state = build_state(product)
+    if state in ("built", "not-needed"):
+        return None
+    if state == "building":
+        return "Building the app…"
+    if state == "failed":
+        return "The build failed: fix it, then build again"
+    if ((product.discovery or {}).get("preflight") or {}).get("confirmed") is False:
+        return "Confirm the pre-flight report to build the app"
+    return "Build the app first"
+
+
+def needs_web_server(discovery: dict | None) -> bool:
+    """Whether the sandbox should run this product's web part.
+
+    A hybrid app (Capacitor / Ionic) is a web app packed as a mobile app: its web part runs like any
+    web app, and its Android part is tested on the emulator.
+    """
+    d = discovery or {}
+    return bool(d.get("hybrid")) or d.get("applicationType") not in NO_WEB_SERVER
 
 
 class SandboxError(Exception):
@@ -69,8 +111,30 @@ def _note(product_id: str, text: str, *, reset: bool = False) -> None:
         log.warning("Could not write the activity trail for %s", product_id)
 
 
-def activity(product: Product) -> dict:
-    """What the build is doing right now: status, the step trail, and the live log (secrets redacted)."""
+def _build_progress(product: Product, steps: list[dict[str, str]]) -> dict | None:
+    """Where the build stands: current step in words, time used against the limit, and how long it has been quiet."""
+    sb = product.sandbox
+    log_file = settings.sandbox_dir / product.id / "build.log"
+    if not steps or not log_file.exists():
+        return None
+    active = bool(sb and sb.status in ACTIVE)
+    now = datetime.now(UTC)
+    started = datetime.fromisoformat(steps[0]["at"])
+    ended = now if active else datetime.fromisoformat(steps[-1]["at"])
+    quiet = max(0, int(now.timestamp() - log_file.stat().st_mtime)) if active else None
+    text = log_file.read_text(encoding="utf-8", errors="replace")[-200_000:]
+    return {
+        "elapsedSeconds": max(0, int((ended - started).total_seconds())),
+        "limitSeconds": settings.sandbox_build_timeout_s,
+        "quietSeconds": quiet,
+        "step": build_progress.current_step(text),
+    }
+
+
+def activity(product: Product, full: bool = False) -> dict:
+    """What the build is doing right now: status, the step trail, and the live log (secrets redacted).
+
+    The log has download ticks and package warnings folded into counts unless `full` is asked for."""
     steps: list[dict[str, str]] = []
     path = settings.sandbox_dir / product.id / ACTIVITY_LOG
     if path.exists():
@@ -79,18 +143,16 @@ def activity(product: Product) -> dict:
             if text and (not steps or steps[-1]["text"] != text):
                 steps.append({"at": at, "text": product_secrets_redacted(product.id, text)})
     sb = product.sandbox
+    log_text, hidden = (logs(product), {}) if full else build_progress.tidy(logs(product))
     return {
         "status": sb.status if sb else "none",
         "detail": sb.detail if sb else None,
         "recipe": sb.recipe if sb else None,
         "steps": steps,
-        "log": logs(product),
+        "log": log_text,
+        "hidden": hidden,
+        "progress": _build_progress(product, steps),
     }
-
-
-def running_url(product: Product) -> str | None:
-    sb = product.sandbox
-    return sb.url if sb and sb.status == "running" and sb.url else None
 
 
 # ── Start / stop ─────────────────────────────────────────────────────────────
@@ -227,11 +289,8 @@ def maybe_autostart(db: Session, product: Product, user_id: str) -> None:
     """Start the sandbox when the latest assessment needs a running app and no live URL is set."""
     if not settings.sandbox_autostart or product.status != "ready" or product.target_url:
         return
-    if (product.discovery or {}).get("applicationType") in NO_WEB_SERVER:
+    if not needs_web_server(product.discovery):
         return  # nothing to run; app checks are skipped for these
-    current = assessments.latest(db, product.id)
-    if current is None or not RUNTIME_CHECKS & set(current.checks):
-        return
     if product.sandbox and product.sandbox.status in (*ACTIVE, "running"):
         return
     if not docker.status()[0]:
@@ -273,6 +332,7 @@ def _set(db: Session, sb: Sandbox, status: str, detail: str | None) -> None:
     db.commit()
     _note(sb.product_id, detail or status.capitalize())
     if status == "failed":
+        audit.record(db, "system", "sandbox.failed", "product", sb.product_id, {"reason": detail})
         _explain(db, sb)
 
 
@@ -397,7 +457,7 @@ def _bring_up(db: Session, job: Job) -> None:
         if recipe.dockerfile is not None:
             dockerfile = work / "Dockerfile"
             dockerfile.write_text(recipe.dockerfile, encoding="utf-8")
-            (work / "Dockerfile.dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")
+            (work / "Dockerfile.dockerignore").write_text(DOCKERIGNORE + "".join(f"{p}\n" for p in recipe.ignore), encoding="utf-8")
         else:
             dockerfile = context / "Dockerfile"
 
@@ -500,9 +560,17 @@ def _bring_up(db: Session, job: Job) -> None:
     sb.url, sb.started_at, sb.expires_at = url, now, now + timedelta(minutes=settings.sandbox_ttl_minutes)
     _set(db, sb, "running", recipe.note)
     audit.record(db, job.owner_id, "sandbox.running", "product", product.id, {"recipe": recipe.kind, "url": url})
+    from ..products.service import start_checks_after_build  # late import: products depend on the sandbox
     from ..testing.service import autorun_safely  # late import: testing depends on sandbox state
 
-    autorun_safely(db, product.id, job.owner_id)
+    # The checks that waited for this build start now; a later manual start only runs the automatic checks.
+    try:
+        started = start_checks_after_build(db, product, job.owner_id)
+    except Exception:
+        log.exception("Starting the checks after the build failed for %s", product.id)
+        started = False
+    if not started:
+        autorun_safely(db, product.id, job.owner_id)
 
 
 def _wait_healthy(container: str, ports: list[int], job_id: str, ports_of: str | None = None) -> str | None:
@@ -530,12 +598,31 @@ def _wait_healthy(container: str, ports: list[int], job_id: str, ports_of: str |
 
 
 # ── Expiry and leftovers ─────────────────────────────────────────────────────
+def touch(db: Session, product_id: str) -> None:
+    """The app is being used: the timer starts again. Called when a check starts and when it finishes."""
+    sb = db.get(Sandbox, product_id)
+    if sb is not None and sb.status == "running":
+        sb.expires_at = datetime.now(UTC) + timedelta(minutes=settings.sandbox_ttl_minutes)
+        db.commit()
+
+
+def _in_use(db: Session, product_id: str) -> bool:
+    """A check is queued, running or waiting for the owner: stopping the app now would break it."""
+    from ..models import TestRun  # late import: testing depends on the sandbox
+
+    return db.scalars(select(TestRun.id).where(TestRun.product_id == product_id, TestRun.status.in_(("queued", "running", "needs-input"))).limit(1)).first() is not None
+
+
 def _expire_once() -> None:
     with SessionLocal() as db:
         now = datetime.now(UTC)
         for sb in db.scalars(select(Sandbox).where(Sandbox.status == "running")):
             expires = sb.expires_at.replace(tzinfo=UTC) if sb.expires_at and sb.expires_at.tzinfo is None else sb.expires_at
             if expires and expires <= now:
+                if _in_use(db, sb.product_id):  # a check is using it: give it more time instead of stopping it under the check
+                    sb.expires_at = now + timedelta(minutes=settings.sandbox_ttl_minutes)
+                    db.commit()
+                    continue
                 product = db.get(Product, sb.product_id)
                 if product:
                     stop(db, product, "Stopped after time limit")
@@ -581,9 +668,10 @@ class Reaper:
             except Exception:
                 log.exception("Sandbox expiry check failed")
             try:
-                from ..testing.service import stop_overdue_runs  # late import: testing depends on sandbox state
+                from ..testing.service import expire_waiting_runs, stop_overdue_runs  # late import: testing depends on sandbox state
 
                 stop_overdue_runs()
+                expire_waiting_runs()
             except Exception:
                 log.exception("Check time limit failed")
             try:
