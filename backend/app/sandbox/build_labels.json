@@ -1,0 +1,10 @@
+[
+  {"pattern": "^FROM\\b", "label": "Downloading the base image"},
+  {"pattern": "^WORKDIR\\b", "label": "Preparing the app folder"},
+  {"pattern": "^COPY\\b", "label": "Copying your files in"},
+  {"pattern": "\\bnpm (ci|install)\\b|\\byarn install\\b|\\bpnpm install\\b", "label": "Installing packages"},
+  {"pattern": "\\bnpm run build\\b|\\bvite build\\b", "label": "Building the app"},
+  {"pattern": "\\bpip install\\b", "label": "Installing Python packages"},
+  {"pattern": "\\bapt-get\\b|\\bapk add\\b", "label": "Installing system packages"},
+  {"pattern": "\\bchown\\b|\\bchmod\\b", "label": "Setting file permissions"}
+]

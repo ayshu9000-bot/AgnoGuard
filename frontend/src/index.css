@@ -1,0 +1,278 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 216 33% 98%;
+    --foreground: 222 36% 12%;
+    --sidebar: 216 33% 96%;
+    --card: 0 0% 100%;
+    --muted: 216 24% 94%;
+    --muted-foreground: 220 14% 46%;
+    --border: 216 20% 89%;
+    --input: 216 20% 84%;
+    --ring: 239 84% 60%;
+    --primary: 239 84% 60%;
+    --primary-foreground: 0 0% 100%;
+    --accent: 192 91% 38%;
+    --accent-foreground: 0 0% 100%;
+    --success: 160 84% 34%;
+    --warning: 32 95% 44%;
+    --danger: 347 77% 50%;
+    --info: 217 91% 55%;
+    --radius: 0.75rem;
+    color-scheme: light;
+  }
+
+  .dark {
+    --background: 222 35% 5%;
+    --foreground: 214 32% 94%;
+    --sidebar: 222 34% 7%;
+    --card: 222 33% 10%;
+    --muted: 222 28% 15%;
+    --muted-foreground: 218 16% 62%;
+    --border: 222 26% 17%;
+    --input: 222 24% 23%;
+    --ring: 234 89% 74%;
+    --primary: 239 84% 68%;
+    --primary-foreground: 222 47% 8%;
+    --accent: 188 94% 53%;
+    --accent-foreground: 222 47% 8%;
+    --success: 158 64% 52%;
+    --warning: 38 92% 58%;
+    --danger: 350 89% 64%;
+    --info: 199 89% 60%;
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/25 selection:text-foreground;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+}
+
+/* Antigravity Architectural Grid & Glass Surfaces */
+.bg-antigravity-grid {
+  background-image:
+    radial-gradient(circle at 50% -10%, hsl(var(--primary) / 0.11), transparent 55%),
+    radial-gradient(circle at 85% 10%, hsl(var(--accent) / 0.06), transparent 40%),
+    linear-gradient(to right, hsl(var(--border) / 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(var(--border) / 0.45) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+}
+
+.dark .bg-antigravity-grid {
+  background-image:
+    radial-gradient(circle at 50% -10%, hsl(var(--primary) / 0.14), transparent 55%),
+    radial-gradient(circle at 85% 10%, hsl(var(--accent) / 0.08), transparent 42%),
+    linear-gradient(to right, hsl(var(--border) / 0.35) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(var(--border) / 0.35) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+}
+
+.glass-panel {
+  background: hsl(var(--card) / 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.antigravity-card {
+  @apply rounded-xl border border-border bg-card shadow-card transition-all duration-150;
+}
+
+.dark .antigravity-card {
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.04), 0 4px 16px -4px rgb(0 0 0 / 0.45);
+}
+
+.antigravity-gradient-text {
+  background: linear-gradient(135deg, #818cf8 0%, #38bdf8 55%, #a78bfa 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
+
+/* Ant Design Card & Table polish for Antigravity surface depth */
+.ant-card {
+  border-color: hsl(var(--border)) !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease !important;
+}
+
+.dark .ant-card {
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.04), 0 4px 16px -4px rgb(0 0 0 / 0.4) !important;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+}
+
+/* React Flow: align its chrome with the Antigravity tokens in both themes. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.55);
+  --xy-edge-stroke-selected: hsl(var(--primary));
+  --xy-connectionline-stroke: hsl(var(--primary));
+  --xy-minimap-background-color: hsl(var(--card));
+  --xy-controls-button-background-color: hsl(var(--card));
+  --xy-controls-button-background-color-hover: hsl(var(--muted));
+  --xy-controls-button-color: hsl(var(--foreground));
+  --xy-controls-button-border-color: hsl(var(--border));
+}
+
+.react-flow__controls,
+.react-flow__minimap {
+  @apply overflow-hidden rounded-lg border shadow-card;
+}
+
+/* PrimeReact: align fonts, surfaces, inputs, accordions, and overlays with Light & Dark Antigravity tokens */
+.p-component {
+  font-family: 'Inter', 'Inter Variable', ui-sans-serif, system-ui, sans-serif !important;
+  font-size: 0.8125rem;
+}
+
+.p-accordion .p-accordion-tab {
+  margin-bottom: 0.5rem;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+}
+
+.p-accordion .p-accordion-header .p-accordion-header-link {
+  background: hsl(var(--muted) / 0.45);
+  border: none;
+  color: hsl(var(--foreground));
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.p-accordion .p-accordion-header:not(.p-disabled).p-highlight .p-accordion-header-link,
+.p-accordion .p-accordion-header:not(.p-disabled) .p-accordion-header-link:hover {
+  background: hsl(var(--muted) / 0.85);
+  color: hsl(var(--foreground));
+}
+
+.p-accordion .p-accordion-content {
+  background: hsl(var(--card));
+  border-top: 1px solid hsl(var(--border));
+  color: hsl(var(--foreground));
+  padding: 1rem;
+}
+
+.dark .p-component {
+  color: hsl(var(--foreground));
+}
+
+.dark .p-accordion .p-accordion-content,
+.dark .p-panel .p-panel-content,
+.dark .p-panel .p-panel-header,
+.dark .p-card,
+.dark .p-dialog .p-dialog-header,
+.dark .p-dialog .p-dialog-content,
+.dark .p-dialog .p-dialog-footer,
+.dark .p-splitter {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-inputtext,
+.dark .p-inputtextarea,
+.dark .p-dropdown,
+.dark .p-inputnumber-input {
+  background: hsl(var(--background));
+  border-color: hsl(var(--input));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-inputtext:disabled,
+.dark .p-inputtextarea:disabled,
+.dark .p-dropdown.p-disabled {
+  background: hsl(var(--muted) / 0.5);
+  color: hsl(var(--muted-foreground));
+  opacity: 0.85;
+}
+
+.dark .p-inputtext::placeholder,
+.dark .p-inputtextarea::placeholder,
+.dark .p-dropdown .p-dropdown-label.p-placeholder {
+  color: hsl(var(--muted-foreground));
+}
+
+.dark .p-dropdown-panel,
+.dark .p-dropdown-items-wrapper {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-dropdown-panel .p-dropdown-items .p-dropdown-item {
+  color: hsl(var(--foreground));
+}
+
+.dark .p-dropdown-panel .p-dropdown-items .p-dropdown-item:not(.p-highlight):not(.p-disabled):hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-datatable .p-datatable-thead > tr > th,
+.dark .p-datatable .p-datatable-tbody > tr {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.dark .p-datatable .p-datatable-thead > tr > th {
+  background: hsl(var(--muted) / 0.5);
+}
+
+.dark .p-inputswitch .p-inputswitch-slider {
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+}
+
+.dark .p-inputswitch.p-inputswitch-checked .p-inputswitch-slider {
+  background: hsl(var(--primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

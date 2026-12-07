@@ -1,0 +1,49 @@
+# Runs the tests on every push and pull request (once the repository is on GitHub).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # No AI key or GitHub token in CI; tests that need the network or Docker are skipped below.
+      AGNOGUARD_AUTO_RUN_CHECKS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.x"
+      - name: Install
+        run: uv sync --frozen
+      - name: Tests
+        # network = live GitHub downloads; docker = real sandbox builds (run those locally).
+        run: uv run pytest -q -m "not network and not docker"
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Types
+        run: npx tsc -b --noEmit
+      - name: Unit tests
+        run: npx vitest run
+      - name: Build
+        run: npx vite build
