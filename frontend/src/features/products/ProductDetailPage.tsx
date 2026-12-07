@@ -20,6 +20,7 @@ import type { Product, ProductDiscovery, RunnableCheck } from '@/types/domain';
 import { BuildPanel } from './BuildPanel';
 import { ENVIRONMENT_LABELS, ProductStatusBadge, RISK_LABELS, SourceIcon } from './ProductBadges';
 import { ProductSettingsDrawer } from './ProductSettingsDrawer';
+import { RunCheckCard } from './RunCheckCard';
 import { SandboxCard } from './SandboxCard';
 import { PlainAnswer } from './PlainAnswer';
 import { PreflightCard } from './PreflightCard';
@@ -138,6 +139,7 @@ function ProductView({ product }: { product: Product }) {
       {product.status === 'failed' && <Notice tone="danger" title={product.statusDetail ?? 'Product processing failed'} />}
       <UploadProblemsCard product={product} />
       {awaitingConfirmation && <PreflightCard product={product} />}
+      {product.status === 'ready' && <RunCheckCard productId={product.id} />}
       <WaitingRuns productId={product.id} />
       <PlainAnswer product={product} onOpenSettings={() => setSettingsOpen(true)} />
       {!awaitingConfirmation && <PreflightCard product={product} />}
@@ -192,11 +194,11 @@ function ProductView({ product }: { product: Product }) {
 
       {/* Manual Check Dialogs */}
       <RunSecurityDialog product={product} open={running === 'security'} onOpenChange={(o) => setRunning(o ? 'security' : null)} />
+      <RunDeploymentDialog product={product} open={running === 'deployment'} onOpenChange={(o) => setRunning(o ? 'deployment' : null)} />
       {hasTarget && (
         <>
           <RunUiTestDialog product={product} open={running === 'ui'} onOpenChange={(o) => setRunning(o ? 'ui' : null)} />
           <RunApiTestDialog product={product} open={running === 'api'} onOpenChange={(o) => setRunning(o ? 'api' : null)} />
-          <RunDeploymentDialog product={product} open={running === 'deployment'} onOpenChange={(o) => setRunning(o ? 'deployment' : null)} />
           <RunPerformanceTestDialog product={product} open={running === 'performance'} onOpenChange={(o) => setRunning(o ? 'performance' : null)} />
         </>
       )}

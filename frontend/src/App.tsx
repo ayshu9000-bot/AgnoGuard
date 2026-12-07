@@ -35,6 +35,10 @@ const OrganizationsPage = lazy(() =>
   import('@/features/organizations/OrganizationsPage').then((m) => ({ default: m.OrganizationsPage })),
 );
 
+const WorkbenchPage = lazy(() =>
+  import('@/features/workbench/WorkbenchPage').then((m) => ({ default: m.WorkbenchPage })),
+);
+
 const pageFallback = (
   <div className="flex h-full items-center justify-center py-16">
     <Spin tip="Loading workspace..." />
@@ -120,6 +124,14 @@ export function App() {
                         />
                         <Route path="testing" element={<RunsPage kind="testing" />} />
                         <Route path="security" element={<RunsPage kind="security" />} />
+                        <Route
+                          path="workbench"
+                          element={
+                            <Suspense fallback={pageFallback}>
+                              <WorkbenchPage />
+                            </Suspense>
+                          }
+                        />
                         <Route path="deployment" element={<RunsPage kind="deployment" />} />
                         <Route path="reports" element={<ReportsPage />} />
                         <Route path="*" element={<NotFoundPage />} />

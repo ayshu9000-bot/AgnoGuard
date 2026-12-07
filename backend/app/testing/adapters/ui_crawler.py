@@ -652,6 +652,12 @@ def sign_in(context, base: str, login: dict, start_path: str, out: Path, rules: 
         pw = _first_visible(page, pw_selectors)
         if pw is None and rules and not phone_val:
             pw = _reveal_password(page, rules, pw_selectors)
+        phone_selectors = ((rules or {}).get("walls") or {}).get("phone-login", {}).get("selectors") or []
+        if pw is None and not phone_val and _first_visible(page, phone_selectors, timeout_ms=500) is not None:
+            # A mobile-number sign-in: asking for a username and password again would never work.
+            result["reason"] = f"{path} signs in with a mobile number and a one-time code, not a password, so the saved test sign-in can't be used."
+            result["need"] = {"kind": "otp-login", "reason": result["reason"], "path": path, "stage": "sign-in"}
+            return result
         if pw is None and not phone_val:
             result["reason"] = f"No password field found on {path}, even after switching to a password sign-in. The app may only sign in with an email code or another company. Set the login page, or the password field's selector."
             return result

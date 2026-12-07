@@ -34,13 +34,14 @@ import type {
   TargetEnvironment,
   AgentSummary,
   Assessment,
+  AssessmentReport,
   CurrentUser,
   FindingsPage,
   Finding,
   ListResponse,
   PlatformComponentStatus,
   Product,
-  ProductSettings,
+  ProductSettings, RunCheck,
   WorkflowStepInput,
 } from '@/types/domain';
 import type { CommandCenterOverviewResponse } from '@/types/command-center';
@@ -117,9 +118,14 @@ export const productService = {
   resetWorkflow: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentWorkflow(assessmentId), { method: 'DELETE' })),
   /** Stop running checks, start nothing more, build the report now. */
   finishAssessment: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentFinish(assessmentId), { method: 'POST' })),
+  assessmentReport: (assessmentId: string, signal?: AbortSignal) =>
+    live(() => apiRequest<AssessmentReport | null>(endpoints.assessmentReport(assessmentId), { signal })),
   rebuildReport: (assessmentId: string) => live(() => apiRequest<Product>(endpoints.assessmentReport(assessmentId), { method: 'POST' })),
-  reportUrl: (reportId: string, kind: 'html' | 'pdf') => apiUrl(endpoints.reportFile(reportId, kind)),
+  reportUrl: (reportId: string, kind: 'html' | 'pdf' | 'csv', download = false) =>
+    apiUrl(endpoints.reportFile(reportId, kind)) + (download ? '?download=true' : ''),
   startSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'POST' })),
+  runCheck: (id: string, signal?: AbortSignal) =>
+    live(() => apiRequest<RunCheck>(endpoints.productRunCheck(id), { signal })),
   settings: (id: string, signal?: AbortSignal) => live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { signal })),
   putSetting: (id: string, input: { scope: 'app' | 'test' | 'login'; name: string; value: string; secret: boolean }) =>
     live(() => apiRequest<ProductSettings>(endpoints.productSettings(id), { method: 'PUT', body: input })),
@@ -128,8 +134,8 @@ export const productService = {
   explainSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandboxExplain(id), { method: 'POST' })),
   explainSource: (id: string) => live(() => apiRequest<Product>(endpoints.productSourceExplain(id), { method: 'POST' })),
   stopSandbox: (id: string) => live(() => apiRequest<Product>(endpoints.productSandbox(id), { method: 'DELETE' })),
-  sandboxLogs: (id: string, signal?: AbortSignal) =>
-    live(() => apiRequest<string>(endpoints.productSandboxLogs(id), { signal, responseType: 'text' })),
+  sandboxLogs: (id: string, signal?: AbortSignal, stream: 'all' | 'frontend' | 'backend' = 'all') =>
+    live(() => apiRequest<string>(endpoints.productSandboxLogs(id, stream), { signal, responseType: 'text' })),
   sandboxActivity: (id: string, full: boolean, signal?: AbortSignal) => live(() => apiRequest<SandboxActivity>(endpoints.productSandboxActivity(id, full), { signal })),
   registerGithub: (input: RegisterGithubRequest) =>
     live(() => apiRequest<Product>(endpoints.productGithub, { method: 'POST', body: input })),

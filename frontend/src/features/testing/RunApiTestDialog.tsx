@@ -22,6 +22,7 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
   const [approved, setApproved] = useState(false);
   const [exclude, setExclude] = useState('');
   const [follow, setFollow] = useState(true);
+  const [securityAudit, setSecurityAudit] = useState(true);
   const start = useStartRun(product.id);
 
   const excludePaths = exclude
@@ -34,7 +35,7 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
     start.mutate(
       {
         capability: 'api',
-        options: { maxSeconds, allowStateChanging: stateChanging, excludePaths, chainCalls: follow },
+        options: { maxSeconds, allowStateChanging: stateChanging, excludePaths, chainCalls: follow, securityAudit },
         approved: stateChanging && approved,
       },
       {
@@ -70,6 +71,7 @@ export function RunApiTestDialog({ product, open, onOpenChange }: { product: Pro
             {(id) => <Textarea id={id} rows={2} value={exclude} onChange={(e) => setExclude(e.target.value)} className="font-mono text-xs" />}
           </Field>
           <CheckOption checked={follow} onChange={setFollow} label="Follow links" />
+          <CheckOption checked={securityAudit} onChange={setSecurityAudit} label="Contract security audit" description="Checks auth, IDOR boundaries and error leakage" />
           <CheckOption
             checked={stateChanging}
             onChange={(v) => {

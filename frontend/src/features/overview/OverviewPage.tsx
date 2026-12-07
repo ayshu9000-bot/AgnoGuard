@@ -21,9 +21,10 @@ export function OverviewPage() {
   const productId = useWorkspaceStore((s) => s.selectedProductId);
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5 p-6">
+    <div className="mx-auto max-w-[1440px] space-y-6 p-6">
       <PageHeader
         title="Overview"
+        description="Real-time engineering assurance, security posture, and autonomous agent telemetry."
         actions={
           <EditOnly>
             <Link to="/products?add=1">

@@ -7,6 +7,7 @@ import { EditOnly } from '@/components/shared/EditOnly';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/feedback';
 import { Field, Input } from '@/components/ui/form';
+import { useAppToast } from '@/state/toast';
 import type { TestRun } from '@/types/domain';
 
 const WALL_SHOT = 'ui-shot-wall.png';
@@ -31,6 +32,7 @@ export function WaitingRuns({ productId }: { productId: string }) {
  */
 export function NeedsInputCard({ run }: { run: TestRun }) {
   const need = run.pause?.need;
+  const toast = useAppToast();
   const answer = useProvideRunInput(run);
   const cancel = useCancelRun(run);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -45,7 +47,12 @@ export function NeedsInputCard({ run }: { run: TestRun }) {
   const send = (action: 'provide' | 'use-saved' | 'skip') =>
     answer.mutate(
       { action, values: action === 'provide' ? values : undefined, save: action === 'provide' && need.kind === 'login' && save },
-      { onSuccess: () => setValues({}) }, // the typed secret does not stay in the page
+      {
+        onSuccess: () => {
+          setValues({}); // the typed secret does not stay in the page
+          toast.success(action === 'skip' ? 'Step skipped — continuing check' : 'Credentials sent — continuing check');
+        },
+      },
     );
 
   return (
@@ -113,14 +120,14 @@ export function NeedsInputCard({ run }: { run: TestRun }) {
                 {answer.isPending ? 'Continuing…' : 'Continue the check'}
               </Button>
               {need.kind === 'login' && (
-                <Button variant="outline" onClick={() => send('use-saved')} disabled={busy}>
+                <Button type="button" variant="outline" onClick={() => send('use-saved')} disabled={busy}>
                   Use the saved test login
                 </Button>
               )}
-              <Button variant="outline" onClick={() => send('skip')} disabled={busy}>
+              <Button type="button" variant="outline" onClick={() => send('skip')} disabled={busy}>
                 Skip this step
               </Button>
-              <Button variant="ghost" onClick={() => cancel.mutate()} disabled={busy}>
+              <Button type="button" variant="ghost" onClick={() => cancel.mutate()} disabled={busy}>
                 Stop the check
               </Button>
             </div>
@@ -129,7 +136,7 @@ export function NeedsInputCard({ run }: { run: TestRun }) {
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">{need.help ?? 'This cannot be done automatically. Skip this step, or fix it and try again.'}</p>
             <div className="flex flex-wrap gap-2">
-              {need.kind !== 'social-login' && (
+              {need.kind !== 'social-login' && need.kind !== 'otp-login' && (
                 <Button onClick={() => send('provide')} disabled={busy}>
                   {answer.isPending ? 'Continuing…' : 'Try again'}
                 </Button>

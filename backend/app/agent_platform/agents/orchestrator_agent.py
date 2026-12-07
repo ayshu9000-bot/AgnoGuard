@@ -69,8 +69,8 @@ class OrchestratorAgent(AgentBase):
         specialists = ["qa-lead", "security-lead", "devops-lead", "testing-agent", "failure-explainer"]
         params = inp.params
         assessment_summary = params.get("assessment_summary", summary)
-        check_states_param = params.get("check_states", check_states)
-        available_specialists = params.get("available_specialists", specialists)
+        check_states_param = params.get("check_states") or check_states
+        available_specialists = params.get("available_specialists") or specialists
 
         prompt = (
             "Read the assessment summary and recommend which specialists to invoke. "

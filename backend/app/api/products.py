@@ -15,7 +15,8 @@ from ..models import Assessment, Job, Product, TestRun, utcnow
 from ..testing import evidence
 from ..products.intake import IntakeError, parse_github_url
 from ..products.service import APP_TYPE_LABELS, capabilities, validate_target_url
-from ..products import preflight, service
+from .. import run_check
+from ..products import mobile, preflight, service
 from ..products.upload_check import problem_with_disk, problem_with_upload
 from ..schemas import (
     AssessmentIn,
@@ -112,6 +113,8 @@ def sandbox_out(db: Session, p: Product) -> SandboxOut:
         url=sb.url if sb.status == "running" else None,
         started_at=_utc(sb.started_at),
         expires_at=_utc(sb.expires_at),
+        backend_url=sandbox.backend_url(p),
+        full_stack=sandbox.companion_info(p.id) is not None,
         # Only for the current failure: a stale explanation from an earlier build isn't shown.
         explanation=explain.out(explain.latest(db, p.id)) if sb.status == "failed" else None,
     )
@@ -192,6 +195,7 @@ async def register_zip(
 
     product = Product(
         name=name.strip(),
+        organization_id=user.organization_id or "org_default",
         environment=environment,
         risk_tier=risk_tier,
         source_type=ext,
@@ -223,6 +227,7 @@ def register_github(
 
     product = Product(
         name=(body.name or repo.repo).strip(),
+        organization_id=user.organization_id or "org_default",
         environment=body.environment,
         risk_tier=body.risk_tier,
         source_type="github",
@@ -278,6 +283,16 @@ def stop_sandbox(product_id: str, request: Request, db: Session = Depends(get_db
     sandbox.stop(db, product)
     audit.record(db, user.id, "sandbox.stop", "product", product.id, request=request)
     return to_out(db, product)
+
+
+@router.get("/{product_id}/run-check")
+def run_check_report(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict:
+    """What would stop this app from being built or tested on this computer, before anything starts."""
+    product = get_owned(db, product_id, user)
+    d = product.discovery or {}
+    on_emulator = d.get("applicationType") in mobile.MOBILE_TYPES and not mobile.web_part(d)
+    checks = run_check.mobile_checks() if on_emulator else run_check.build_checks()
+    return {"target": "android" if on_emulator else "docker", **run_check.report(checks)}
 
 
 # ── Per-product settings ─────────────────────────────────────────────────────
@@ -343,10 +358,15 @@ def explain_source(product_id: str, request: Request, db: Session = Depends(get_
 
 
 @router.get("/{product_id}/sandbox/logs", response_class=PlainTextResponse)
-def sandbox_logs(product_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)) -> PlainTextResponse:
+def sandbox_logs(
+    product_id: str,
+    stream: str = Query("all", pattern="^(all|frontend|backend)$"),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> PlainTextResponse:
     product = get_owned(db, product_id, user)
     # Plain text with nosniff: app output is never rendered as HTML.
-    return PlainTextResponse(sandbox.logs(product), headers={"X-Content-Type-Options": "nosniff"})
+    return PlainTextResponse(sandbox.logs(product, stream=stream), headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{product_id}/sandbox/activity")

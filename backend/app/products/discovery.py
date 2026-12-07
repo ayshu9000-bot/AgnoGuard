@@ -5,6 +5,7 @@ frameworks, dependencies, likely start commands, API specs and test configs.
 """
 
 import json
+import fnmatch
 import os
 import re
 import sys
@@ -114,27 +115,65 @@ def _spec_info(path: Path) -> dict[str, Any] | None:
 
 
 _ENV_READ = re.compile(
-    r"""(?:os\.getenv|os\.environ\.get|getenv|env|config)\(\s*['"]([A-Z][A-Z0-9_]{1,63})['"]"""  # Python, PHP, decouple, django-environ
+    r"""(?:os\.getenv|os\.environ\.get|os\.Getenv|os\.LookupEnv|getenv|env|config|System\.getenv|Environment\.GetEnvironmentVariable)\(\s*['"]([A-Z][A-Z0-9_]{1,63})['"]"""
     r"""|os\.environ\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
-    r"""|process\.env\.([A-Z][A-Z0-9_]{1,63})"""
-    r"""|process\.env\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
+    r"""|(?:process|import\.meta)\.env\.([A-Z][A-Z0-9_]{1,63})"""
+    r"""|(?:process|import\.meta)\.env\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
     r"""|\$_(?:ENV|SERVER)\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\]"""
+    r"""|ENV(?:\.fetch\(\s*|\[\s*)['"]([A-Z][A-Z0-9_]{1,63})['"]"""
+    r"""|(?:std::)?env::var\(\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\)"""
+    r"""|option_env!\(\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\)"""
+    r"""|\$\{\s*([A-Z][A-Z0-9_]{1,63})(?::[-=?+][^}]*)?\s*\}"""
 )
-_ENV_FILE = re.compile(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]{1,63})\s*=", re.M)
+_ENV_FILE = re.compile(r"^\s*(?:export\s+|ENV\s+)?([A-Z][A-Z0-9_]{1,63})\s*(?:=|:|\s)", re.M)
+_KEY_LIKE_PATTERN = re.compile(
+    r"""\b([A-Z][A-Z0-9_]{1,50}_(?:API_KEY|KEY|SECRET|TOKEN|PASSWORD|PASS|PWD|AUTH|CREDENTIAL|CREDENTIALS|PRIVATE_KEY|PUBLIC_KEY|ACCESS_KEY|CLIENT_ID|CLIENT_SECRET|DATABASE_URL|REDIS_URL|DSN|WEBHOOK|SIGNING_KEY|ENCRYPTION_KEY|BEARER|OAUTH))\b"""
+)
+_BINARY_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".woff", ".woff2", ".ttf", ".eot",
+    ".pdf", ".zip", ".tar", ".gz", ".bz2", ".7z", ".exe", ".dll", ".so", ".dylib", ".apk", ".aab",
+    ".ipa", ".jar", ".class", ".pyc", ".pyo", ".wasm", ".mp3", ".mp4", ".mov", ".avi", ".db", ".sqlite",
+}
 # Variables every runtime sets: not worth suggesting.
-_ENV_IGNORE = {"PATH", "HOME", "PORT", "HOST", "NODE_ENV", "PWD", "USER", "TERM", "LANG", "TZ", "DEBUG", "HOSTNAME", "SHELL", "TMPDIR", "CI"}
+_ENV_IGNORE = {
+    "PATH", "HOME", "PORT", "HOST", "NODE_ENV", "PWD", "USER", "TERM", "LANG", "TZ", "DEBUG",
+    "HOSTNAME", "SHELL", "TMPDIR", "CI", "PUBLIC_KEY", "PRIMARY_KEY", "FOREIGN_KEY", "SORT_KEY",
+}
+
+
+def _is_env_or_dockerfile(f: Path) -> bool:
+    name = f.name.lower()
+    return name.startswith(".env") or name.endswith(".env") or name in ("env.example", "env.sample", "env.template") or name.startswith("dockerfile")
+
+
+def _is_sensitive_filename(path: Path) -> bool:
+    """Classify likely secret files by basename only; never inspect their contents."""
+    name = path.name.lower()
+    if any(fnmatch.fnmatch(name, pattern.lower()) for pattern in settings.secret_file_ignore):
+        return False
+    return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in settings.secret_file_patterns)
 
 
 def _env_vars(files: list[Path]) -> list[str]:
-    """Environment variables the code reads, so the owner can be asked for them."""
+    """Scan all text files in the uploaded source or git repo to dynamically discover API keys, secrets, and env vars."""
     found: set[str] = set()
     for f in files:
-        if f.name in (".env.example", ".env.sample", ".env.template", "env.example", ".env.dist"):
-            found.update(_ENV_FILE.findall(_read_text(f) or ""))
-        elif f.suffix in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php") and len(found) < 200:
-            for m in _ENV_READ.finditer(_read_text(f) or ""):
-                found.add(next(g for g in m.groups() if g))
-    return sorted(found - _ENV_IGNORE)[:50]
+        if f.suffix.lower() in _BINARY_EXTS or _is_sensitive_filename(f):
+            continue
+        text = _read_text(f)
+        if not text:
+            continue
+        if _is_env_or_dockerfile(f):
+            found.update(_ENV_FILE.findall(text))
+        for m in _ENV_READ.finditer(text):
+            key = next((g for g in m.groups() if g), None)
+            if key:
+                found.add(key)
+        for m in _KEY_LIKE_PATTERN.finditer(text):
+            found.add(m.group(1))
+        if len(found) >= 250:
+            break
+    return sorted(found - _ENV_IGNORE)[:100]
 
 
 _WEB_DIR = re.compile(r"""webDir\s*[:=]\s*['"]([^'"]+)['"]""")

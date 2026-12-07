@@ -347,22 +347,34 @@ def security_execute_node(state: EngineeringState) -> dict[str, Any]:
                 completed_at=datetime.now(UTC),
             )
 
-        # Store Evidence Provenance
+        # Link each scanner artifact to the check capability it supports.
+        checks_by_capability = {check.capability: check for check in updated_checks.values()}
+        capabilities_by_tool = {
+            "gitleaks": ["secrets"],
+            "semgrep": ["sast"],
+            "osv-scanner": ["dependencies"],
+            "trivy": ["dependencies", "configuration"],
+            "zap": ["dast"],
+        }
         for art in outcome.artifacts:
             art_name = art.get("name", "report.json")
             art_sha = art.get("sha256")
             art_bytes = art.get("bytes", 0)
             art_id = f"art_sec_{uuid.uuid4().hex[:10]}"
+            tool_key = art_name.rsplit(".", 1)[0].rsplit("_", 1)[0].lower()
+            artifact_capabilities = capabilities_by_tool.get(tool_key, [])
+            linked = next((checks_by_capability[c] for c in artifact_capabilities if c in checks_by_capability), None)
             
             if art_sha and len(art_sha) == 64:
                 new_provenance[art_id] = EvidenceProvenanceRecord(
                     artifact_id=art_id,
                     source_agent="security_organization",
+                    source_check_id=linked.check_execution_id if linked else None,
                     sha256=art_sha,
                     size_bytes=art_bytes,
                     content_type="application/json" if art_name.endswith(".json") else "text/plain",
                     storage_path=str(evidence.run_dir(tool_run_id) / art_name),
-                    metadata={"tool": outcome.tool, "filename": art_name},
+                    metadata={"capabilities": artifact_capabilities, "filename": art_name},
                 )
 
     except Exception as exc:

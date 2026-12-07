@@ -221,17 +221,18 @@ function Registry({ items: all, platforms }: { items: AgentSummary[]; platforms:
             title: 'Agent',
             dataIndex: 'name',
             render: (_, a) => (
-              <div className="leading-tight">
-                <div className="font-medium text-foreground">
-                  {a.name}
-                  {a.custom && <Tag className="ml-2" bordered={false}>Custom</Tag>}
-                  {isShared(a, platformIds) && (
-                    <Tag className="ml-2" bordered={false} color="cyan" title={`Also listed under ${platformIds.filter((id) => id !== platform).map(platformLabel).join(', ')}`}>
-                      Shared
-                    </Tag>
-                  )}
-                </div>
-                <div className="font-mono text-[11px] text-muted-foreground">{a.id}</div>
+              <div className="flex flex-wrap items-center gap-1.5 leading-tight">
+                <span className="font-medium text-foreground">{a.name}</span>
+                {a.custom && <Tag bordered={false}>Custom</Tag>}
+                {isShared(a, platformIds) && (
+                  <Tag
+                    bordered={false}
+                    color="cyan"
+                    title={`Also listed under ${platformIds.filter((id) => id !== platform).map(platformLabel).join(', ')}`}
+                  >
+                    Shared
+                  </Tag>
+                )}
               </div>
             ),
           },

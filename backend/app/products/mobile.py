@@ -24,10 +24,17 @@ def is_mobile(discovery: dict[str, Any] | None) -> bool:
     return (discovery or {}).get("applicationType") in MOBILE_TYPES
 
 
+def web_part(discovery: dict[str, Any] | None) -> bool:
+    """A hybrid project's web part is built and tested in a browser. An uploaded package (.apk) is the real
+    app: it runs on the Android emulator, never as web files pulled out of it."""
+    d = discovery or {}
+    return bool(d.get("hybrid")) and d.get("applicationType") != "mobile-artifact"
+
+
 def needs_target(discovery: dict[str, Any] | None, capability: str) -> bool:
     """False when a mobile check runs without a web target. A hybrid app (Capacitor/Ionic) is the exception for
     the UI check: its web part runs in the sandbox and is tested in a browser, so it needs that address."""
-    if capability == "ui" and (discovery or {}).get("hybrid"):
+    if capability == "ui" and web_part(discovery):
         return True
     return not (is_mobile(discovery) and capability in NO_TARGET_CHECKS)
 

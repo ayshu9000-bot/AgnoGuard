@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { ErrorState, Notice, Skeleton } from '@/components/ui/feedback';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import type { FailureExplanation, Product, ProductSandbox } from '@/types/domain';
 import { formatRelative } from '@/lib/utils';
 
@@ -109,6 +110,7 @@ export function SandboxCard({ product, onOpenSettings }: { product: Product; onO
       <LogsDialog
         productId={product.id}
         failed={sb?.status === 'failed'}
+        fullStack={sb?.fullStack ?? false}
         explanation={sb?.explanation ?? null}
         open={showLogs}
         onOpenChange={setShowLogs}
@@ -192,16 +194,19 @@ export function LogsDialog({
   productId,
   failed,
   explanation,
+  fullStack = false,
   open,
   onOpenChange,
 }: {
+  fullStack?: boolean;
   productId: string;
   failed: boolean;
   explanation: FailureExplanation | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const logs = useSandboxLogs(productId, open);
+  const [stream, setStream] = useState<'all' | 'frontend' | 'backend'>('all');
+  const logs = useSandboxLogs(productId, open, fullStack ? stream : 'all');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="Sandbox logs" description="Build and app output. Secrets are hidden." className="max-w-3xl">
@@ -209,6 +214,19 @@ export function LogsDialog({
           <div className="mb-3">
             <ExplanationBox productId={productId} explanation={explanation} />
           </div>
+        )}
+        {fullStack && (
+          <SegmentedControl
+            className="mb-3"
+            ariaLabel="Which logs"
+            value={stream}
+            onChange={setStream}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'frontend', label: 'Frontend' },
+              { value: 'backend', label: 'Backend' },
+            ]}
+          />
         )}
         {logs.isPending ? (
           <Skeleton className="h-64 w-full" />

@@ -38,7 +38,24 @@ $backendEnv = Join-Path $backendDir ".env"
 if (-not (Test-Path $backendEnv)) { Copy-Item (Join-Path $backendDir ".env.example") $backendEnv }
 
 if (-not (Test-Path $uvicornExe)) {
-    Write-Error "Backend virtual environment not found at $uvicornExe"
+    Write-Host "Backend virtual environment not found. Creating backend\.venv..." -ForegroundColor Yellow
+    Push-Location $backendDir
+    try {
+        if (Get-Command uv -ErrorAction SilentlyContinue) {
+            uv sync --frozen
+        } else {
+            $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py -3.12" } else { "python" }
+            Invoke-Expression "$py -m venv .venv"
+            & (Join-Path $backendDir ".venv\Scripts\python.exe") -m pip install --upgrade pip
+            & (Join-Path $backendDir ".venv\Scripts\python.exe") -m pip install -e .
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
+if (-not (Test-Path $uvicornExe)) {
+    Write-Error "Backend virtual environment setup failed at $uvicornExe"
     exit 1
 }
 
@@ -75,6 +92,11 @@ Set-Location $frontendDir
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
+}
+
+if (-not (Test-Path "node_modules")) {
+    Write-Host "Frontend dependencies not found. Running npm install..." -ForegroundColor Yellow
+    if (Test-Path "package-lock.json") { npm.cmd ci } else { npm.cmd install }
 }
 
 Write-Host "`nFrontend Web UI: http://localhost:5173" -ForegroundColor Green

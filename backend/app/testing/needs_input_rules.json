@@ -129,6 +129,15 @@
       "fields": [],
       "help": "This app only signs in through Google, Apple or a similar service, and that can't be tested from here. Use a test version of the app with a normal sign-in, or skip this step."
     },
+    "app-screen": {
+      "label": "What the app asks for",
+      "fields": []
+    },
+    "otp-login": {
+      "label": "Mobile number and one-time code",
+      "fields": [],
+      "help": "This sign-in can't be completed here yet: the test browser can't send the code request to an outside server, and can't hold the code screen open while you type the code. Skip this step to test what is reachable without signing in, or test a build that offers a password sign-in."
+    },
     "phone-login": {
       "label": "Mobile number",
       "selectors": [

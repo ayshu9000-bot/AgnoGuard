@@ -28,7 +28,7 @@ from app.db import SessionLocal
 from app.governance.passport import generate_release_passport
 from app.governance.policy_engine import evaluate_release_policy
 from app.intelligence.app_understanding import analyze_application
-from app.models import AgentConfig, AgentWorkflowRun, Assessment, CustomAgent, Product, TestResult, TestRun, WorkflowApproval, utcnow
+from app.models import AgentConfig, AgentWorkflowRun, Assessment, CustomAgent, Product, Report, TestResult, TestRun, WorkflowApproval, utcnow
 from app.testing.redact import redact
 from app.agent_platform import versions as agent_versions
 from app.observability import context as scope_context
@@ -139,10 +139,23 @@ def _infer_domains(task_prompt: str, product: Product) -> tuple[list[str], bool]
     return domains, needs_active_approval
 
 
-def _checks_for_domains(domains: list[str]) -> list[str]:
+def _checks_for_domains(domains: list[str], product: Product | None = None) -> list[str]:
+    from ..products import mobile
+
+    discovery = (product.discovery if product else None) or {}
+    is_mob = mobile.is_mobile(discovery)
+    is_hybrid = mobile.web_part(discovery)
+    has_live_backend = bool(product and product.target_url)
+
     checks: list[str] = []
     if "qa" in domains:
-        checks.extend(["ui", "api", "performance"])
+        if is_mob and not is_hybrid:
+            if not mobile.android_ui_blocker(product.source_type if product else None, discovery):
+                checks.append("ui")
+            if has_live_backend:
+                checks.extend(["api", "performance"])
+        else:
+            checks.extend(["ui", "api", "performance"])
     if "security" in domains:
         checks.append("security")
     if "devops" in domains:
@@ -213,7 +226,7 @@ def build_execution_plan(
 
     # Approved tool whitelist to prevent arbitrary shell command executions
     APPROVED_TOOL_ADAPTERS = {
-        "discovery", "filesystem_tool", "pytest", "schemathesis", "playwright",
+        "discovery", "filesystem_tool", "pytest", "schemathesis", "playwright", "mobile_ui_adapter", "maestro",
         "locust", "semgrep", "gitleaks", "osv-scanner", "trivy", "hadolint",
         "owasp-zap", "docker-sandbox", "deployment-ops", "evidence_auditor", "policy_engine", "release_passport"
     }
@@ -344,8 +357,13 @@ def build_execution_plan(
                 elif is_api_only:
                     custom_title = "Discover API Endpoints & Schemas"
             elif tpl["taskId"] == "tsk_qa_runtime":
+                from ..products import mobile as _mob
+                is_pure_mobile = _mob.is_mobile(discovery) and not _mob.web_part(discovery)
                 if ai_tailored.get("qa", {}).get("runtime"):
                     custom_title = ai_tailored["qa"]["runtime"]
+                elif is_pure_mobile:
+                    custom_title = "Mobile UI & Device Testing (Maestro)"
+                    custom_tools = ["mobile_ui_adapter", "maestro"]
                 elif is_form_query:
                     custom_title = "Form Validation & Interactive UI Flow Testing"
                     custom_tools = ["playwright", "pytest"]
@@ -469,7 +487,7 @@ def start_autonomous_assessment(
         raise ValueError(source_err)
 
     plan = build_execution_plan(db, product, task_prompt, user_id, focus_domains=focus_domains)
-    checks = _checks_for_domains(plan["domains"])
+    checks = _checks_for_domains(plan["domains"], product)
     if assessment is None:
         assessment = assessments.create(db, product, checks, owner_email, user_id)
 
@@ -1071,9 +1089,18 @@ def _job_run_autonomous(db: Session, job: jobs.Job) -> None:
             "product_name": product.name if product else run.product_id,
             "task_prompt": plan.get("taskPrompt", ""),
             "plan": plan,
+            "release_binding": {
+                "organization_id": product.organization_id if product else None,
+                "project_id": product.project_id if product else None,
+                "source_revision": product.repository_ref if product else None,
+                # Populated when immutable source/build artifact records are implemented.
+                "source_snapshot_digest": None,
+                "artifact_digest": None,
+            },
         },
     )
-    valid_sb = sb_status if sb_status in ("not_started", "building", "starting", "running", "failed", "stopped") else "not_started"
+    # The domain schema uses "ready" only after the product sandbox's health gate passed.
+    valid_sb = "ready" if sb_status == "running" else (sb_status if sb_status in ("not_started", "building", "starting", "failed", "stopped") else "not_started")
     if sb_url and valid_sb == "not_started":
         valid_sb = "running"
     state["sandbox"] = state["sandbox"].model_copy(update={"status": valid_sb, "target_url": sb_url})
@@ -1221,7 +1248,8 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
     selected (plan awaiting approval) | waiting | running | completed | failed | not_run
     (selected, the run ended before it started) | not_selected | disabled.
     """
-    if db.get(Assessment, assessment_id) is None:
+    assessment = db.get(Assessment, assessment_id)
+    if assessment is None:
         raise LookupError("Assessment not found.")
     run = db.scalars(
         select(AgentWorkflowRun).where(AgentWorkflowRun.assessment_id == assessment_id).order_by(AgentWorkflowRun.created_at.desc()).limit(1)
@@ -1232,6 +1260,66 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
     tasks: dict[str, list[str]] = {}
     for t in plan.get("tasks") or []:
         tasks.setdefault(t["agentId"], []).append(t["title"])
+
+    derived_states: dict[str, str] = {}
+    if not selected:
+        test_runs = {tr.capability: tr for tr in db.scalars(select(TestRun).where(TestRun.assessment_id == assessment_id).order_by(TestRun.created_at.asc()))}
+        product = db.get(Product, assessment.product_id)
+        is_mobile = bool(product and (product.discovery or {}).get("applicationType") in ("mobile-app", "mobile-artifact"))
+        rep_done = db.scalars(select(Report).where(Report.assessment_id == assessment_id, Report.status == "done").limit(1)).first() is not None
+
+        def _assign(aid: str, title: str, tr: TestRun | None) -> None:
+            selected[aid] = {"agentId": aid, "status": "selected"}
+            tasks.setdefault(aid, []).append(title)
+            if tr is not None:
+                if tr.status in ("queued", "running"):
+                    derived_states[aid] = "running"
+                elif tr.status == "completed":
+                    derived_states[aid] = "completed"
+                elif tr.status in ("error", "blocked"):
+                    derived_states[aid] = "failed"
+
+        _assign("orchestrator-agent", "Assessment orchestration", None)
+        _assign("intake-inspector-agent", "Upload & intake validation", None)
+        _assign("stack-discovery-agent", "Stack & architecture discovery", None)
+        derived_states["intake-inspector-agent"] = "completed"
+        derived_states["stack-discovery-agent"] = "completed"
+        derived_states["orchestrator-agent"] = "completed" if rep_done else "running"
+
+        for chk in assessment.checks or []:
+            tr = test_runs.get(chk)
+            if chk == "security":
+                _assign("security-lead", "SAST / SCA / Secrets scan", tr)
+                if is_mobile:
+                    _assign("mobile-security", "Mobile manifest audit", tr)
+                if tr and (tr.options or {}).get("pentest"):
+                    _assign("recon-agent", "Target recon & headers", tr)
+                    _assign("idor-agent", "CORS & JWT audit", tr)
+                    _assign("validator-agent", "Evidence validation", tr)
+                    if (tr.options or {}).get("pentestMode") == "audit":
+                        _assign("sqli-agent", "SQLi boundary probe", tr)
+                        if not is_mobile:
+                            _assign("xss-agent", "XSS reflection probe", tr)
+            elif chk == "api":
+                _assign("qa-lead", "API schema testing", tr)
+                _assign("api-actions", "API link chaining", tr)
+                if tr is None or (tr.options or {}).get("securityAudit", True):
+                    _assign("recon-agent", "API surface discovery", tr)
+                    _assign("idor-agent", "Auth & IDOR boundary check", tr)
+            elif chk == "ui":
+                _assign("mobile-ui" if is_mobile else "qa-lead", "UI flow testing", tr)
+                if not is_mobile and tr and (tr.options or {}).get("journeys"):
+                    _assign("ui-journeys", "AI browser journeys", tr)
+            elif chk == "performance":
+                _assign("qa-lead", "Load & performance testing", tr)
+            elif chk == "deployment":
+                _assign("devops-lead", "Deployment readiness", tr)
+
+        _assign("evidence-auditor", "Evidence verification", None)
+        _assign("policy-engine", "Policy verdict", None)
+        if rep_done:
+            derived_states["evidence-auditor"] = "completed"
+            derived_states["policy-engine"] = "completed"
 
     life: dict[str, dict[str, Any]] = {}
     for ev in list_events(db, assessment_id):
@@ -1274,7 +1362,7 @@ def assessment_agents(db: Session, assessment_id: str) -> dict[str, Any]:
         aid = a["id"]
         sel = selected.get(aid)
         rec = life.get(aid) or {}
-        state = rec.get("state")
+        state = rec.get("state") or derived_states.get(aid)
         if state == "running" and run_status in _TERMINAL:
             state = "failed" if run_status == "failed" else "not_run"  # it never finished
         if state in ("running", "completed", "failed"):

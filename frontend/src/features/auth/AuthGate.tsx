@@ -35,13 +35,15 @@ function LiveAuthGate({ children }: { children: ReactNode }) {
 
 function Screen({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm space-y-6">
+    <div className="bg-antigravity-grid flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="glass-panel w-full max-w-sm space-y-6 rounded-2xl border border-border/80 p-7 shadow-pop">
         <div className="flex items-center gap-2.5">
           <Logo />
-          <span className="text-lg font-semibold tracking-tight">AgnoGuard</span>
+          <span className="font-display text-lg font-semibold tracking-tight">
+            Agno<span className="antigravity-gradient-text">Guard</span>
+          </span>
         </div>
-        {title && <h1 className="text-xl font-semibold tracking-tight">{title}</h1>}
+        {title && <h1 className="font-display text-xl font-semibold tracking-tight">{title}</h1>}
         {children}
       </div>
     </div>

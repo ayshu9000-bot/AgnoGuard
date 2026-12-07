@@ -7,13 +7,14 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 from ... import ai_client, ai_settings
 from ...config import settings
-from .. import evidence
+from .. import evidence, needs_input
 from .base import AdapterOutcome, ResultData, RunContext, kill_tree, run_process, tool_env
 
 TOOL = "maestro"
@@ -60,6 +61,8 @@ def _mobile_env(adb_path: str | None) -> dict[str, str]:
     """Isolated environment for adb/emulator/maestro with no AgnoGuard secrets."""
     env = tool_env()
     extra_paths: list[str] = []
+    if settings.android_avd_home:
+        env["ANDROID_AVD_HOME"] = settings.android_avd_home
     if adb_path:
         adb_dir = str(Path(adb_path).parent)
         sdk_root = str(Path(adb_path).parent.parent)
@@ -219,7 +222,7 @@ def _boot_ephemeral_emulator(
     cmd = [
         emulator_path,
         "-avd", avd_name,
-        "-no-window",
+        *([] if settings.mobile_show_emulator else ["-no-window"]),
         "-no-audio",
         "-no-snapshot",
         "-wipe-data",
@@ -230,14 +233,18 @@ def _boot_ephemeral_emulator(
         cmd.extend(["-http-proxy", "http://127.0.0.1:0"])
 
     log_lines.append(f"[emulator] Starting ephemeral AVD '{avd_name}' (wiped, headless)...")
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    output = tempfile.TemporaryFile()  # the emulator says why it could not start
+    proc = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT, env=env)
     deadline = time.monotonic() + settings.mobile_boot_timeout_s
     while time.monotonic() < deadline:
         if should_cancel():
             kill_tree(proc)
             return None, None
         if proc.poll() is not None:
-            log_lines.append(f"[emulator] Emulator exited early with code {proc.returncode}")
+            output.seek(0)
+            said = output.read().decode("utf-8", errors="replace")
+            fatal = next((line.split("|", 1)[-1].strip() for line in said.splitlines() if line.startswith(("FATAL", "ERROR"))), "")
+            log_lines.append(f"[emulator] Emulator exited early with code {proc.returncode}. {fatal}".rstrip())
             return None, None
         devices = _connected_adb_devices(adb_path, env)
         if devices:
@@ -265,6 +272,47 @@ def _isolate_network(adb_path: str, serial: str, env: dict[str, str], log_lines:
     for cmd in (["shell", "svc", "wifi", "disable"], ["shell", "svc", "data", "disable"]):
         subprocess.run([adb_path, "-s", serial, *cmd], capture_output=True, timeout=10, env=env)
     log_lines.append("[sandbox] Network isolated: Wi-Fi and mobile data disabled inside emulator.")
+
+
+def _screen_question(ctx: RunContext, adb_path: str, serial: str, env: dict[str, str], package: str, continuing: bool, log_lines: list[str], artifacts: list[dict]) -> dict | None:
+    """Open the app (or type the owner's answers into it). If its screen asks for something, the question
+    for the owner: the fields are the ones on that screen."""
+    from . import mobile_signin  # noqa: PLC0415
+    from .mobile_crawler import AdbUiAutomatorDriver  # noqa: PLC0415
+
+    driver = AdbUiAutomatorDriver(adb_path, serial, env)
+    problem = None
+    if continuing:
+        ctx.progress("Typing your answers into the app")
+        problem = mobile_signin.fill_and_submit(driver, package, ctx.input_values, ctx.should_cancel)
+    else:
+        ctx.progress("Opening the app")
+        driver._run(["shell", "pm", "clear", package])
+        driver.launch_app(package)
+    questions, _, texts = mobile_signin.wait_for_screen(driver, package, ctx.should_cancel)
+    log_lines.append(f"[screen] {len(questions)} input field(s): {[q['label'] for q, _ in questions]}")
+    if not questions:
+        return None
+    shot = ctx.work_dir / "wall.png"
+    if driver.capture_screenshot(shot):
+        art = evidence.store_file(ctx.run_id, shot, "ui-shot-wall.png", "screenshot", "Screenshot · where it stopped", sanitize=False)
+        if art:
+            artifacts.append(art)
+    reason = "The app's screen asks for: " + ", ".join(q["label"] for q, _ in questions) + "."
+    if problem:
+        reason = f"{problem} {reason}"
+    elif continuing and texts:
+        reason += " The screen says: " + " · ".join(texts)[:200]
+    if not settings.mobile_sandbox_internet:
+        reason += " The emulator has no internet, so anything the app must send (such as a code request) will fail."
+    state = ctx.work_dir / "pause-state"
+    state.mkdir(exist_ok=True)
+    (state / "pause.json").write_text(json.dumps({"serial": serial}), encoding="utf-8")
+    needs_input.save_pause(ctx.run_id, state)
+    return {
+        "kind": "app-screen", "label": "What the app asks for", "reason": reason[:600], "path": package, "stage": "sign-in",
+        "fields": [q for q, _ in questions][:8], "help": None, "screenshot": None, "pagesDone": 0, "pagesWaiting": 0,
+    }
 
 
 def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
@@ -297,6 +345,15 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
             results=[ResultData(name="Mobile UI / E2E (Maestro)", status="blocked", description=reason)],
         )
 
+    from ... import run_check  # noqa: PLC0415
+
+    checks = run_check.mobile_checks()
+    log_lines += [f"[check] {'OK' if c.ok else 'PROBLEM'} {c.name}: {c.detail}" for c in checks]
+    if problems := run_check.blockers(checks):  # the emulator is not started on a computer that can't run it
+        why = f"This computer can't run the Android test yet. {run_check.explain(checks)}"
+        art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
+        return outcome("blocked", why[:480], artifacts=[art] if art else [], results=[ResultData(name=c.name, status="blocked", description=f"{c.detail}. {c.fix}") for c in problems])
+
     flows = _find_maestro_flows(ctx.product_root)
     if not flows:
         log_lines.append("[maestro] No .maestro/*.yaml flows found; requesting AI-generated smoke flow...")
@@ -309,15 +366,6 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         else:
             log_lines.append(f"[maestro] {err}")
 
-    if not flows and not ctx.login:
-        art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
-        return outcome(
-            "blocked",
-            "No Maestro flows available",
-            artifacts=[art] if art else [],
-            results=[ResultData(name="Mobile UI / E2E (Maestro)", status="blocked", description="Add .maestro/*.yaml flows or configure an active AI key to generate them.")],
-        )
-
     devices = _connected_adb_devices(adb_path, env)
     started_proc: subprocess.Popen[bytes] | None = None
     serial = devices[0] if devices else None
@@ -327,28 +375,49 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         serial, started_proc = _boot_ephemeral_emulator(adb_path, emulator_path, settings.android_avd_name, env, log_lines, ctx.should_cancel)
 
     if not serial:
-        reason = "No Android Emulator or ADB device is running."
+        why = next((line.removeprefix("[emulator] ") for line in reversed(log_lines) if line.startswith(("[emulator] Emulator exited", "[emulator] Timed out"))), "")
+        reason = f"No Android Emulator or ADB device is running. {why}".strip()[:480]
         log_lines.append(f"[maestro] Blocked: {reason}")
         art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
         return outcome("blocked", reason, artifacts=[art] if art else [], results=[ResultData(name="Mobile UI / E2E (Maestro)", status="blocked", description=reason)])
 
     artifacts: list[dict] = []
     results: list[ResultData] = []
+    waiting: dict | None = None
+    # Continuing after an answer: the app is still on the screen that asked, so nothing is reinstalled.
+    continuing = ctx.resuming and bool(ctx.input_values) and not started_proc
     try:
         _isolate_network(adb_path, serial, env, log_lines)
 
         ws_parent = ctx.product_root.parent
         apk_path = ws_parent / "artifact.apk"
-        if apk_path.is_file():
+        if apk_path.is_file() and not continuing:
             ctx.progress("Installing APK into isolated emulator")
             log_lines.append(f"[maestro] Installing {apk_path.name} onto {serial}...")
             inst = subprocess.run([adb_path, "-s", serial, "install", "-r", str(apk_path)], capture_output=True, text=True, timeout=60, env=env)
             if inst.returncode != 0:
-                log_lines.append(f"[maestro] APK install warning: {inst.stderr.strip()}")
+                why = f"The app could not be installed on the device: {inst.stderr.strip()[-300:]}"
+                log_lines.append(f"[maestro] {why}")
+                return outcome("blocked", why[:480], results=[ResultData(name="Install app", status="blocked", description=why)])
 
         maestro_log = ctx.work_dir / "maestro_run.log"
         login_failed: str | None = None
-        if ctx.login:
+        # The saved test login is scripted only when its fields were named; otherwise the screen is read and asked about.
+        scripted = bool(ctx.login and ctx.login.get("username_field") and ctx.login.get("password_field"))
+        package = _app_id(ctx.product_root, flows)
+        if not scripted and not ctx.skip_walls and package:
+            from .mobile_signin import ScreenUnreadable  # noqa: PLC0415
+
+            try:
+                waiting = _screen_question(ctx, adb_path, serial, env, package, continuing, log_lines, artifacts)
+            except ScreenUnreadable as exc:  # nothing was seen, so nothing is run or passed
+                log_lines.append(f"[screen] {exc}")
+                art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
+                return outcome("blocked", str(exc), artifacts=artifacts + ([art] if art else []), results=[ResultData(name="App screen", status="blocked", description=str(exc))])
+            if waiting:
+                art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
+                return outcome("needs-input", waiting["reason"], artifacts=artifacts + ([art] if art else []), pause=waiting)
+        if scripted:
             app_id = _app_id(ctx.product_root, flows)
             if app_id is None:
                 login_failed = "Could not find the app's package name (no appId in flows, no applicationId, no manifest package)."
@@ -369,6 +438,8 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         elif ctx.login_note:
             results.append(ResultData(name="Login", status="skipped", code="MOBILE-LOGIN", description=ctx.login_note))
 
+        if continuing:
+            flows = []  # a flow restarts the app and would sign out again
         for flow in flows if not login_failed else []:
             ctx.progress(f"Maestro: {flow.name}")
             proc = run_process(
@@ -411,6 +482,13 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
                 results.extend(crawl_out.results)
                 artifacts.extend(crawl_out.artifacts)
 
+        # A device that vanished mid-run says nothing about the app: not a failure of the app, and not a result.
+        if serial not in _connected_adb_devices(adb_path, env):
+            why = "The Android device stopped during the test (often too little free memory), so the app was not tested."
+            log_lines.append(f"[maestro] {why}")
+            art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
+            return outcome("blocked", why, artifacts=artifacts + ([art] if art else []), results=[ResultData(name="Android device", status="blocked", description=why)])
+
         # Capture screenshot of emulator screen for Live App & UI preview
         try:
             cap = subprocess.run([adb_path, "-s", serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=15, env=env)
@@ -423,7 +501,7 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         except Exception:
             pass
     finally:
-        if started_proc is not None:
+        if started_proc is not None and waiting is None:  # while waiting, the app stays on its screen
             log_lines.append(f"[emulator] Stopping and wiping ephemeral emulator {serial}...")
             subprocess.run([adb_path, "-s", serial, "emu", "kill"], capture_output=True, timeout=15, env=env)
             try:

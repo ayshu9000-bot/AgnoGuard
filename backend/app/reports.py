@@ -7,9 +7,10 @@ Everything in a report is escaped and redacted; the verdict comes from policy.py
 """
 
 import base64
+import csv
 import hashlib
-import base64
 import html
+import io
 import json
 import logging
 import re
@@ -372,6 +373,7 @@ def collect(db: Session, product: Product, assessment: Assessment) -> dict[str, 
         "evidence": files,
         "screenshots": screenshots,
         "explanations": explanations,
+        "qaMatrix": _qa_matrix(db, runs, hidden),
     }
 
 
@@ -379,7 +381,7 @@ _VERDICT_TEXT = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE"}
 _OUTCOME_TEXT = {"passed": "Passed", "failed": "Failed", "incomplete": "Incomplete", "not-tested": "Not tested", "not-applicable": "Not applicable"}
 
 _CSS = """
-*{box-sizing:border-box}body{font:13px/1.5 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2328;margin:0;padding:32px;max-width:960px}
+*{box-sizing:border-box}body{font:13px/1.5 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2328;margin:0 auto;padding:32px;max-width:1040px;background:#fff}
 h1{font-size:22px;margin:0}h2{font-size:15px;margin:28px 0 8px;padding-bottom:4px;border-bottom:1px solid #d0d7de}
 .muted{color:#59636e}.meta{margin:4px 0 0;color:#59636e}
 .verdict{margin:20px 0 4px;padding:14px 16px;border-radius:8px;border:1px solid}
@@ -397,6 +399,11 @@ th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#59636e;fon
 .shot{border:1px solid #d0d7de;border-radius:6px;overflow:hidden;background:#f6f8fa;break-inside:avoid}
 .shot img{display:block;width:100%;max-height:240px;object-fit:contain;background:#0d1117}
 .shot figcaption{padding:6px 8px;font-size:11px;color:#59636e;border-top:1px solid #d0d7de}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:16px 0}
+.card{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;break-inside:avoid}.card h3{margin:0 0 6px;font-size:13px}
+.card p{margin:4px 0;display:flex;justify-content:space-between;gap:8px}
+th{background:#f6f8fa}td{overflow-wrap:break-word}.tag,td:first-child{white-space:nowrap}
+@media(max-width:700px){body{padding:16px}table{display:block;overflow-x:auto}}
 footer{margin-top:32px;font-size:11px;color:#59636e}@media print{body{padding:0}h2{break-after:avoid}}
 """
 
@@ -405,7 +412,7 @@ def render_html(d: dict[str, Any], version: int, generated: datetime) -> str:
     e = lambda v: html.escape(str(v)) if v is not None else ""  # noqa: E731
     p, a = d["product"], d["assessment"]
     out = [
-        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>",
         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:;\">",
         f"<title>AgnoGuard report · {e(p['name'])}</title><style>{_CSS}</style></head><body>",
         f"<h1>{e(p['name'])}</h1>",
@@ -420,6 +427,15 @@ def render_html(d: dict[str, Any], version: int, generated: datetime) -> str:
     counts = d["findingCounts"]
     if any(counts.values()):
         out.append("<p>" + " ".join(f"<span class='tag s-{s}'>{counts[s]} {s}</span>" for s in policy.SEVERITIES if counts[s]) + "</p>")
+
+    # One card per choice the owner made: Testing, Security testing, Deployment.
+    out.append("<h2>Summary</h2><div class='summary'>")
+    for group, title in (("testing", "Testing"), ("security", "Security testing"), ("deployment", "Deployment")):
+        mine = [c for c in d["checks"] if assessments.CHECKS.get(c.get("key"), ("", ""))[1] == group]
+        if mine:
+            rows = "".join(f"<p><span>{e(c['label'])}</span><span class='tag o-{e(c['outcome'])}'>{_OUTCOME_TEXT[c['outcome']]}</span></p>" for c in mine)
+            out.append(f"<div class='card'><h3>{title}</h3>{rows}</div>")
+    out.append("</div>")
 
     out += ["<h2>Checks</h2><table><tr><th>Check</th><th>Result</th><th>Why</th><th>Tool</th><th>Time</th></tr>"]
     for c in d["checks"]:
@@ -437,6 +453,49 @@ def render_html(d: dict[str, Any], version: int, generated: datetime) -> str:
         out.append(f"<p><b>{e(c['label'])}</b> <span class='muted'>run {e(c['runId'])}</span></p><dl>")
         out += [f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in rows if v]
         out.append("</dl>")
+
+    if d.get("qaMatrix"):
+        qm = d["qaMatrix"]
+        out.append("<h2>QA &amp; Code Review Summary</h2><div class='summary'>")
+        out.append(
+            f"<div class='card'><h3>Overall Test Results</h3>"
+            f"<p><span>Total Test Cases</span><b>{qm['total']}</b></p>"
+            f"<p><span>Passed</span><b>{len(qm['passedRows'])}</b></p>"
+            f"<p><span>Failed</span><b>{len(qm['failedRows'])}</b></p>"
+            f"<p><span>Not Run</span><b>{qm['notRun']}</b></p>"
+            f"<p><span>Blocked</span><b>{qm['blocked']}</b></p>"
+            f"<p><span>Pass Rate</span><b>{qm['passRate']:.1%}</b></p></div>"
+        )
+        out.append(
+            f"<div class='card'><h3>Bug Priority Breakdown</h3>"
+            f"<p><span>P1 – Critical/High</span><b>{qm['prioCounts']['P1']}</b></p>"
+            f"<p><span>P2 – Major/Medium</span><b>{qm['prioCounts']['P2']}</b></p>"
+            f"<p><span>P3 – Minor/Low</span><b>{qm['prioCounts']['P3']}</b></p></div>"
+        )
+        mod_rows = "".join(
+            f"<p><span>{e(m)}</span><span>{c['Pass']}P / {c['Fail']}F / {c['Not Run']}NR / {c['Blocked']}B</span></p>"
+            for m, c in qm["moduleCounts"].items()
+        )
+        if mod_rows:
+            out.append(f"<div class='card'><h3>Results by Module</h3>{mod_rows}</div>")
+        out.append("</div>")
+
+        if qm["bugRows"]:
+            out.append(f"<h2>Bug Register ({len(qm['bugRows'])})</h2><table><tr><th>Bug ID</th><th>TC ID</th><th>Priority</th><th>Module</th><th>Description</th><th>Notes</th></tr>")
+            for b in qm["bugRows"][:MAX_DETAILED_FINDINGS]:
+                out.append(f"<tr><td>{e(b[0])}</td><td>{e(b[1])}</td><td>{e(b[2])}</td><td>{e(b[3])}</td><td>{e(b[4])}</td><td>{e(b[5])}</td></tr>")
+            out.append("</table>")
+
+        if qm["rows"]:
+            out.append(f"<h2>All Test Cases ({qm['total']})</h2><table><tr><th>TC ID</th><th>Scenario</th><th>Flow Step</th><th>Type</th><th>Priority</th><th>Status</th><th>Expected Result</th><th>Actual Result</th><th>Bug ID</th><th>Notes</th></tr>")
+            for r in qm["rows"][:MAX_DETAILED_FINDINGS]:
+                out.append(
+                    f"<tr><td>{e(r[0])}</td><td>{e(r[1])}</td><td>{e(r[2])}</td><td>{e(r[3])}</td><td>{e(r[4])}</td>"
+                    f"<td>{e(r[5])}</td><td>{e(r[6])}</td><td>{e(r[7])}</td><td>{e(r[8])}</td><td>{e(r[9])}</td></tr>"
+                )
+            out.append("</table>")
+            if len(qm["rows"]) > MAX_DETAILED_FINDINGS:
+                out.append(f"<p class='muted'>… {len(qm['rows']) - MAX_DETAILED_FINDINGS} more rows in the Excel (CSV) export.</p>")
 
     out.append(f"<h2>Findings ({len(d['findings'])})</h2>")
     if not d["findings"]:
@@ -616,3 +675,141 @@ def build(db: Session, job: Any) -> None:
         report.status, report.error, report.finished_at = "failed", "The report couldn't be built.", utcnow()
         db.commit()
         raise
+
+
+_CSV_PREFIX = {"ui": "UI", "api": "API", "performance": "PERF", "security": "SEC", "deployment": "DEP"}
+_CSV_TYPE = {"ui": "UI / Functional", "api": "API", "performance": "Performance", "security": "Security / Code Review", "deployment": "Deployment"}
+_CSV_STEP = {"ui": "3. UI Flows", "api": "2. API Checks", "performance": "4. Load & Performance", "security": "1. Static & Code Review", "deployment": "5. Deployment Readiness"}
+_CSV_STATUS = {"passed": "Pass", "failed": "Fail", "blocked": "Blocked", "error": "Blocked", "skipped": "Not Run", "unsupported": "Not Run", "inconclusive": "Inconclusive"}
+_CSV_PRIORITY = {"critical": "P1", "high": "P1", "medium": "P2", "low": "P3", "info": "P3"}
+
+
+def _csv_safe(val: str | None) -> str:
+    text = (val or "").strip()
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _qa_matrix(db: Session, runs: dict[str, TestRun], hidden: list[str]) -> dict[str, Any]:
+    run_ids = [r.id for r in runs.values() if r is not None]
+    results = (
+        db.scalars(select(TestResult).where(TestResult.run_id.in_(run_ids)).order_by(TestResult.capability, TestResult.executed_at)).all()
+        if run_ids
+        else []
+    )
+    counters: dict[str, int] = {}
+    bug_num = 0
+    rows: list[list[str]] = []
+    passed_rows: list[list[str]] = []
+    failed_rows: list[list[str]] = []
+    bug_rows: list[list[str]] = []
+    module_counts: dict[str, dict[str, int]] = {}
+    prio_counts = {"P1": 0, "P2": 0, "P3": 0}
+
+    for res in results:
+        cap = res.capability or "test"
+        counters[cap] = counters.get(cap, 0) + 1
+        tc_id = f"{_CSV_PREFIX.get(cap, cap.upper()[:4])}-{counters[cap]:03d}"
+        status_label = _CSV_STATUS.get(res.status, res.status.title())
+        prio = _CSV_PRIORITY.get((res.severity or "").lower(), "P2" if status_label == "Fail" else "P3")
+        bug_id = ""
+        if status_label == "Fail":
+            bug_num += 1
+            bug_id = f"BUG-{bug_num:03d}"
+            prio_counts[prio] = prio_counts.get(prio, 0) + 1
+            bug_rows.append([bug_id, tc_id, prio, _CSV_TYPE.get(cap, cap), _csv_safe(clean(res.name, hidden)), _csv_safe(clean(res.reproduction or res.actual or res.description, hidden))])
+
+        mod = module_counts.setdefault(_CSV_TYPE.get(cap, cap), {"Pass": 0, "Fail": 0, "Not Run": 0, "Blocked": 0})
+        if status_label in mod:
+            mod[status_label] += 1
+
+        notes = " | ".join(p for p in [res.code, res.reproduction, res.error] if p)
+        row = [
+            tc_id,
+            _csv_safe(clean(res.name, hidden)),
+            _CSV_STEP.get(cap, cap.title()),
+            _CSV_TYPE.get(cap, cap.title()),
+            prio,
+            status_label,
+            _csv_safe(clean(res.expected or "Check passes without errors or findings", hidden)),
+            _csv_safe(clean(res.actual or res.description or res.error or status_label, hidden)),
+            bug_id,
+            _csv_safe(clean(notes, hidden)),
+        ]
+        rows.append(row)
+        if status_label == "Pass":
+            passed_rows.append(row)
+        elif status_label == "Fail":
+            failed_rows.append(row)
+
+    total = len(rows)
+    not_run = sum(1 for r in rows if r[5] == "Not Run")
+    blocked = sum(1 for r in rows if r[5] == "Blocked")
+    pass_rate = round(len(passed_rows) / total, 3) if total else 0.0
+    return {
+        "rows": rows,
+        "passedRows": passed_rows,
+        "failedRows": failed_rows,
+        "bugRows": bug_rows,
+        "moduleCounts": module_counts,
+        "prioCounts": prio_counts,
+        "total": total,
+        "notRun": not_run,
+        "blocked": blocked,
+        "passRate": pass_rate,
+    }
+
+
+def build_csv(db: Session, report: Report) -> str:
+    """Export all test cases, passed/failed breakdowns, summary metrics, and a bug register as Excel-ready CSV."""
+    assessment = db.get(Assessment, report.assessment_id)
+    product = db.get(Product, report.product_id)
+    product_name = product.name if product else report.product_id
+    runs = _latest_runs(db, assessment) if assessment else {}
+    qm = _qa_matrix(db, runs, _hidden(db, report.product_id))
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    header = ["TC ID", "Scenario", "Flow Step", "Type", "Priority", "Status", "Expected Result", "Actual Result", "Bug ID", "Notes"]
+
+    w.writerow([f"{product_name} | All Test Cases"])
+    w.writerow(header)
+    w.writerows(qm["rows"])
+
+    w.writerow([f"{product_name} | Passed ({len(qm['passedRows'])})"])
+    w.writerow(header)
+    w.writerows(qm["passedRows"])
+
+    w.writerow([f"{product_name} | Failed ({len(qm['failedRows'])})"])
+    w.writerow(header)
+    w.writerows(qm["failedRows"])
+
+    verdict_label = (report.verdict or "inconclusive").upper()
+
+    w.writerow([f"{product_name} | QA & Code Review Summary"])
+    w.writerow([f"Version: v{report.version} | Verdict: {verdict_label} | Generated: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}"])
+    w.writerow([])
+    w.writerow(["Overall Test Results"])
+    w.writerow(["Total Test Cases", qm["total"]])
+    w.writerow(["Passed", len(qm["passedRows"])])
+    w.writerow(["Failed", len(qm["failedRows"])])
+    w.writerow(["Not Run", qm["notRun"]])
+    w.writerow(["Blocked", qm["blocked"]])
+    w.writerow(["Pass Rate", f"{qm['passRate']:.1%}"])
+    w.writerow([])
+    w.writerow(["Bug Priority Breakdown"])
+    w.writerow(["P1 - Critical/High", qm["prioCounts"]["P1"]])
+    w.writerow(["P2 - Major/Medium", qm["prioCounts"]["P2"]])
+    w.writerow(["P3 - Minor/Low", qm["prioCounts"]["P3"]])
+    w.writerow([])
+    w.writerow(["Results by Module / Capability"])
+    w.writerow(["Module", "Pass", "Fail", "Not Run", "Blocked"])
+    for mod_name, counts in qm["moduleCounts"].items():
+        w.writerow([mod_name, counts["Pass"], counts["Fail"], counts["Not Run"], counts["Blocked"]])
+    w.writerow([])
+    w.writerow(["Bug Register"])
+    w.writerow(["Bug ID", "TC ID", "Priority", "Module", "Description", "Notes / Reproduction"])
+    w.writerows(qm["bugRows"])
+
+    return "\ufeff" + buf.getvalue()

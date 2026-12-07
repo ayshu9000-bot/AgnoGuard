@@ -15,9 +15,32 @@ export interface StatCardProps {
 
 export function StatCard({ title, value, prefix, suffix, subtitle, valueStyle, loading }: StatCardProps) {
   return (
-    <Card size="small" loading={loading}>
-      <Statistic title={title} value={value} prefix={prefix} suffix={suffix} valueStyle={valueStyle} />
-      {subtitle ? <div className="mt-1 text-xs text-muted-foreground">{subtitle}</div> : null}
+    <Card
+      size="small"
+      loading={loading}
+      className="h-full transition-all duration-150 hover:border-primary/40"
+    >
+      <Statistic
+        title={<span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">{title}</span>}
+        value={value}
+        prefix={
+          prefix ? (
+            <span className="mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              {prefix}
+            </span>
+          ) : undefined
+        }
+        suffix={suffix}
+        valueStyle={{
+          fontFamily: "'Plus Jakarta Sans', Inter, system-ui, sans-serif",
+          fontVariantNumeric: 'tabular-nums',
+          fontWeight: 700,
+          fontSize: 22,
+          letterSpacing: '-0.02em',
+          ...valueStyle,
+        }}
+      />
+      {subtitle ? <div className="mt-1.5 text-xs text-muted-foreground">{subtitle}</div> : null}
     </Card>
   );
 }

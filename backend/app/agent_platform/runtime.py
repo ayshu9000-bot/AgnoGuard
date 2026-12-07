@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 from app import workspace
 from app.config import settings
 from app.db import SessionLocal
-from app.models import AgentEvalMetric, AgentRun, Product, ProductSetting, utcnow
+from app.models import AgentEvalMetric, AgentRun, Product, ProductSetting, TestResult, TestRun, utcnow
 from app.security import decrypt
 from .config import effective, resolve_model
 from .context import AgentCancelledException, ExecutionContext, SecretRedactor, SecurityViolationError
@@ -87,6 +87,45 @@ def scrub_json(value: Any, redactor: SecretRedactor) -> Any:
     return value
 
 
+def _security_findings(db: Any, product_id: str) -> list[dict[str, str]]:
+    """Failed results of the product's latest finished security check, worst first."""
+    latest = db.scalars(
+        select(TestRun.id).where(TestRun.product_id == product_id, TestRun.capability == "security", TestRun.status == "completed")
+        .order_by(TestRun.created_at.desc()).limit(1)
+    ).first()
+    if latest is None:
+        return []
+    rows = db.scalars(select(TestResult).where(TestResult.run_id == latest, TestResult.status == "failed")).all()
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    return [
+        {"name": r.name, "severity": r.severity or "unrated", "code": r.code or "", "description": r.description or ""}
+        for r in sorted(rows, key=lambda r: (rank.get((r.severity or "").lower(), 4), r.name))
+    ]
+
+
+class ProductSnapshot(SimpleNamespace):
+    """Read by attribute (planning agents) or with .get() (lead agents)."""
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+
+def _results_snapshot(db: Any, product_id: str) -> dict[str, Any]:
+    """The latest run of each check and its results, as the lead agents read them."""
+    latest: dict[str, TestRun] = {}
+    for run in db.scalars(select(TestRun).where(TestRun.product_id == product_id).order_by(TestRun.created_at.desc())):
+        latest.setdefault(run.capability, run)
+    rows = db.scalars(select(TestResult).where(TestResult.run_id.in_([r.id for r in latest.values()]))).all()
+    rows = sorted(rows, key=lambda r: r.status != "failed")[:500]  # failures first when there are very many
+    return {
+        "test_results": [
+            {"capability": r.capability, "name": r.name, "status": r.status, "severity": r.severity or "medium", "description": r.description or ""}
+            for r in rows
+        ],
+        "assessment": {"checks": [{"key": r.capability, "status": r.status} for r in latest.values()]},
+    }
+
+
 class AgentRuntime:
     """Core runtime engine for AgnoGuard AI agents."""
 
@@ -146,7 +185,10 @@ class AgentRuntime:
             product_snapshot = None
             if product is not None:
                 sb = product.sandbox
-                product_snapshot = SimpleNamespace(
+                product_snapshot = ProductSnapshot(
+                    name=product.name,
+                    **_results_snapshot(db, product.id),
+                    target={"environment": product.target_environment or "sandbox"},
                     status=product.status,
                     source_root=product.source_root,
                     discovery=product.discovery or {},
@@ -154,6 +196,7 @@ class AgentRuntime:
                     target_environment=product.target_environment,
                     target_authorized_at=product.target_authorized_at,
                     sandbox=SimpleNamespace(status=sb.status, url=sb.url) if sb is not None else None,
+                    security_findings=_security_findings(db, product.id),
                 )
 
             def should_stop() -> bool:

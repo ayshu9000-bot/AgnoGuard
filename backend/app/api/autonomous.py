@@ -282,7 +282,7 @@ def get_assessment_tool_logs(
 
     if matched_run_ids:
         db_results = db.scalars(
-            select(TestResult).where(TestResult.run_id.in_(matched_run_ids)).order_by(TestResult.created_at.asc())
+            select(TestResult).where(TestResult.run_id.in_(matched_run_ids)).order_by(TestResult.executed_at.asc())
         ).all()
         for tr in db_results:
             tests.append(
@@ -297,7 +297,7 @@ def get_assessment_tool_logs(
                     "description": tr.description,
                     "error": tr.error,
                     "durationMs": tr.duration_ms,
-                    "createdAt": tr.created_at.isoformat() if tr.created_at else None,
+                    "createdAt": tr.executed_at.isoformat() if tr.executed_at else None,
                 }
             )
 

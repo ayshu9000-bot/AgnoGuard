@@ -77,7 +77,7 @@ def explain(key: str, status: str, reason: str | None, run: TestRun | None = Non
         return {"code": "skipped" if status == "skipped" else "other", "tone": "info", "what": reason or text or label_of(key), "why": "", "fix": "", "action": None, "result": "na" if status == "skipped" else "blocked"}
     entry = cat["codes"][code]
     parts = " ".join(p["description"] or f"{p['name']}." for p in (partial or []))[:700]
-    values = _Safe(path=need.get("path") or "/", check=label_of(key), reason=need.get("reason") or "", parts=parts)
+    values = _Safe(path=need.get("path") or "/", check=label_of(key), reason=need.get("reason") or "", detail=text.split(" | ")[0].partition("test yet. ")[2], parts=parts)
     return {
         "code": code,
         "tone": entry["tone"],
@@ -152,7 +152,7 @@ def readiness(product: Product, checks: list[dict[str, Any]], steps: list[dict[s
     if product.status != "ready":
         return rows
 
-    needs_app = any(k in by_key and by_key[k]["status"] != "skipped" for k in ("ui", "api", "performance", "deployment"))
+    needs_app = any(k in by_key and by_key[k]["status"] != "skipped" for k in ("ui", "api", "performance"))
     ui_run, api_run = runs.get("ui"), runs.get("api")
 
     # 2. app running

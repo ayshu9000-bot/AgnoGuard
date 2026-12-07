@@ -1,4 +1,4 @@
-import { FileText, Loader2, RefreshCw } from 'lucide-react';
+import { Download, Eye, Loader2, RefreshCw } from 'lucide-react';
 import { useRebuildReport } from '@/api/queries';
 import { describeError } from '@/api/errors';
 import { productService } from '@/api/services';
@@ -13,6 +13,8 @@ const VERDICT: Record<Verdict, { label: string; tone: BadgeTone }> = {
   fail: { label: 'FAIL', tone: 'danger' },
   inconclusive: { label: 'INCONCLUSIVE', tone: 'warning' },
 };
+
+const LINK = 'inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-muted/50';
 
 const BUILDING: AssessmentReport['status'][] = ['waiting', 'queued', 'building'];
 
@@ -44,20 +46,30 @@ export function ReportPanel({ assessment }: { assessment: ProductAssessment }) {
             {report.status === 'done' && !report.current && ' · out of date'}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {report.status === 'done' &&
             report.files.map((f) => (
-              <a
-                key={f.kind}
-                href={productService.reportUrl(report.id, f.kind)}
-                target="_blank"
-                rel="noreferrer"
-                title={`SHA-256 ${f.sha256}`}
-                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden /> {f.kind.toUpperCase()}
-              </a>
+              <span key={f.kind} className="inline-flex items-center gap-2">
+                {f.kind === 'html' && (
+                  <a href={productService.reportUrl(report.id, 'html')} target="_blank" rel="noreferrer" className={LINK}>
+                    <Eye className="h-3.5 w-3.5" aria-hidden /> View report
+                  </a>
+                )}
+                <a href={productService.reportUrl(report.id, f.kind, true)} download title={`SHA-256 ${f.sha256}`} className={LINK}>
+                  <Download className="h-3.5 w-3.5" aria-hidden /> Download {f.kind.toUpperCase()}
+                </a>
+              </span>
             ))}
+          {report.status === 'done' && (
+            <span className="inline-flex items-center gap-2">
+              <a href={productService.reportUrl(report.id, 'csv')} target="_blank" rel="noreferrer" className={LINK}>
+                <Eye className="h-3.5 w-3.5" aria-hidden /> View CSV
+              </a>
+              <a href={productService.reportUrl(report.id, 'csv', true)} download className={LINK}>
+                <Download className="h-3.5 w-3.5" aria-hidden /> Download Excel (CSV)
+              </a>
+            </span>
+          )}
           {!building && !running && (
             <EditOnly>
               <Button variant="outline" size="sm" disabled={rebuild.isPending} onClick={() => rebuild.mutate(assessment.id)}>

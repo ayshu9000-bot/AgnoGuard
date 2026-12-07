@@ -9,11 +9,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..agent_platform.adapters import job_queue_adapter  # registers job handler
+from ..agent_platform.agents.ai_security import AISecurityAgent
 from ..agent_platform.agents.devops_lead import DevOpsLeadAgent
 from ..agent_platform.agents.orchestrator_agent import OrchestratorAgent
 from ..agent_platform.agents.qa_lead import QALeadAgent
+from ..agent_platform.agents.reachability import ReachabilityAgent
+from ..agent_platform.agents.red_team import RedTeamAgent
 from ..agent_platform.agents.security_lead import SecurityLeadAgent
 from ..agent_platform.agents.testing_agent import TestingAgent
+from ..agent_platform.agents.threat_modelling import ThreatModellingAgent
 from ..agent_platform import versions as agent_versions
 from ..agent_platform.config import effective
 from ..agent_platform.registry import AgentRegistry
@@ -33,6 +37,8 @@ AgentRegistry.register(OrchestratorAgent())
 AgentRegistry.register(QALeadAgent())
 AgentRegistry.register(SecurityLeadAgent())
 AgentRegistry.register(DevOpsLeadAgent())
+for _agent in (ThreatModellingAgent(), AISecurityAgent(), ReachabilityAgent(), RedTeamAgent()):
+    AgentRegistry.register(_agent)
 
 router = APIRouter(tags=["agents"])
 

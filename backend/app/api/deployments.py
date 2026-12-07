@@ -127,52 +127,12 @@ def execute_deployment(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> DeploymentRecord:
-    """Executes an approved deployment plan with strict pre-deployment validation."""
+    """Rejects execution until a real provider and persisted approval workflow exist."""
     get_owned(db, req.plan.product_id, user)
-    passport = req.passport
-    if passport is None:
-        stored = _stored_passport(db, req.plan.assessment_id)
-        if not stored:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "This assessment has no Release Passport. Complete release governance first.")
-        passport = ReleasePassport.model_validate(stored)
-    try:
-        record = execution_service.execute_deployment(
-            plan=req.plan,
-            passport=passport,
-            approval=req.approval,
-            current_version=req.current_version,
-        )
-
-        # Persist to database
-        db_dep = Deployment(
-            id=record.deployment_id,
-            product_id=record.product_id,
-            assessment_id=record.assessment_id,
-            plan_id=record.plan_id,
-            passport_id=passport.passport_id,
-            environment=record.environment,
-            strategy=record.strategy,
-            status=record.status,
-            version=record.version,
-            previous_version=record.previous_version,
-            container_id=record.container_id,
-            port=record.port,
-            started_at=datetime.fromisoformat(record.started_at),
-            completed_at=datetime.fromisoformat(record.completed_at) if record.completed_at else None,
-            plan_json=req.plan.model_dump(),
-            approval_json=req.approval.model_dump(),
-            health_checks=[h.model_dump() for h in record.health_checks],
-            rollback_json=record.rollback.model_dump() if record.rollback else None,
-            evidence_manifest=record.evidence_manifest,
-            logs=record.logs,
-            status_detail=record.status_detail,
-        )
-        db.add(db_dep)
-        db.commit()
-
-        return record
-    except DeploymentExecutionError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    raise HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Deployment execution is unavailable: no real deployment provider or persisted independent approval workflow is configured.",
+    )
 
 
 @router.get("/{deployment_id}", response_model=DeploymentRecord)
@@ -261,32 +221,16 @@ def trigger_rollback(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> DeploymentRecord:
-    """Executes an authenticated, human-authorized rollback for a deployment."""
+    """Rejects simulated rollback until a provider-backed deployment exists."""
     d = db.get(Deployment, deployment_id)
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Deployment '{deployment_id}' not found.")
     get_owned(db, d.product_id, user)
 
-    if not req.authorized:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Rollback requires explicit human authorization.")
-
-    current_rec = get_deployment(deployment_id, db, user)
-    try:
-        updated_rec, rollback_rec = rollback_manager.execute_authorized_rollback(
-            deployment=current_rec,
-            authorized_by=user.email or user.id,
-            reason=req.reason,
-        )
-
-        d.status = updated_rec.status
-        d.status_detail = updated_rec.status_detail
-        d.rollback_json = rollback_rec.model_dump()
-        d.logs = updated_rec.logs
-        db.commit()
-
-        return updated_rec
-    except RollbackError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    raise HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Rollback execution is unavailable: no provider-backed deployment exists to restore.",
+    )
 
 
 @router.get("/{deployment_id}/health", response_model=list[DeploymentHealthCheck])

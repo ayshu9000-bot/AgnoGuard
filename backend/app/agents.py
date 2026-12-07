@@ -67,17 +67,20 @@ AGENTS: tuple[AgentDef, ...] = (
     AgentDef("ui-journeys", "UI Journey Agent", "testing", True, True, "Uses the web app in a browser like a visitor.", "Every step checked. No form sent without approval.", platforms=("web",)),
     AgentDef("failure-explainer", "Failure Explainer Agent", "monitoring", True, True, "Explains a failed build.", "Advisory. Never changes a result."),
     AgentDef("api-actions", "API Action Agent", "testing", True, False, "Follows an id from a list to its item, from the API spec.", "GET only. Sends no data. Fixed code.", "Bedrock Agents"),
-    AgentDef("orchestrator", "Orchestrator Agent", "planning", True, False, "Runs the checks in order.", "Fixed code. No AI."),
     AgentDef("policy-engine", "Policy Engine Agent", "security", True, False, "PASS, FAIL or INCONCLUSIVE.", "Fixed rules. No AI."),
+    # ── Security analysis (agent_platform/agents): advisory, they send no traffic to the app ──
+    AgentDef("threat-modelling", "Threat Modelling Agent", "security", True, True, "Trust boundaries, assets and STRIDE threats from the source.", "Read-only. Advisory."),
+    AgentDef("ai-security", "AI Application Security Agent", "security", True, True, "Reviews LLM, RAG, MCP and agent code (AISEC01-AISEC12).", "Read-only code review. Advisory."),
+    AgentDef("reachability", "Reachability Agent", "security", True, True, "Is the vulnerable code actually reachable?", "Adds a note. Never changes a severity.", "Amazon Inspector"),
     # ── Mobile apps (testing/adapters/mobile_ui_adapter.py, mobile_security.py) ──
     AgentDef("mobile-ui", "Mobile UI Agent", "testing", True, True, "Writes Maestro flows and taps through the Android app on an emulator.", "Runs only in the isolated emulator. Every step checked.", platforms=("mobile",)),
     AgentDef("mobile-security", "Mobile Security Agent", "security", True, False, "Checks AndroidManifest.xml and iOS Info.plist for risky settings.", "Read-only. Fixed rules. No AI.", platforms=("mobile",)),
-    # ── Planned, AWS-inspired ──
-    AgentDef("remediation", "Remediation Agent", "security", False, True, "Finding to fix, as a diff.", "Diff only. The scanner must confirm the fix.", "Amazon Q Developer"),
-    AgentDef("upgrade", "Upgrade Agent", "deployment", False, True, "Moves old packages and runtimes forward.", "Builds and tests in the sandbox. Diff only.", "Amazon Q Code Transformation"),
-    AgentDef("developer", "Developer Agent", "planning", False, True, "Issue to plan, diff and tests.", "Scratch copy. Never pushes.", "Amazon Q Developer"),
-    AgentDef("reachability", "Reachability Agent", "security", False, True, "Is the vulnerable code actually used?", "Adds a note. Never changes a severity.", "Amazon Inspector"),
-    AgentDef("ops", "Ops Agent", "monitoring", False, True, "Finds patterns in run logs and metrics.", "Reads only. Advisory.", "DevOps Guru"),
+    # ── BugTraceAI Specialist Pentest Agents (testing/adapters/pentest_adapter.py) ──
+    AgentDef("recon-agent", "Recon & Discovery Agent", "security", True, False, "Crawls endpoints, detects WAF/headers, and maps attack surface.", "Read-only reconnaissance.", platforms=("web", "mobile")),
+    AgentDef("sqli-agent", "SQLi Specialist Agent", "security", True, False, "Tests parameters for SQL error leakage and injection.", "Runs only in approved audit mode.", platforms=("web", "mobile")),
+    AgentDef("xss-agent", "XSS Specialist Agent", "security", True, False, "Tests reflected input parameters for unescaped HTML/XSS.", "Runs only in approved audit mode.", platforms=("web",)),
+    AgentDef("idor-agent", "IDOR & Auth Specialist Agent", "security", True, False, "Audits JWTs, CORS, and access-control boundaries.", "Bounded validation.", platforms=("web", "mobile")),
+    AgentDef("validator-agent", "Evidence Validator Agent", "security", True, False, "Verifies candidate pentest findings with HTTP evidence.", "Filters false positives.", platforms=("web", "mobile")),
 )
 
 
@@ -88,11 +91,23 @@ def _busy(db: Session) -> dict[str, tuple[str, str | None]]:
     if plan:
         busy["testing-agent"] = ("Planning tests" if plan.status == "drafting" else "Running a plan", plan.product_id)
     for run in db.scalars(select(TestRun).where(TestRun.status.in_(("queued", "running"))).order_by(TestRun.created_at.desc())):
-        busy.setdefault("orchestrator", (f"Running the {run.capability} check", run.product_id))
+        busy.setdefault("orchestrator-agent", (f"Running the {run.capability} check", run.product_id))
         if run.capability == "api" and run.options.get("chainCalls", True):
             busy.setdefault("api-actions", ("Following links in the API", run.product_id))
+        if run.capability == "api" and run.options.get("securityAudit", True):
+            busy.setdefault("recon-agent", ("Discovering API surface", run.product_id))
+            busy.setdefault("idor-agent", ("Auditing API auth & IDOR boundaries", run.product_id))
         if run.capability == "ui" and run.options.get("journeys"):
             busy.setdefault("ui-journeys", ("Walking the app", run.product_id))
+        if run.capability == "security":
+            busy.setdefault("security-lead", ("Running security scanners", run.product_id))
+            if run.options.get("pentest"):
+                busy.setdefault("recon-agent", ("Running target recon", run.product_id))
+                busy.setdefault("idor-agent", ("Auditing headers, CORS & JWT", run.product_id))
+                busy.setdefault("validator-agent", ("Validating pentest findings", run.product_id))
+                if run.options.get("pentestMode") == "audit":
+                    busy.setdefault("sqli-agent", ("Probing SQLi boundaries", run.product_id))
+                    busy.setdefault("xss-agent", ("Probing XSS reflection", run.product_id))
     exp = db.scalars(select(Explanation).where(Explanation.status == "pending")).first()
     if exp:
         busy["failure-explainer"] = ("Explaining a failure", exp.product_id)

@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 import { InfoTip } from './tooltip';
 
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('rounded-lg border bg-card shadow-card', className)} {...props} />;
+  return <div className={cn('antigravity-card hover:border-border/90', className)} {...props} />;
 }
 
 interface CardHeaderProps {

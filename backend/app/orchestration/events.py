@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import json
 import time
 from collections.abc import Iterator
@@ -76,6 +77,14 @@ def emit_event(
     details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist a structured, sanitized execution event with monotonic per-assessment seq."""
+    with _SEQ_LOCK:  # tools run in parallel: two events must not take the same seq
+        return _store_event(db, assessment_id=assessment_id, event_type=event_type, status=status, severity=severity, workflow_run_id=workflow_run_id, task_id=task_id, agent_id=agent_id, organization=organization, duration_ms=duration_ms, correlation_id=correlation_id, evidence_ref=evidence_ref, details=details)
+
+
+_SEQ_LOCK = threading.Lock()
+
+
+def _store_event(db: Session, *, assessment_id: str, event_type: str, status: str, severity: str, workflow_run_id: str | None, task_id: str | None, agent_id: str | None, organization: str | None, duration_ms: int | None, correlation_id: str | None, evidence_ref: str | None, details: dict[str, Any] | None) -> dict[str, Any]:
     max_seq = db.scalar(
         select(func.coalesce(func.max(ExecutionEvent.seq), 0)).where(ExecutionEvent.assessment_id == assessment_id)
     )

@@ -29,7 +29,9 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
     key: group.id,
     type: 'group',
     label: collapsed ? undefined : (
-      <span className="text-[11px] font-medium uppercase tracking-wider">{group.label}</span>
+      <span className="px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80">
+        {group.label}
+      </span>
     ),
     children: visible
       .filter((i) => i.group === group.id)
@@ -38,26 +40,36 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
         return {
           key: item.path,
           icon: <Icon className="h-4 w-4" />,
-          label: item.label,
+          label: <span className="text-[13px] font-medium">{item.label}</span>,
         };
       }),
   }));
 
   return (
     <Sider
-      width={240}
+      width={244}
       collapsedWidth={64}
       collapsed={collapsed}
       theme="light"
-      className="border-r border-border"
-      style={{ display: 'flex', flexDirection: 'column' }}
+      className="border-r border-border/80 bg-sidebar transition-all duration-150"
+      style={{ display: 'flex', flexDirection: 'column', background: 'hsl(var(--sidebar))' }}
     >
-      <div className="flex h-full flex-col">
-        <div className={cn('flex h-14 shrink-0 items-center gap-2.5 border-b border-border', collapsed ? 'justify-center px-0' : 'px-4')}>
+      <div className="flex h-full flex-col bg-sidebar">
+        <div
+          className={cn(
+            'flex h-14 shrink-0 items-center gap-2.5 border-b border-border/80',
+            collapsed ? 'justify-center px-0' : 'px-4',
+          )}
+        >
           <Logo className="shrink-0" />
           {!collapsed && (
             <div className="min-w-0 leading-tight">
-              <div className="text-sm font-semibold tracking-tight">AgnoGuard</div>
+              <div className="font-display text-[15px] font-semibold tracking-tight text-foreground">
+                Agno<span className="antigravity-gradient-text">Guard</span>
+              </div>
+              <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+                Assurance Platform
+              </div>
             </div>
           )}
         </div>

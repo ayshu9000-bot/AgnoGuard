@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     oidc_client_id: str = ""
     oidc_client_secret: SecretStr | None = None
 
+    # Release Passport HMAC key ring as JSON {key_id: base64-encoded 32+ byte key}.
+    # Keep previous key IDs in the ring during rotation; only the active key signs new Passports.
+    passport_signing_keys: SecretStr | None = None
+    passport_signing_active_key_id: str = ""
+
     # Deployment health probe defaults
     deployment_host: str = "127.0.0.1"
     default_app_port: int = 8000
@@ -97,7 +102,7 @@ class Settings(BaseSettings):
     # Print each report as PDF too (in the browser container; needs Docker).
     report_pdf: bool = True
 
-    worker_threads: int = 2
+    worker_threads: int = 5
     # On shutdown, how long running jobs get to reach a safe stopping point before they are left
     # to be picked up again at the next start.
     shutdown_grace_s: float = 10.0
@@ -168,6 +173,12 @@ class Settings(BaseSettings):
     java_home: str | None = None  # a JDK 17 for Maestro
     android_avd_name: str = "agnoguard-sandbox"
     mobile_sandbox_internet: bool = False
+    android_avd_home: str | None = None  # where the virtual device lives; it needs about 8 GB free
+    # Checked before anything starts (app/run_check.py); 0 turns a limit off.
+    min_free_build_gb: float = 2
+    mobile_min_free_disk_gb: float = 8
+    mobile_min_free_memory_mb: int = 2500
+    mobile_show_emulator: bool = False  # show the emulator's window while testing
     # A wiped emulator boots cold, and Maestro first installs its driver on it: both are slow.
     mobile_boot_timeout_s: int = 420
     mobile_flow_timeout_s: int = 600

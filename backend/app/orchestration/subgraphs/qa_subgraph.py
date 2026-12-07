@@ -10,7 +10,9 @@ Responsibilities:
 """
 
 import hashlib
+import contextvars
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import uuid
 from datetime import UTC, datetime
@@ -176,14 +178,15 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
         stored_source_type, stored_discovery = "", {}
     source_type = str(stored_source_type or app_profile.get("sourceType") or "").lower()
     app_profile = {**app_profile, **stored_discovery}  # what the product analysis found (frameworks, hybrid parts)
-    is_hybrid = bool(app_profile.get("hybrid"))
+    from app.products import mobile
+    is_hybrid = mobile.web_part(app_profile)
     app_type = str(app_profile.get("applicationType") or "").lower()
     is_mobile = source_type in ("apk", "aab", "ipa") or app_type in ("mobile-app", "mobile-artifact")
 
     target_url = sandbox.target_url if (sandbox and sandbox.target_url) else ""
     sandbox_ready = sandbox is not None and sandbox.status in ("ready", "running") and bool(target_url)
     
-    for chk in qa_checks:
+    def execute(chk: CheckStateRecord, target_url: str) -> None:
         cid = chk.check_execution_id
         cap = chk.capability
         
@@ -206,7 +209,7 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
                 completed_at=datetime.now(UTC),
                 error=infra_reason,
             )
-            continue
+            return
             
         # Prepare execution run context
         tool_run_id = f"run_{uuid.uuid4().hex[:12]}"
@@ -236,6 +239,10 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
         if cap == "ui":  # opening the screens of a single-page app by clicking needs more time than an API check
             options["max_seconds"] = max(options["max_seconds"], 120)
 
+        # A full-stack sandbox: API and load tests go to the backend, not the frontend.
+        if cap in ("api", "performance"):
+            target_url = testing_service.backend_target(product_id, target_url)
+
         ctx = RunContext(
             run_id=tool_run_id,
             target_url=target_url,
@@ -262,7 +269,7 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
             elif cap == "ui":
                 adapter = UiAdapter()
             else:
-                continue
+                return
 
             outcome = record_tool(getattr(adapter, "tool", cap), lambda: adapter.run(ctx), capability=cap)
 
@@ -342,6 +349,13 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
                 error=str(exc)[:500],
                 detail=f"Execution error: {str(exc)[:200]}",
             )
+
+    # Every planned check runs at the same time; each has its own run id and work folder.
+    if qa_checks:
+        with ThreadPoolExecutor(max_workers=len(qa_checks), thread_name_prefix="agnoguard-qa") as pool:
+            # copy_context: events from each thread still belong to this assessment
+            for done in [pool.submit(contextvars.copy_context().run, execute, chk, target_url) for chk in qa_checks]:
+                done.result()
 
     # QA Lead analysis summary
     passed_cnt = sum(1 for c in updated_checks.values() if c.outcome == "passed")

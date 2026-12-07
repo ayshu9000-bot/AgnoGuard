@@ -77,8 +77,8 @@ class DeploymentAdapter:
 
         # ── Running app ─────────────────────────────────────────────────────
         base = ctx.target_url.strip().rstrip("/")
-        if not base:
-            results.append(ResultData("Target reachability", "blocked", code="DEP-URL", description="No Live URL or running sandbox URL was provided, so live endpoint health could not be probed."))
+        if not base or not base.startswith(("http://", "https://")):
+            results.append(ResultData("Target reachability", "skipped", code="DEP-URL", description="No Live URL or running sandbox URL was provided; running static deployment readiness checks only."))
         else:
             ctx.progress("Checking the running app")
             started = time.monotonic()

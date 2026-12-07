@@ -5,6 +5,7 @@ Independent of LLM suggestions, prompt injection, and adversarial claims.
 """
 
 from dataclasses import dataclass
+import re
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,10 +24,10 @@ class ReleasePolicyProfile(BaseModel):
     min_composite_score: float = Field(default=75.0, ge=0.0, le=100.0)
     max_critical_findings: int = 0
     max_high_findings: int = 0
-    allow_failed_checks: bool = False
+    allow_failed_checks: bool = False  # Legacy setting; failed mandatory checks always block.
     require_sandbox_healthy: bool = True
-    require_evidence_audit_pass: bool = True
-    enforce_real_execution: bool = True  # Mock execution cannot satisfy release
+    require_evidence_audit_pass: bool = True  # Legacy setting; release always requires an audit.
+    enforce_real_execution: bool = True  # Legacy setting; simulated runs never satisfy release.
 
 
 PRESET_PROFILES: dict[PolicyProfileName, ReleasePolicyProfile] = {
@@ -70,6 +71,17 @@ class PolicyEvaluationResult:
     reasons: list[str]
     risk_score: RiskScoreBreakdown
     policy_compliance: dict[str, bool]
+    policy_version: str = "release-policy-v1"
+
+
+POLICY_VERSION = "release-policy-v1"
+
+
+def _value(record: Any, name: str, default: Any = None) -> Any:
+    """Read a field from either a validated state model or a serialized checkpoint."""
+    if isinstance(record, dict):
+        return record.get(name, default)
+    return getattr(record, name, default)
 
 
 def evaluate_release_policy(
@@ -89,6 +101,8 @@ def evaluate_release_policy(
 
     reasons: list[str] = []
     compliance: dict[str, bool] = {}
+    failed_reasons: list[str] = []
+    incomplete_reasons: list[str] = []
 
     # Compute deterministic scores
     risk_score = compute_release_risk_score(state)
@@ -105,77 +119,190 @@ def evaluate_release_policy(
         )
 
     # 2. Real vs Mock Execution Enforcement
-    audit_report = state.get("metadata", {}).get("audit_report") or state.get("metadata", {}).get("evidence_audit_report") or {}
-    is_real = state.get("execution_mode") == "real_execution" or state.get("mode") == "live"
+    metadata = state.get("metadata") or {}
+    audit_report = metadata.get("audit_report") or metadata.get("evidence_audit_report")
     has_mock = (
-        audit_report.get("has_mock_checks")
-        or audit_report.get("has_mock_evidence")
-        or any(getattr(c, "execution_mode", None) == "mock_execution" for c in state.get("check_states", {}).values())
+        (audit_report or {}).get("has_mock_checks")
+        or (audit_report or {}).get("has_mock_evidence")
+        or state.get("execution_mode") == "mock_execution"
+        or any(_value(c, "execution_mode") == "mock_execution" for c in state.get("check_states", {}).values())
     )
-    if profile.enforce_real_execution and is_real and has_mock:
+    if has_mock:
         compliance["real_execution_verified"] = False
-        reasons.append("Mock execution detected during real assessment: mock results cannot satisfy live release criteria.")
+        failed_reasons.append("Mock execution detected during a real assessment.")
     else:
         compliance["real_execution_verified"] = True
 
-    # 3. Evidence Audit Integrity
-    audit_passed = audit_report.get("audit_passed", True)
-    if profile.require_evidence_audit_pass and not audit_passed:
+    # 3. Evidence Audit Integrity. Missing evidence is unknown, never a successful audit.
+    if audit_report is None or audit_report.get("audit_passed") is not True:
         compliance["evidence_audit_passed"] = False
-        reasons.append("Independent evidence audit failed: SHA-256 hash or artifact consistency tampering detected.")
+        if audit_report is None or "audit_passed" not in audit_report:
+            incomplete_reasons.append("Evidence audit is missing or has no final result.")
+        else:
+            failed_reasons.append("Independent evidence audit failed.")
     else:
-        compliance["evidence_audit_passed"] = True
+        artifacts = audit_report.get("audited_artifacts_count")
+        verified = audit_report.get("verified_hashes_count")
+        provenance = state.get("evidence_provenance") or {}
+        if not isinstance(artifacts, int) or artifacts < 1 or not provenance:
+            compliance["evidence_present"] = False
+            incomplete_reasons.append("No retrievable evidence artifacts were audited.")
+        elif not isinstance(verified, int):
+            compliance["evidence_hashes_verified"] = False
+            incomplete_reasons.append("Evidence audit did not report a verified artifact count.")
+        elif verified != artifacts or verified != len(provenance):
+            compliance["evidence_hashes_verified"] = False
+            failed_reasons.append("Evidence audit counts do not match the available provenance records.")
+        else:
+            compliance["evidence_present"] = True
+            compliance["evidence_hashes_verified"] = True
+            compliance["evidence_audit_passed"] = True
 
     # 4. Critical & High Findings Limits
     findings = state.get("findings", [])
-    crit_cnt = sum(1 for f in findings if f.severity == "critical")
-    high_cnt = sum(1 for f in findings if f.severity == "high")
+    crit_cnt = sum(1 for f in findings if _value(f, "severity") == "critical")
+    high_cnt = sum(1 for f in findings if _value(f, "severity") == "high")
 
     if crit_cnt > profile.max_critical_findings:
         compliance["critical_findings_within_limit"] = False
-        reasons.append(f"Critical severity findings detected: Critical findings ({crit_cnt}) exceed policy limit ({profile.max_critical_findings}).")
+        failed_reasons.append(f"Critical findings ({crit_cnt}) exceed the policy limit ({profile.max_critical_findings}).")
     else:
         compliance["critical_findings_within_limit"] = True
 
     if high_cnt > profile.max_high_findings:
         compliance["high_findings_within_limit"] = False
-        reasons.append(f"High severity findings detected: High findings ({high_cnt}) exceed policy limit ({profile.max_high_findings}).")
+        failed_reasons.append(f"High findings ({high_cnt}) exceed the policy limit ({profile.max_high_findings}).")
     else:
         compliance["high_findings_within_limit"] = True
 
     # 5. Failed Checks Check
-    check_states = state.get("check_states", {})
-    failed_checks = [c for c in check_states.values() if c.outcome == "not-passed"]
-    if not profile.allow_failed_checks and failed_checks:
+    check_states = state.get("check_states") or {}
+    configured = metadata.get("mandatory_checks")
+    mandatory_checks = list(dict.fromkeys(str(c).strip() for c in (configured or []) if str(c).strip()))
+    if not mandatory_checks and not configured:
+        mandatory_checks = list(dict.fromkeys(str(_value(c, "capability", "")).strip() for c in check_states.values() if _value(c, "capability")))
+    if not mandatory_checks:
+        compliance["mandatory_checks_configured"] = False
+        failed_reasons.append("No mandatory checks are configured for this assessment.")
+    else:
+        compliance["mandatory_checks_configured"] = True
+
+    # Do not issue an eligible decision until source and built artifact identities are present.
+    binding = metadata.get("release_binding") or {}
+    required_identity = ("organization_id", "project_id", "source_snapshot_digest", "artifact_digest")
+    missing_binding = [name for name in required_identity if not binding.get(name)]
+    invalid_digests = [
+        name for name in ("source_snapshot_digest", "artifact_digest")
+        if binding.get(name) and not re.fullmatch(r"[A-Fa-f0-9]{64}", str(binding[name]))
+    ]
+    if missing_binding:
+        compliance["release_identity_complete"] = False
+        incomplete_reasons.append("Release source/artifact identity is incomplete: " + ", ".join(missing_binding) + ".")
+    elif invalid_digests:
+        compliance["release_identity_complete"] = False
+        failed_reasons.append("Release identity contains an invalid SHA-256 digest: " + ", ".join(invalid_digests) + ".")
+    else:
+        compliance["release_identity_complete"] = True
+
+    missing: list[str] = []
+    failed_checks: list[str] = []
+    incomplete_checks: list[str] = []
+    for capability in mandatory_checks:
+        matching = [c for c in check_states.values() if _value(c, "capability") == capability]
+        if not matching:
+            missing.append(capability)
+            continue
+        for check in matching:
+            status_value = _value(check, "status")
+            outcome = _value(check, "outcome")
+            if outcome == "not-passed" or status_value in ("failed", "error"):
+                failed_checks.append(capability)
+            elif status_value == "skipped" or outcome == "not-run" or status_value in ("blocked", "cancelled"):
+                incomplete_checks.append(capability)
+            elif outcome != "passed" or status_value not in ("done", "completed"):
+                incomplete_checks.append(capability)
+
+    if failed_checks:
         compliance["all_checks_passed"] = False
-        reasons.append(f"{len(failed_checks)} check(s) did not pass ({', '.join(c.capability for c in failed_checks[:3])}).")
+        failed_reasons.append("Mandatory checks failed: " + ", ".join(sorted(set(failed_checks))[:10]) + ".")
     else:
         compliance["all_checks_passed"] = True
+    if missing:
+        compliance["mandatory_checks_present"] = False
+        incomplete_reasons.append("Mandatory checks were not executed: " + ", ".join(sorted(set(missing))[:10]) + ".")
+    else:
+        compliance["mandatory_checks_present"] = True
+    if incomplete_checks:
+        compliance["mandatory_checks_complete"] = False
+        incomplete_reasons.append("Mandatory checks are skipped, blocked, or incomplete: " + ", ".join(sorted(set(incomplete_checks))[:10]) + ".")
+    else:
+        compliance["mandatory_checks_complete"] = True
 
-    # 6. Composite Score Threshold
-    if risk_score.composite_score < profile.min_composite_score:
-        compliance["min_score_satisfied"] = False
-        reasons.append(
-            f"Release confidence score ({risk_score.composite_score:.1f}/100) is below {profile.name} threshold ({profile.min_composite_score:.1f})."
+    evidence_records = (state.get("evidence_provenance") or {}).values()
+    evidence_capabilities: set[str] = set()
+    evidence_check_ids: set[str] = set()
+    for artifact in evidence_records:
+        artifact_meta = _value(artifact, "metadata", {}) or {}
+        capability = artifact_meta.get("capability")
+        if capability:
+            evidence_capabilities.add(str(capability))
+        evidence_capabilities.update(str(c) for c in artifact_meta.get("capabilities", []))
+        source_check_id = _value(artifact, "source_check_id")
+        if source_check_id:
+            evidence_check_ids.add(str(source_check_id))
+    no_evidence_for = [
+        capability for capability in mandatory_checks
+        if not any(
+            _value(check, "capability") == capability
+            and (str(_value(check, "check_execution_id")) in evidence_check_ids or capability in evidence_capabilities)
+            for check in check_states.values()
         )
+    ]
+    if no_evidence_for:
+        compliance["mandatory_check_evidence_present"] = False
+        incomplete_reasons.append("Mandatory checks have no linked evidence: " + ", ".join(sorted(set(no_evidence_for))[:10]) + ".")
+    elif mandatory_checks:
+        compliance["mandatory_check_evidence_present"] = True
+
+    selected_domains = state.get("selected_domains") or []
+    for domain in selected_domains:
+        if not any(_value(c, "subgraph") == domain for c in check_states.values()):
+            compliance[f"domain_{domain}_has_checks"] = False
+            incomplete_reasons.append(f"Selected {domain} assessment domain produced no check records.")
+
+    # 6. Sandbox readiness is an execution precondition, not a score adjustment.
+    requires_runtime = bool(set(mandatory_checks) & {"ui", "api", "performance", "deployment"})
+    if requires_runtime or (profile.require_sandbox_healthy and ("qa" in selected_domains or "devops" in selected_domains)):
+        sandbox = state.get("sandbox")
+        sandbox_status = _value(sandbox, "status") if sandbox is not None else None
+        if sandbox_status != "ready":
+            compliance["sandbox_healthy"] = False
+            reason = f"Sandbox is '{sandbox_status or 'missing'}'; a healthy ready target is required."
+            (failed_reasons if sandbox_status == "sandbox_health_failed" else incomplete_reasons).append(reason)
+        else:
+            compliance["sandbox_healthy"] = True
+
+    # A score threshold is meaningful only after required checks and evidence are complete.
+    if not incomplete_reasons and not failed_reasons:
+        if risk_score.composite_score < profile.min_composite_score:
+            compliance["min_score_satisfied"] = False
+            failed_reasons.append(
+                f"Release confidence score ({risk_score.composite_score:.1f}/100) is below {profile.name} threshold ({profile.min_composite_score:.1f})."
+            )
+        else:
+            compliance["min_score_satisfied"] = True
+
+    # Incomplete information takes precedence over a score: it cannot justify eligibility.
+    if failed_reasons:
+        verdict: Literal["pass", "fail", "inconclusive"] = "fail"
+        reasons.extend(failed_reasons)
+        reasons.extend(incomplete_reasons)
+    elif incomplete_reasons:
+        verdict = "inconclusive"
+        reasons.extend(incomplete_reasons)
     else:
-        compliance["min_score_satisfied"] = True
-
-    # Checks that were planned but could not run (blocked, or the tool failed) prove nothing.
-    unrun = [c for c in check_states.values() if c.outcome == "not-run" and c.status in ("blocked", "failed")]
-
-    # Render final deterministic verdict
-    all_compliant = all(compliance.values())
-    if all_compliant and unrun:
-        verdict: Literal["pass", "fail", "inconclusive"] = "inconclusive"
-        names = ", ".join(sorted({c.capability for c in unrun})[:5])
-        reasons.append(f"{len(unrun)} check(s) could not run ({names}), so the release cannot be confirmed.")
-    elif all_compliant:
         verdict = "pass"
-        reasons.append("All automated checks, scans, and evidence audits passed successfully.")
-        reasons.append(f"All release criteria satisfied under {profile.name} policy profile with grade {risk_score.grade}.")
-    else:
-        verdict = "fail"
+        reasons.append(f"All mandatory checks and release gates passed under {profile.name} policy (grade {risk_score.grade}).")
 
     return PolicyEvaluationResult(
         verdict=verdict,
@@ -183,4 +310,5 @@ def evaluate_release_policy(
         reasons=reasons,
         risk_score=risk_score,
         policy_compliance=compliance,
+        policy_version=POLICY_VERSION,
     )

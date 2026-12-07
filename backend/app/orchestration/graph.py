@@ -411,8 +411,10 @@ def master_evidence_auditor_node(state: EngineeringState) -> dict[str, Any]:
             except Exception as exc:
                 audit_errors.append(f"Failed to read artifact '{art_id}' from {path}: {exc}")
         else:
-            if len(art.sha256) != 64:
-                audit_errors.append(f"Artifact '{art_id}' carries invalid SHA-256 pattern '{art.sha256}'")
+            audit_errors.append(f"Artifact '{art_id}' is missing from evidence storage")
+
+    if audited_artifacts == 0:
+        audit_errors.append("No evidence artifacts were collected")
 
     # 2. Verify Check State Consistency
     has_mock_checks = False
@@ -463,7 +465,14 @@ def master_governance_node(state: EngineeringState) -> dict[str, Any]:
     from ..governance.policy_engine import evaluate_release_policy
     from ..governance.passport import generate_release_passport
 
-    eval_result = evaluate_release_policy(state)
+    evaluation_state = dict(state)
+    metadata = dict(state.get("metadata") or {})
+    if "mandatory_checks" not in metadata:
+        metadata["mandatory_checks"] = list(dict.fromkeys(
+            chk.capability for chk in state.get("check_states", {}).values()
+        ))
+    evaluation_state["metadata"] = metadata
+    eval_result = evaluate_release_policy(evaluation_state)
     domains = state.get("selected_domains")
     if domains is not None:  # the verdict covers only what was assessed; the passport says so too
         left_out = [label for org, label in (("qa", "QA"), ("security", "Security"), ("devops", "DevOps")) if org not in domains]
@@ -499,6 +508,7 @@ def master_governance_node(state: EngineeringState) -> dict[str, Any]:
             "risk_score": eval_result.risk_score.model_dump(),
             "policy_evaluation": {
                 "profile": eval_result.profile_name,
+                "policy_version": eval_result.policy_version,
                 "compliance": eval_result.policy_compliance,
             },
             "release_passport": passport_dict,

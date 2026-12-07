@@ -95,13 +95,19 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
 
     if key == "ui" and app_type == "backend-api" and not is_library:
         return "skipped", "No web UI"
-    if app_type in mobile.MOBILE_TYPES and key in ("ui", "deployment") and not (key == "ui" and d.get("hybrid")):
+    if app_type in mobile.MOBILE_TYPES and key in ("ui", "deployment") and not (key == "ui" and mobile.web_part(d)):
         if key == "ui" and (why := mobile.android_ui_blocker(product.source_type, d)):
             return "skipped", why
         if run is not None:
             return _RUN_STATE.get(run.status, "blocked"), run.status_detail
         return ("ready", None) if product.source_root else ("blocked", "No source")
-    if key in ("ui", "api", "performance", "deployment"):
+    if key == "deployment":
+        if is_library:
+            return "skipped", no_server
+        if run is not None:
+            return _RUN_STATE.get(run.status, "blocked"), run.status_detail
+        return ("ready", None) if product.source_root else ("blocked", "No source")
+    if key in ("ui", "api", "performance"):
         if is_library:
             return "skipped", no_server
         if run is not None:
@@ -116,11 +122,18 @@ def _check_state(key: str, product: Product, run: TestRun | None) -> tuple[str, 
             return "ready", None
         if sb and sb.status in ("building", "starting"):
             return "waiting", "Waiting for sandbox"
-        return "blocked", "Needs the backend's live URL" if app_type in mobile.MOBILE_TYPES else "Needs sandbox or live URL"
+        if app_type in mobile.MOBILE_TYPES and key in ("api", "performance"):
+            return "skipped", "Mobile app has no live backend URL configured; add a Live URL in Target to test backend APIs or load."
+        return "blocked", "Needs sandbox or live URL"
     # Security scans read the source, so they apply to every product, including libraries and desktop apps.
     if run is not None:
         return _RUN_STATE.get(run.status, "blocked"), run.status_detail
     return ("ready", None) if product.source_root else ("blocked", "No source")
+
+
+def report_of(db: Session, assessment: Assessment) -> dict[str, Any] | None:
+    """This assessment's latest report, whether or not it is the product's newest assessment."""
+    return _report_info(db, assessment)[0]
 
 
 def _report_info(db: Session, assessment: Assessment) -> tuple[dict[str, Any] | None, bool]:
@@ -298,7 +311,7 @@ def _next(product: Product, checks: list[dict[str, Any]], steps: list[dict[str, 
     return say("Nothing can run yet. " + "; ".join(blocked) + ".", "warning")
 
 
-_RUNTIME = {"ui", "api", "performance", "deployment"}  # checks that need the app running
+_RUNTIME = {"ui", "api", "performance"}  # checks that need the app running
 
 
 def _report_step(report: dict[str, Any] | None, states: list[str]) -> dict[str, Any]:

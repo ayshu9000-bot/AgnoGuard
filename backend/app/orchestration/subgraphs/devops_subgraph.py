@@ -249,7 +249,8 @@ def devops_execute_node(state: EngineeringState) -> dict[str, Any]:
                 completed_at=datetime.now(UTC),
             )
 
-        # Store Evidence Provenance
+        # Link the artifact to the deployment readiness check.
+        linked_check = devops_checks[0] if devops_checks else None
         for art in outcome.artifacts:
             art_name = art.get("name", "report.json")
             art_sha = art.get("sha256")
@@ -260,11 +261,12 @@ def devops_execute_node(state: EngineeringState) -> dict[str, Any]:
                 new_provenance[art_id] = EvidenceProvenanceRecord(
                     artifact_id=art_id,
                     source_agent="devops_organization",
+                    source_check_id=linked_check.check_execution_id if linked_check else None,
                     sha256=art_sha,
                     size_bytes=art_bytes,
                     content_type="application/json" if art_name.endswith(".json") else "text/plain",
                     storage_path=str(evidence.run_dir(tool_run_id) / art_name),
-                    metadata={"tool": outcome.tool, "filename": art_name},
+                    metadata={"capabilities": ["deployment"], "tool": outcome.tool, "filename": art_name},
                 )
 
     except Exception as exc:

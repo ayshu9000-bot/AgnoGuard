@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Accordion, AccordionTab } from 'primereact/accordion';
+import { Button as AntButton } from 'antd';
+import { Save } from 'lucide-react';
 import { Button as PrimeButton } from 'primereact/button';
+import { StatusTag } from '@/components/antd/small';
 import { Checkbox } from 'primereact/checkbox';
 import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable } from 'primereact/datatable';
@@ -262,22 +265,23 @@ export function AgentConfigView({ agent }: AgentConfigViewProps) {
   return (
     <div className="space-y-4">
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold">{agent.name}</h2>
-          <Tag value={devStatus} severity="info" />
-          <Tag value={runtimeStatus(agent)} severity={enabled ? 'success' : 'warning'} />
-          {agent.critical && <Tag value="Critical" severity="danger" />}
+          <StatusTag status={devStatus} label={devStatus} />
+          <StatusTag status={enabled ? 'enabled' : 'disabled'} label={runtimeStatus(agent)} />
+          {agent.critical && <StatusTag status="critical" label="Critical" />}
         </div>
         <div className="flex items-center gap-2">
           {isAdmin && agent.built !== false && (
-            <PrimeButton
-              label="Save Configuration"
-              icon="pi pi-save"
+            <AntButton
+              type="primary"
               size="small"
+              icon={<Save className="h-3.5 w-3.5" />}
               loading={saving}
               onClick={() => void handleSave()}
-            />
+            >
+              Save Configuration
+            </AntButton>
           )}
         </div>
       </div>

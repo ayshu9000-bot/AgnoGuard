@@ -22,13 +22,26 @@ export function RunSecurityDialog({ product, open, onOpenChange }: { product: Pr
   const navigate = useNavigate();
   const [on, setOn] = useState<Record<ScanKey, boolean>>({ secrets: true, code: true, dependencies: true, config: true });
   const [web, setWeb] = useState(false);
+  const [pentest, setPentest] = useState(false);
+  const [pentestMode, setPentestMode] = useState<'safe' | 'audit'>('safe');
+  const [approved, setApproved] = useState(false);
   const start = useStartRun(product.id);
   const target = product.target?.environment === 'production' ? null : (product.target?.url ?? product.sandbox.url ?? null);
-  const none = !Object.values(on).some(Boolean) && !web;
+  const none = !Object.values(on).some(Boolean) && !(web && target !== null) && !(pentest && target !== null);
+  const needsApproval = pentest && target !== null && pentestMode === 'audit';
 
   const submit = () =>
     start.mutate(
-      { capability: 'security', options: { ...on, web: web && target !== null }, approved: false },
+      {
+        capability: 'security',
+        options: {
+          ...on,
+          web: web && target !== null,
+          pentest: pentest && target !== null,
+          pentestMode,
+        },
+        approved: needsApproval && approved,
+      },
       {
         onSuccess: (run) => {
           onOpenChange(false);
@@ -58,6 +71,36 @@ export function RunSecurityDialog({ product, open, onOpenChange }: { product: Pr
               label="Running app"
               description={target ? 'Passive check of headers and cookies' : 'Needs a sandbox or a non-production Live URL'}
             />
+            <CheckOption
+              checked={pentest && target !== null}
+              onChange={(v) => {
+                setPentest(v);
+                if (!v) setApproved(false);
+              }}
+              disabled={target === null}
+              label="Pentest"
+              description={target ? 'Recon, discovery, headers, CORS, JWT & endpoint checks' : 'Needs a sandbox or a non-production Live URL'}
+            />
+            {pentest && target !== null && (
+              <div className="ml-6 space-y-2 border-l pl-3">
+                <CheckOption
+                  checked={pentestMode === 'audit'}
+                  onChange={(v) => {
+                    setPentestMode(v ? 'audit' : 'safe');
+                    setApproved(false);
+                  }}
+                  label="Active audit probes"
+                  description="Off: read-only GET checks. On: bounded XSS & SQLi probes."
+                />
+                {needsApproval && (
+                  <CheckOption
+                    checked={approved}
+                    onChange={setApproved}
+                    label="I approve active security probes on this target"
+                  />
+                )}
+              </div>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">Code is read, never run. First run downloads the scanners.</p>
           {start.isError && <Notice tone="danger" title={describeError(start.error).message} />}
@@ -65,7 +108,7 @@ export function RunSecurityDialog({ product, open, onOpenChange }: { product: Pr
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button onClick={submit} disabled={none || start.isPending}>
+            <Button onClick={submit} disabled={none || (needsApproval && !approved) || start.isPending}>
               {start.isPending && <Loader2 className="animate-spin" />}
               Start scan
             </Button>

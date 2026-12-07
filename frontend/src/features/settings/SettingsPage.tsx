@@ -47,7 +47,10 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 p-6">
-      <PageHeader title="Settings" />
+      <PageHeader
+        title="Settings"
+        description="Configure platform components, AI model providers, credential references, and system prompts."
+      />
 
       <Tabs
         size="small"

@@ -75,6 +75,7 @@ class Recipe:
     services: list[Service] = field(default_factory=list)  # databases started next to the app
     service_env: dict[str, str] = field(default_factory=dict)  # how the app reaches them (DATABASE_URL, …)
     ignore: list[str] = field(default_factory=list)  # extra .dockerignore lines for the generated build
+    companion: "Recipe | None" = None  # optional companion service (e.g. backend alongside frontend)
 
 
 def _read(path: Path, limit: int = 512 * 1024) -> str:
@@ -249,10 +250,53 @@ def _nearest_node(major: int) -> int:
     return min(higher) if higher else max(NODE_IMAGES)
 
 
+def _find_companion(root: Path, primary: Path) -> Path | None:
+    """If the repo has both a frontend and a backend folder, return the companion folder."""
+    p_name = primary.name.lower()
+    want_backend = p_name not in ("backend", "api", "server")
+    names = ("backend", "server", "api") if want_backend else ("frontend", "client", "web")
+    for name in names:
+        cand = root / name
+        if cand.is_dir() and cand != primary and (
+            any((cand / m).is_file() for m in MARKERS) or _has_web_entry_top(cand)
+        ):
+            return cand
+    return None
+
+
+def _compose_folders(root: Path) -> list[Path]:
+    """Extract build context folders from docker-compose.yml / compose.yml if present."""
+    for fname in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        f = root / fname
+        if not f.is_file():
+            continue
+        text = _read(f)
+        contexts = re.findall(r"^\s*context\s*:\s*([^\s#]+)", text, re.M)
+        builds = re.findall(r"^\s*build\s*:\s*([^\s#\n{]+)", text, re.M)
+        folders: list[Path] = []
+        for raw in contexts + builds:
+            rel = raw.strip().strip("'\"")
+            p = (root / rel).resolve()
+            if p.is_dir() and p not in folders:
+                folders.append(p)
+        if folders:
+            return folders
+    return []
+
+
 def plan(root: Path, discovery: dict, legacy: bool = False) -> Recipe:
     app = find_app_root(root)
     subdir = app.relative_to(root).as_posix() if app != root else ""
-    recipe = _plan_folder(app, discovery, legacy)
+    try:
+        recipe = _plan_folder(app, discovery, legacy)
+    except Unsupported:
+        compose_dirs = _compose_folders(root)
+        if not compose_dirs:
+            raise
+        app = compose_dirs[0]
+        subdir = app.relative_to(root).as_posix() if app != root else ""
+        recipe = _plan_folder(app, discovery, legacy)
+
     if recipe.kind != "static":
         recipe.services, recipe.service_env = detect_services(app)
         if recipe.services:
@@ -265,7 +309,62 @@ def plan(root: Path, discovery: dict, legacy: bool = False) -> Recipe:
         recipe.note = "Web part of a hybrid app" + (f" · {recipe.note}" if recipe.note else "")
     if subdir:
         recipe.note = f"App found in '{subdir}'" + (f" · {recipe.note}" if recipe.note else "")
+
+    _add_companion(root, app, recipe, discovery, legacy)
     return recipe
+
+
+FRONTEND_NAMES = ("frontend", "client", "web")
+BACKEND_NAMES = ("backend", "server", "api")
+
+
+def _add_companion(root: Path, app: Path, recipe: Recipe, discovery: dict, legacy: bool) -> None:
+    """A repo with a separate frontend and backend runs both. The frontend becomes the main app
+    (it is what a visitor opens) and the backend its companion, in the same network namespace, so
+    they reach each other on localhost. `recipe` is changed in place."""
+    if app == root and (root / "Dockerfile").is_file():
+        return  # the repo's own root Dockerfile builds the whole app
+    other = _find_companion(root, app) or next((d for d in _compose_folders(root) if d != app and d != root.resolve()), None)
+    if other is None or other.resolve() == app.resolve():
+        return
+    comp = _plan_folder(other, discovery, legacy)  # Unsupported here is a real failure: half an app isn't the app
+    comp.subdir = other.resolve().relative_to(root.resolve()).as_posix()
+    main = Recipe(**{f: getattr(recipe, f) for f in recipe.__dataclass_fields__})
+    if app.name.lower() in BACKEND_NAMES or other.name.lower() in FRONTEND_NAMES:
+        main, comp = comp, main
+    if main.kind == "static" and main.ports[0] == comp.ports[0]:
+        port = 3000 if comp.ports[0] != 3000 else 8000
+        main.dockerfile = main.dockerfile.replace("8000", str(port))
+        main.ports = [port]
+    elif main.kind == "node" and main.dockerfile and main.ports[0] == comp.ports[0]:
+        port = 5173 if comp.ports[0] != 5173 else 4000
+        main.dockerfile = main.dockerfile.replace(str(main.ports[0]), str(port))
+        main.env = {**main.env, "PORT": str(port)}
+        main.ports = [port] + [p for p in main.ports if p != comp.ports[0] and p != port]
+    elif comp.kind == "node" and comp.dockerfile and main.ports[0] == comp.ports[0]:
+        port = 4000 if main.ports[0] != 4000 else 8000
+        comp.dockerfile = comp.dockerfile.replace(str(comp.ports[0]), str(port))
+        comp.env = {**comp.env, "PORT": str(port)}
+        comp.ports = [port] + [p for p in comp.ports if p != main.ports[0] and p != port]
+    backend_port = comp.ports[0]
+    if main.ports[0] == backend_port:
+        raise Unsupported(f"The frontend and the backend both use port {backend_port}. Give one a different EXPOSE port.")
+    # Databases either part needs are started once and both get the connection settings.
+    services = {s.kind: s for s in main.services}
+    env = dict(main.service_env)
+    for folder in (app, other):
+        if (folder == app and recipe.kind == "static") or (folder == other and _plan_folder(other, discovery, legacy).kind == "static"):
+            continue
+        found, found_env = detect_services(folder)
+        for service in found:
+            services.setdefault(service.kind, service)
+        env = {**found_env, **env}
+    main.services, main.service_env = list(services.values()), env
+    main.ports = [p for p in main.ports if p != backend_port][: MAX_PORTS - 1]
+    main.companion = comp
+    main.note = f"Full-stack: frontend '{main.subdir or '.'}' + backend '{comp.subdir or '.'}'"
+    for f in recipe.__dataclass_fields__:
+        setattr(recipe, f, getattr(main, f))
 
 
 def _plan_folder(app: Path, discovery: dict, legacy: bool = False) -> Recipe:

@@ -29,6 +29,10 @@
     },
     "rules": [
       {
+        "pattern": "This computer can't run the Android test",
+        "code": "computer-not-ready"
+      },
+      {
         "partial": true,
         "pattern": "Coverage",
         "code": "ui-partly-tested"
@@ -305,6 +309,7 @@
         "action": "rerun",
         "result": "waiting"
       },
+      "computer-not-ready": {"tone": "warning", "what": "The Android emulator can't run on this computer, so the app was not tested.", "why": "{detail}", "fix": "Fix each problem listed, then run the check again.", "action": "run", "result": "blocked"},
       "mobile-needs-backend": {
         "tone": "info",
         "what": "A mobile app has no server address to test.",

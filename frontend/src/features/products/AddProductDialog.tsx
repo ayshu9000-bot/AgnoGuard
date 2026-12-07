@@ -26,7 +26,7 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [kind, setKind] = useState<AssessmentKind>('full');
+  const [kind, setKind] = useState<AssessmentKind>('testing');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [environment, setEnvironment] = useState<TargetEnvironment>('development');
   const [riskTier, setRiskTier] = useState<RiskTier>('tier_3');
@@ -65,7 +65,7 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
     setName('');
     setUrl('');
     setFile(null);
-    setKind('full');
+    setKind('testing');
     setOwnerEmail('');
     setTouched(false);
     zip.reset();
@@ -192,6 +192,24 @@ export function AddProductDialog({ open, onOpenChange }: { open: boolean; onOpen
               <Field label={source === 'github' ? 'Name (optional)' : 'Name'} error={touched ? errors.name : null}>
                 {(id) => <Input id={id} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />}
               </Field>
+
+              <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-foreground">Before you upload — ensure your project has:</div>
+                <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+                  <li>
+                    <strong className="text-foreground">Dockerfile (Full-Stack):</strong> Include a root <code className="font-mono">Dockerfile</code> if your repo has both frontend and backend so both start in the sandbox.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Environment Keys:</strong> Include <code className="font-mono">.env.example</code> (or env references) so AgnoGuard auto-detects required API keys.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Backend APIs:</strong> Include <code className="font-mono">openapi.json</code>/<code className="font-mono">yaml</code> (or add a Live URL after upload).
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Mobile Apps:</strong> Upload <code className="font-mono">.apk</code> for Android UI testing (<code className="font-mono">.aab</code> / <code className="font-mono">.ipa</code> support security &amp; release checks).
+                  </li>
+                </ul>
+              </div>
             </>
           )}
 

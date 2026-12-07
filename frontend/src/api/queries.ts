@@ -326,6 +326,7 @@ export function useCancelRun(run: TestRun) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.testRun(run.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.product(run.productId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productRuns(run.productId) });
     },
   });
 }
@@ -338,6 +339,7 @@ export function useProvideRunInput(run: TestRun) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.testRun(run.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.product(run.productId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productRuns(run.productId) });
     },
   });
 }
@@ -369,8 +371,19 @@ export const useSaveWorkflow = () =>
 export const useResetWorkflow = () => useProductMutation((assessmentId: string) => productService.resetWorkflow(assessmentId));
 export const useFinishAssessment = () => useProductMutation((assessmentId: string) => productService.finishAssessment(assessmentId));
 export const useRebuildReport = () => useProductMutation((assessmentId: string) => productService.rebuildReport(assessmentId));
+/** The report of one assessment (not only the product's newest); refreshes while it is being built. */
+export const useAssessmentReport = (assessmentId: string) =>
+  useQuery({
+    queryKey: ['assessments', assessmentId, 'report'] as const,
+    queryFn: ({ signal }) => productService.assessmentReport(assessmentId, signal),
+    refetchInterval: (q) => (q.state.data && ['waiting', 'queued', 'building'].includes(q.state.data.status) ? 1500 : false),
+    staleTime: 0,
+  });
 export const useRegisterGithub = () => useProductMutation((input: RegisterGithubRequest) => productService.registerGithub(input));
 export const useStartSandbox = (id: string) => useProductMutation(() => productService.startSandbox(id));
+export const useRunCheck = (id: string) =>
+  useQuery({ queryKey: ['products', id, 'run-check'] as const, queryFn: ({ signal }) => productService.runCheck(id, signal), refetchInterval: 60_000 });
+
 export const useProductSettings = (id: string) =>
   useQuery({ queryKey: ['products', id, 'settings'] as const, queryFn: ({ signal }) => productService.settings(id, signal) });
 
@@ -390,10 +403,10 @@ export const useDeleteSetting = (id: string) =>
 export const useExplainSandbox = (id: string) => useProductMutation(() => productService.explainSandbox(id));
 export const useExplainSource = (id: string) => useProductMutation(() => productService.explainSource(id));
 export const useStopSandbox = (id: string) => useProductMutation(() => productService.stopSandbox(id));
-export const useSandboxLogs = (id: string, enabled: boolean) =>
+export const useSandboxLogs = (id: string, enabled: boolean, stream: 'all' | 'frontend' | 'backend' = 'all') =>
   useQuery({
-    queryKey: ['products', id, 'sandbox-logs'] as const,
-    queryFn: ({ signal }) => productService.sandboxLogs(id, signal),
+    queryKey: ['products', id, 'sandbox-logs', stream] as const,
+    queryFn: ({ signal }) => productService.sandboxLogs(id, signal, stream),
     enabled,
     staleTime: 0,
   });

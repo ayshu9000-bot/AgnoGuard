@@ -42,8 +42,9 @@ export function AgentChatBox({ agent }: { agent: AgentSummary }) {
 
   if (connection.isPending || connection.isFetching) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-4 text-xs text-muted-foreground">
-        <i className="pi pi-spin pi-spinner" /> Checking the AI connection…
+      <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+        <i className="pi pi-spin pi-spinner text-primary" />
+        <span>Checking AI connection…</span>
       </div>
     );
   }
@@ -53,12 +54,14 @@ export function AgentChatBox({ agent }: { agent: AgentSummary }) {
   if (notConnected) {
     const reason = connection.isError ? describeError(connection.error).message : probe?.error;
     return (
-      <div className="flex flex-col items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-6 text-center">
-        <div className="flex items-center gap-2 text-sm font-semibold text-red-400">
-          <i className="pi pi-times-circle" /> Not connected
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger/[0.06] px-4 py-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-danger">
+            <i className="pi pi-times-circle" /> AI connection unavailable
+          </div>
+          {reason && <div className="text-xs text-muted-foreground">{reason}</div>}
+          {probe && <div className="font-mono text-[10px] text-muted-foreground">{probe.provider} · {probe.model}</div>}
         </div>
-        {reason && <div className="max-w-md text-xs text-red-300/90">{reason}</div>}
-        {probe && <div className="font-mono text-[10px] text-muted-foreground">{probe.provider} · {probe.model}</div>}
         <PrimeButton label="Retry" icon="pi pi-refresh" size="small" outlined onClick={() => void connection.refetch()} />
       </div>
     );

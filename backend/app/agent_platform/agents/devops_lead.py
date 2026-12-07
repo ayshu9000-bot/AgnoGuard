@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._evidence import blocked
 from ._helpers import run_structured_agent
 
 
@@ -65,7 +66,7 @@ class DevOpsLeadAgent(AgentBase):
         ctx.check_cancelled()
         snapshot = ctx.product_snapshot or {}
         # Focus on performance, dependencies, and infrastructure-related results.
-        infra_caps = {"performance", "dependencies"}
+        infra_caps = {"performance", "deployment"}
         findings = []
         for r in snapshot.get("test_results", []):
             cap = r.get("capability", "")
@@ -78,9 +79,12 @@ class DevOpsLeadAgent(AgentBase):
                 })
         context = f"Product: {snapshot.get('name', 'unknown')}. Target environment: {snapshot.get('target', {}).get('environment', 'unknown')}."
         params = inp.params
-        operational_findings = params.get("operational_findings", findings)
+        operational_findings = params.get("operational_findings") or findings
         infrastructure_context = params.get("infrastructure_context", {})
-        product_context = params.get("product_context", context)
+        product_context = params.get("product_context") or context
+
+        if not operational_findings and not infrastructure_context and not any(r.get("capability") in ("performance", "deployment") for r in snapshot.get("test_results", [])):
+            return blocked("NO_RESULTS", "No performance or deployment results yet. Run one of those checks first.")
 
         prompt = (
             "Analyze operational and infrastructure findings and return ONLY valid JSON matching:\n"

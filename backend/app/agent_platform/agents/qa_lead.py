@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._evidence import blocked
 from ._helpers import run_structured_agent
 
 
@@ -76,9 +77,12 @@ class QALeadAgent(AgentBase):
                 failed.append({"capability": cap, "name": r.get("name", ""), "severity": r.get("severity", "medium")})
         context = f"Product: {snapshot.get('name', 'unknown')}. Checks: {len(snapshot.get('assessment', {}).get('checks', []))}."
         params = inp.params
-        test_results_summary = params.get("test_results_summary", summary)
-        failed_findings = params.get("failed_findings", failed)
-        product_context = params.get("product_context", context)
+        test_results_summary = params.get("test_results_summary") or summary
+        failed_findings = params.get("failed_findings") or failed
+        product_context = params.get("product_context") or context
+
+        if not test_results_summary and not failed_findings:
+            return blocked("NO_RESULTS", "No test results yet. Run a check first.")
 
         prompt = (
             "Analyze the test results and return ONLY valid JSON matching:\n"

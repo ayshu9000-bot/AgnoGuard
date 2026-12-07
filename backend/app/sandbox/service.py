@@ -4,12 +4,16 @@ The product's code runs only inside the container (see docker.run_args for the l
 A sandbox stops by itself after `sandbox_ttl_minutes`.
 """
 
+import hashlib
+import json
 import logging
+import os
 import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -20,10 +24,12 @@ from .. import assessments, audit, product_settings, workspace
 from ..config import settings
 from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
+from ..products import mobile
 from ..models import Job, Product, Sandbox, utcnow
 from ..testing.adapters.base import run_process
 from ..testing.redact import redact
 from . import build_progress, docker
+from .. import run_check
 from .recipe import DOCKERIGNORE, LEGACY_SIGNATURES, Unsupported, plan
 from .services import LABELS as SERVICE_LABELS
 
@@ -73,7 +79,7 @@ def needs_web_server(discovery: dict | None) -> bool:
     web app, and its Android part is tested on the emulator.
     """
     d = discovery or {}
-    return bool(d.get("hybrid")) or d.get("applicationType") not in NO_WEB_SERVER
+    return mobile.web_part(d) or d.get("applicationType") not in NO_WEB_SERVER
 
 
 class SandboxError(Exception):
@@ -166,6 +172,8 @@ def start(db: Session, product: Product, user_id: str) -> Sandbox:
     if sb and sb.status in ACTIVE:
         raise SandboxError("Already building.")
     if sb and sb.status == "running":
+        if docker.is_running(container_name(product.id)):
+            return sb
         _teardown(sb)
     if sb is None:
         sb = Sandbox(product_id=product.id)
@@ -197,6 +205,7 @@ def stop(db: Session, product: Product, detail: str = "Stopped") -> None:
 def destroy(product_id: str) -> None:
     """Remove container, image and build files (product deletion)."""
     try:
+        docker.remove(companion_name(product_id), companion_image_name(product_id))
         docker.remove(container_name(product_id), image_name(product_id))
         docker.remove_all(product_id)
     except (docker.DockerError, OSError, subprocess.TimeoutExpired):
@@ -285,12 +294,27 @@ def _wait_service(name: str, health: list[str], job_id: str, timeout_s: float | 
     return False
 
 
+def _assessment_needs_sandbox(db: Session, product: Product) -> bool:
+    """Return True only when the latest assessment includes a runtime web check (ui/api/performance)."""
+    from .. import assessments  # late import: assessments imports sandbox
+
+    latest = assessments.latest(db, product.id)
+    if latest is None:
+        return True
+    checks = set(latest.checks or [])
+    if not (checks & {"ui", "api", "performance"}):
+        return False
+    return any(mobile.needs_target(product.discovery, c) for c in (checks & {"ui", "api", "performance"}))
+
+
 def maybe_autostart(db: Session, product: Product, user_id: str) -> None:
     """Start the sandbox when the latest assessment needs a running app and no live URL is set."""
     if not settings.sandbox_autostart or product.status != "ready" or product.target_url:
         return
     if not needs_web_server(product.discovery):
         return  # nothing to run; app checks are skipped for these
+    if not _assessment_needs_sandbox(db, product):
+        return  # security-only and deployment-only assessments do not need a running app
     if product.sandbox and product.sandbox.status in (*ACTIVE, "running"):
         return
     if not docker.status()[0]:
@@ -301,22 +325,56 @@ def maybe_autostart(db: Session, product: Product, user_id: str) -> None:
         pass
 
 
-def logs(product: Product) -> str:
-    """Build log + recent container output, secrets redacted."""
-    parts = []
-    build_log = settings.sandbox_dir / product.id / "build.log"
-    if build_log.exists():
-        parts.append("── Build ──\n" + build_log.read_text(encoding="utf-8", errors="replace")[-40_000:])
+def companion_name(product_id: str) -> str:
+    return f"agnoguard-{product_id.lower()}-companion"
+
+
+def companion_image_name(product_id: str) -> str:
+    return f"agnoguard/{product_id.lower()}-companion:latest"
+
+
+COMPANION_FILE = "companion.json"
+
+
+def companion_info(product_id: str) -> dict | None:
+    """The separate backend of a full-stack sandbox ({"dir", "url"}), or None for a single app."""
+    try:
+        return json.loads((settings.sandbox_dir / product_id / COMPANION_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def backend_url(product: Product) -> str | None:
+    """Where the separate backend answers, while the sandbox is running."""
     sb = product.sandbox
-    if sb and sb.container and sb.status in ("starting", "running"):
-        try:
-            parts.append("── App ──\n" + docker.logs(sb.container))
-        except (docker.DockerError, OSError, subprocess.TimeoutExpired):
-            pass
-    else:
-        app_log = settings.sandbox_dir / product.id / "app.log"
-        if app_log.exists():
-            parts.append("── App ──\n" + app_log.read_text(encoding="utf-8", errors="replace"))
+    info = companion_info(product.id)
+    return info.get("url") if info and sb and sb.status == "running" else None
+
+
+def logs(product: Product, stream: str = "all") -> str:
+    """Build log + recent container output, secrets redacted. A full-stack sandbox keeps the
+    frontend's and the backend's apart; `stream` picks one."""
+    work = settings.sandbox_dir / product.id
+    sb = product.sandbox
+    split = companion_info(product.id) is not None
+    live = bool(sb and sb.status in ("starting", "running"))
+    parts: list[str] = []
+
+    def add(label: str, build_log: Path, container: str | None, saved_log: Path) -> None:
+        if build_log.exists():
+            parts.append(f"── {label}Build ──\n" + build_log.read_text(encoding="utf-8", errors="replace")[-30_000:])
+        if live and container:
+            try:
+                parts.append(f"── {label}App ──\n" + docker.logs(container))
+            except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+                pass
+        elif saved_log.exists():
+            parts.append(f"── {label}App ──\n" + saved_log.read_text(encoding="utf-8", errors="replace"))
+
+    if not split or stream in ("all", "frontend"):
+        add("Frontend " if split else "", work / "build.log", sb.container if sb else None, work / "app.log")
+    if split and stream in ("all", "backend"):
+        add("Backend ", work / "build-companion.log", companion_name(product.id), work / "app-companion.log")
     return product_secrets_redacted(product.id, redact("\n\n".join(parts), limit=60_000) or "")
 
 
@@ -439,11 +497,18 @@ def _bring_up(db: Session, job: Job) -> None:
     except docker.DockerError as exc:
         _set(db, sb, "failed", str(exc))
         return
+    checks = run_check.build_checks()
+    if run_check.blockers(checks):
+        _set(db, sb, "failed", f"Not started. {run_check.explain(checks)}"[:500])
+        return
     work = _dir(product.id)
     root = workspace.product_dir(product.id) / (product.source_root or "")
 
     image, name = image_name(product.id), container_name(product.id)
     recipe = None
+    for stale in (COMPANION_FILE, "app.log", "build-companion.log", "app-companion.log"):
+        (work / stale).unlink(missing_ok=True)
+    built_from = ""
     # A failed Python build that shows an old-package error gets one more try in compatibility mode.
     for legacy in (False, True):
         try:
@@ -452,6 +517,8 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", str(exc))
             return
         sb.recipe = recipe.kind
+        if recipe.companion is not None:
+            (work / COMPANION_FILE).write_text(json.dumps({"dir": recipe.companion.subdir, "url": None}), encoding="utf-8")
         _note(product.id, f"Recipe: {recipe.kind}" + (f" · databases: {', '.join(SERVICE_LABELS[s.kind] for s in recipe.services)}" if recipe.services else ""))
         context = root / recipe.subdir if recipe.subdir else root  # the app's own folder
         if recipe.dockerfile is not None:
@@ -461,6 +528,11 @@ def _bring_up(db: Session, job: Job) -> None:
         else:
             dockerfile = context / "Dockerfile"
 
+        built_from = built_from or _fingerprint(context, dockerfile)
+        if _already_built(image, work / "built.txt", built_from):
+            docker.remove(name)  # a stale container from an earlier run
+            _note(product.id, "Nothing changed since the last build: using it again")
+            break
         _set(db, sb, "building", "Building in compatibility mode" if legacy else "Building")
         try:
             docker.remove(name)  # a stale container from an earlier run
@@ -481,6 +553,7 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", "Build took too long")
             return
         if result.exit_code == 0:
+            (work / "built.txt").write_text(built_from, encoding="utf-8")
             _note(product.id, "Image built")
             break
         if legacy or recipe.kind != "python" or not _needs_legacy(work / "build.log"):
@@ -489,6 +562,8 @@ def _bring_up(db: Session, job: Job) -> None:
         # Keep the first attempt's log for the owner; the retry writes a fresh one.
         (work / "build.log").replace(work / "build-first-try.log")
     assert recipe is not None
+    if recipe.companion is not None and not _build_companion(db, sb, job, recipe.companion, root, work):
+        return
 
     if not _still_wanted(product.id):
         _abandon(product.id)
@@ -505,7 +580,8 @@ def _bring_up(db: Session, job: Job) -> None:
         if not _still_wanted(product.id):
             _abandon(product.id)
         _set(db, sb, "starting", "Starting " + ", ".join(SERVICE_LABELS[s.kind] for s in recipe.services))
-    holder, error = _start_services(product.id, recipe, work, job.id, network)
+    ports = [*recipe.ports, *([recipe.companion.ports[0]] if recipe.companion else [])]
+    holder, error = _start_services(product.id, replace(recipe, ports=ports), work, job.id, network)
     if not _still_wanted(product.id):
         _abandon(product.id)
     if error:
@@ -513,13 +589,20 @@ def _bring_up(db: Session, job: Job) -> None:
         _set(db, sb, "failed", error)
         return
 
+    comp = recipe.companion
+    publish = [*recipe.ports, *([comp.ports[0]] if comp else [])]
+    comp_env: dict[str, str] = {}
+    if comp is not None:  # the frontend reaches the backend on localhost (one shared network namespace)
+        url = f"http://localhost:{comp.ports[0]}"
+        comp_env = dict.fromkeys(("BACKEND_URL", "API_URL", "VITE_API_URL", "REACT_APP_API_URL", "NEXT_PUBLIC_API_URL"), url)
+
     _set(db, sb, "starting", "Starting")
     # Database connection details first, the owner's own settings override them.
-    user_env = {**recipe.service_env, **product_settings.values(db, product.id, "app")}
+    user_env = {**comp_env, **recipe.service_env, **product_settings.values(db, product.id, "app")}
     env_file = docker.write_env_file(work / "app.env", user_env) if user_env else None
     volumes = {f"agnoguard-{product.id.lower()}-sock": s.socket_dir for s in recipe.services if s.socket_dir}
     try:
-        out = docker.run(docker.run_args(image, name, product.id, recipe.ports, recipe.env, env_file, network_of=holder, volumes=volumes, network=network))
+        out = docker.run(docker.run_args(image, name, product.id, publish, recipe.env, env_file, network_of=holder, volumes=volumes, network=network))
     finally:
         if env_file:
             docker.remove_secret_file(env_file)  # the container has its copy; don't keep secrets on disk (a brief lock is retried)
@@ -533,7 +616,7 @@ def _bring_up(db: Session, job: Job) -> None:
 
     relay = None
     if network:
-        relay = _start_relay(product.id, recipe.ports, network)
+        relay = _start_relay(product.id, publish, network)
         if relay is None:
             docker.remove(name)
             docker.remove_all(product.id)
@@ -541,20 +624,39 @@ def _bring_up(db: Session, job: Job) -> None:
             _set(db, sb, "failed", "Couldn't open the app's port")
             return
 
+    if comp is not None and (error := _start_companion(db, product, comp, recipe, work, holder or name)):
+        _save_logs(work, name, product.id)
+        docker.remove(name)
+        docker.remove_all(product.id)
+        sb.container = None
+        _set(db, sb, "failed", error)
+        return
+
     _note(product.id, "Waiting for the app to answer")
     url = _wait_healthy(name, recipe.ports, job.id, ports_of=relay or holder)
     if not _still_wanted(product.id):
         _abandon(product.id)
     if url is None:
-        try:
-            (work / "app.log").write_text(docker.logs(name), encoding="utf-8")
-        except (docker.DockerError, OSError, subprocess.TimeoutExpired):
-            pass
+        _save_logs(work, name, product.id)
         docker.remove(name)
         docker.remove_all(product.id)
         sb.container = None
         _set(db, sb, "failed", "App didn't respond · see logs")
         return
+
+    if comp is not None:
+        _note(product.id, "Waiting for the backend to answer")
+        api_url = _wait_healthy(companion_name(product.id), [comp.ports[0]], job.id, ports_of=relay or holder or name)
+        if not _still_wanted(product.id):
+            _abandon(product.id)
+        if api_url is None:
+            _save_logs(work, name, product.id)
+            docker.remove(name)
+            docker.remove_all(product.id)
+            sb.container = None
+            _set(db, sb, "failed", "Backend didn't respond · see logs")
+            return
+        (work / COMPANION_FILE).write_text(json.dumps({"dir": comp.subdir, "url": api_url}), encoding="utf-8")
 
     now = utcnow()
     sb.url, sb.started_at, sb.expires_at = url, now, now + timedelta(minutes=settings.sandbox_ttl_minutes)
@@ -571,6 +673,103 @@ def _bring_up(db: Session, job: Job) -> None:
         started = False
     if not started:
         autorun_safely(db, product.id, job.owner_id)
+
+
+def _fingerprint(context: Path, dockerfile: Path) -> str:
+    """What an image is built from: the Dockerfile and each source file's path, size and change time."""
+    digest = hashlib.sha256(dockerfile.read_bytes())
+    for folder, dirs, files in os.walk(context):
+        dirs[:] = sorted(d for d in dirs if d not in DOCKERIGNORE.split())
+        for name in sorted(files):
+            path = Path(folder) / name
+            info = path.lstat()
+            digest.update(f"{path.relative_to(context).as_posix()}\0{info.st_size}\0{info.st_mtime_ns}\n".encode())
+    return digest.hexdigest()
+
+
+def _already_built(image: str, record: Path, fingerprint: str) -> bool:
+    """The image from last time still exists and nothing it was built from has changed."""
+    try:
+        if record.read_text(encoding="utf-8") != fingerprint:
+            return False
+        return docker.run(["image", "inspect", image], timeout=30).returncode == 0
+    except (OSError, docker.DockerError, subprocess.TimeoutExpired):
+        return False
+
+
+def _build_companion(db: Session, sb: Sandbox, job: Job, comp, root: Path, work: Path) -> bool:
+    """Build the backend of a full-stack app. False: the sandbox was marked failed."""
+    product_id = sb.product_id
+    context = root / comp.subdir if comp.subdir else root
+    if comp.dockerfile is not None:
+        dockerfile = work / "Dockerfile.companion"
+        dockerfile.write_text(comp.dockerfile, encoding="utf-8")
+        (work / "Dockerfile.companion.dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")  # keeps .env out of the image
+    else:
+        dockerfile = context / "Dockerfile"
+    image, record = companion_image_name(product_id), work / "built-companion.txt"
+    built_from = _fingerprint(context, dockerfile)
+    if _already_built(image, record, built_from):
+        _note(product_id, "Backend unchanged: using the last build")
+        return True
+    _set(db, sb, "building", "Building the backend")
+    try:
+        result = run_process(
+            [docker.cli() or "docker", *docker.build_args(context, dockerfile, companion_image_name(product_id), product_id)],
+            cwd=work,
+            log_path=work / "build-companion.log",
+            timeout_s=settings.sandbox_build_timeout_s,
+            should_cancel=lambda: _cancelled(job.id),
+            env=docker.env({"DOCKER_BUILDKIT": "1"}),
+        )
+    except (docker.DockerError, OSError) as exc:
+        _set(db, sb, "failed", f"Docker error: {exc}"[:500])
+        return False
+    if result.cancelled or not _still_wanted(product_id):
+        _abandon(product_id)
+    if result.timed_out or result.exit_code != 0:
+        _set(db, sb, "failed", "Backend build took too long" if result.timed_out else "Backend build failed · see logs")
+        return False
+    record.write_text(built_from, encoding="utf-8")
+    _note(product_id, "Backend image built")
+    return True
+
+
+def _start_companion(db: Session, product: Product, comp, recipe, work: Path, network_of: str) -> str | None:
+    """Start the backend in the app's network namespace. Returns an error message, or None."""
+    user_env = {**recipe.service_env, **product_settings.values(db, product.id, "app")}
+    env_file = docker.write_env_file(work / "companion.env", user_env) if user_env else None
+    volumes = {f"agnoguard-{product.id.lower()}-sock": s.socket_dir for s in recipe.services if s.socket_dir}
+    try:
+        out = docker.run(
+            docker.run_args(
+                companion_image_name(product.id), companion_name(product.id), product.id, comp.ports, comp.env, env_file,
+                network_of=network_of, volumes=volumes,
+            )
+        )
+    except (docker.DockerError, OSError, subprocess.TimeoutExpired) as exc:
+        return f"Backend didn't start: {exc}"[:500]
+    finally:
+        if env_file:
+            docker.remove_secret_file(env_file)
+    if out.returncode != 0:
+        (work / "app-companion.log").write_text(out.stderr, encoding="utf-8")
+        return "Backend didn't start · see logs"
+    _note(product.id, "Backend started")
+    return None
+
+
+def _save_logs(work: Path, name: str, product_id: str) -> None:
+    """Keep each container's output before it is removed."""
+    targets = [(name, "app.log")]
+    if companion_info(product_id) is not None:
+        targets.append((companion_name(product_id), "app-companion.log"))
+    for container, filename in targets:
+        try:
+            if text := docker.logs(container):
+                (work / filename).write_text(text, encoding="utf-8")
+        except (docker.DockerError, OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def _wait_healthy(container: str, ports: list[int], job_id: str, ports_of: str | None = None) -> str | None:

@@ -62,6 +62,7 @@ export function AgentCommandCenterPage() {
     <div className="mx-auto max-w-[1440px] space-y-6 p-6">
       <PageHeader
         title="Agent Command Center"
+        description="Unified telemetry across AI organizations, agent health, model providers, and connected tools."
         actions={
           <Space wrap size="small">
             <span className="mr-1 inline-flex items-center gap-1 text-xs text-muted-foreground">

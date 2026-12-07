@@ -222,9 +222,14 @@ def purge_expired() -> int:
 
 
 # ── What the owner provides ──────────────────────────────────────────────────
-def check_values(kind: str, values: dict[str, Any]) -> dict[str, str]:
-    """Only the fields this kind of wall asks for, each a single line. Raises InputError."""
-    wanted = {f["name"]: f for f in fields_for(kind)}
+def check_values(
+    kind: str,
+    values: dict[str, Any],
+    expected_fields: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    """Validate against the wall's actual prompted fields (falling back to static rule fields). Raises InputError."""
+    raw_fields = expected_fields if expected_fields else fields_for(kind)
+    wanted = {f["name"]: f for f in raw_fields if isinstance(f, dict) and f.get("name")}
     clean: dict[str, str] = {}
     for name, value in (values or {}).items():
         if name not in wanted:

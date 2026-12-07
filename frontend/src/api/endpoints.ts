@@ -34,10 +34,12 @@ export const endpoints = {
   productConfirm: (id: string) => `/products/${seg(id)}/confirm`,
   productRuns: (id: string) => `/products/${seg(id)}/test-runs`,
   productAssessments: (id: string) => `/products/${seg(id)}/assessments`,
+  productRunCheck: (id: string) => `/products/${seg(id)}/run-check`,
   productSettings: (id: string) => `/products/${seg(id)}/settings`,
   productSetting: (id: string, scope: string, name: string) => `/products/${seg(id)}/settings/${seg(scope)}/${seg(name)}`,
   productSandbox: (id: string) => `/products/${seg(id)}/sandbox`,
-  productSandboxLogs: (id: string) => `/products/${seg(id)}/sandbox/logs`,
+  productSandboxLogs: (id: string, stream: 'all' | 'frontend' | 'backend' = 'all') =>
+    stream === 'all' ? `/products/${seg(id)}/sandbox/logs` : `/products/${seg(id)}/sandbox/logs?stream=${stream}`,
   agent: (id: string) => `/agents/${seg(id)}`,
   agentRuns: (id: string) => `/agents/${seg(id)}/runs`,
   agentVersions: (id: string) => `/agents/${seg(id)}/versions`,
@@ -82,7 +84,7 @@ export const endpoints = {
   assessmentAutonomousCancel: (id: string) => `/assessments/${seg(id)}/autonomous/cancel`,
   assessmentFinish: (id: string) => `/assessments/${seg(id)}/finish`,
   assessmentReport: (id: string) => `/assessments/${seg(id)}/report`,
-  reportFile: (id: string, kind: 'html' | 'pdf') => `/reports/${seg(id)}/${kind}`,
+  reportFile: (id: string, kind: 'html' | 'pdf' | 'csv') => `/reports/${seg(id)}/${kind}`,
   /** Server-Sent Events stream of execution events for one assessment. */
   assessmentEvents: (id: string) => `/assessments/${seg(id)}/events`,
   agents: '/agents',

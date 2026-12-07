@@ -26,6 +26,7 @@ from ... import ai_client, ai_settings
 from ...config import settings
 from ...sandbox import docker
 from .. import coverage as coverage_of
+from ...products import mobile
 from .. import evidence, needs_input
 from ..redact import redact
 from . import ui_browser_use
@@ -116,7 +117,7 @@ class UiAdapter:
         native_app = ctx.discovery.get("applicationType") in ("mobile-app", "mobile-artifact") or str(ctx.discovery.get("sourceType") or "").lower() in ("apk", "aab", "ipa")
         # A hybrid app with a running web part is tested in the browser; the emulator tests its Android build.
         has_web_address = ctx.target_url.startswith(("http://", "https://"))  # never "mobile app" or another label
-        if native_app and not (ctx.discovery.get("hybrid") and has_web_address):
+        if native_app and not (mobile.web_part(ctx.discovery) and has_web_address):
             from . import mobile_ui_adapter
 
             return mobile_ui_adapter.run_mobile_ui(ctx)

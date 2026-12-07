@@ -8,6 +8,7 @@ from ..context import ExecutionContext
 from ..interface import AgentBase, AgentDefinition, AgentInput, AgentOutput
 from ..models.base import ModelProvider
 from ..tools.base import ToolExecutorProtocol
+from ._evidence import blocked
 from ._helpers import run_structured_agent
 
 
@@ -66,7 +67,7 @@ class SecurityLeadAgent(AgentBase):
         ctx.check_cancelled()
         snapshot = ctx.product_snapshot or {}
         # Filter security-relevant results.
-        security_caps = {"sast", "dast", "secrets", "dependencies"}
+        security_caps = {"security"}
         findings = []
         coverage = {cap: False for cap in security_caps}
         for r in snapshot.get("test_results", []):
@@ -82,9 +83,12 @@ class SecurityLeadAgent(AgentBase):
                     })
         context = f"Product: {snapshot.get('name', 'unknown')}. Security scans: {sum(coverage.values())}/{len(coverage)}."
         params = inp.params
-        security_findings = params.get("security_findings", findings)
-        scan_coverage = params.get("scan_coverage", coverage)
-        product_context = params.get("product_context", context)
+        security_findings = params.get("security_findings") or findings
+        scan_coverage = params.get("scan_coverage") or coverage
+        product_context = params.get("product_context") or context
+
+        if not security_findings and not any(scan_coverage.values()):
+            return blocked("NO_RESULTS", "No security results yet. Run the Security check first.")
 
         prompt = (
             "Analyze the security findings and return ONLY valid JSON matching:\n"

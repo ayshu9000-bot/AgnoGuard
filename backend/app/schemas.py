@@ -270,6 +270,9 @@ class SandboxOut(Camel):
     url: str | None
     started_at: datetime | None
     expires_at: datetime | None
+    backend_url: str | None = None
+    """Full-stack only: where the separate backend answers."""
+    full_stack: bool = False
     explanation: ExplanationOut | None = None
 
 

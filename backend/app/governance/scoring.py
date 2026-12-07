@@ -29,7 +29,7 @@ def compute_qa_score(check_states: dict[str, CheckStateRecord]) -> tuple[float, 
     """Evaluates QA Organization checks (unit tests, API contracts, load tests, UI)."""
     qa_checks = [c for c in check_states.values() if c.subgraph == "qa"]
     if not qa_checks:
-        return 100.0, []
+        return 0.0, ["No QA checks were configured or executed."]
 
     penalties = []
     evaluated = [c for c in qa_checks if c.outcome in ("passed", "not-passed")]
@@ -124,8 +124,18 @@ def compute_release_risk_score(state: EngineeringState) -> RiskScoreBreakdown:
     sec_score, sec_penalties = compute_security_score(findings)
     dev_score, dev_penalties = compute_devops_score(state)
 
-    # Weights: QA=35%, Security=45%, DevOps=20%
-    composite = round((0.35 * qa_score) + (0.45 * sec_score) + (0.20 * dev_score), 1)
+    # Score only the domains selected for this assessment. A domain that was not selected is
+    # outside the score denominator; a selected domain with no checks is caught by policy.
+    weights = {"qa": 0.35, "security": 0.45, "devops": 0.20}
+    selected = state.get("selected_domains")
+    if selected is None:
+        selected = list(dict.fromkeys(c.subgraph for c in check_states.values()))
+    active_weights = {domain: weight for domain, weight in weights.items() if domain in selected}
+    if active_weights:
+        denominator = sum(active_weights.values())
+        composite = round(sum(active_weights[d] * {"qa": qa_score, "security": sec_score, "devops": dev_score}[d] for d in active_weights) / denominator, 1)
+    else:
+        composite = 0.0
 
     if composite >= 90.0 and sec_score >= 80.0 and qa_score >= 80.0:
         grade: Literal["A", "B", "C", "D", "F"] = "A"

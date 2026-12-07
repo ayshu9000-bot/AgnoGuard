@@ -206,6 +206,7 @@ def _gather_context(
             "status": product.status,
             "statusDetail": product.status_detail,
             "applicationType": (product.discovery or {}).get("applicationType"),
+            "isMobile": (product.discovery or {}).get("applicationType") in ("mobile-app", "mobile-artifact") or bool((product.discovery or {}).get("hybrid")),
             "hasFrontend": (product.discovery or {}).get("hasFrontend"),
             "hasBackend": (product.discovery or {}).get("hasBackend"),
             "architectureScope": (product.discovery or {}).get("architectureScope"),
@@ -391,7 +392,7 @@ def assistant_chat(
         "For Partially tested or Inconclusive, say exactly what coverage.screensOpened and coverage.notTested say: which screens were opened, which were not, and why (for example guided tests that ran 0 of N, a sign-in that was in the way). "
         "If coverage.guidedTests shows ran 0, say the guided tests did not run and give the reason shown; do not say the journeys were tested. "
         "Give the verdict as product.verdict.value and explain it only with product.verdict.reasons; never name a missing API file as the cause of a verdict unless those reasons say so. "
-        "A mobile app with no OpenAPI file is normal: that check does not apply, it is not a fault. When product.answer.notTested lists what was not tested, repeat it in plain words and give its fix.\n"
+        "A mobile app with no OpenAPI file is normal: that check does not apply, it is not a fault — never describe a mobile-app or mobile-artifact as a 'frontend-only application'. When product.answer.notTested lists what was not tested, repeat it in plain words and give its fix.\n"
         "- PLATFORM FACTS: A hybrid app (product.build.hybridApp, e.g. Capacitor/Ionic) is one web app packed as a mobile app: its web part is built in Docker and its UI is tested in a browser. "
         "Its Android part is only tested on the Android Emulator (Maestro) when an APK exists; AgnoGuard does not build an APK from source yet. "
         "An uploaded .apk is already built and is UI-tested on the emulator; .aab and iOS (.ipa) apps can't be UI-tested here. The emulator runs hidden and is wiped after each test, so there is no live emulator view, only a screenshot and log afterwards. "

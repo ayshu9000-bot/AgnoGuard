@@ -72,7 +72,7 @@ export function NodeShell({
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{KIND_LABELS[kind]}</div>
-          <div className="truncate text-[15px] font-semibold leading-snug text-foreground" title={title}>
+          <div className="font-display truncate text-[15px] font-semibold leading-snug text-foreground" title={title}>
             {title || 'Untitled'}
           </div>
           {subtitle && <div className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</div>}

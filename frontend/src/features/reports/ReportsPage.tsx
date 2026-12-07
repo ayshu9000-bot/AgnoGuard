@@ -24,8 +24,8 @@ export function ReportsPage() {
   const rows = (items: Product[]) => items.filter((p) => p.assessment?.report && (!productId || p.id === productId));
 
   return (
-    <div className="mx-auto max-w-[1280px] space-y-5 p-6">
-      <PageHeader title="Reports" />
+    <div className="mx-auto max-w-[1440px] space-y-5 p-6">
+      <PageHeader title="Reports" description="Generated assurance verdicts and downloadable compliance artifacts." />
       <Card>
         <QueryState
           query={products}

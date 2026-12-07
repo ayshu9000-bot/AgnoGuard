@@ -1,22 +1,20 @@
-import { FlaskConical, Layers, Rocket, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { FlaskConical, Rocket, ShieldCheck, type LucideIcon } from 'lucide-react';
 import type { CheckKey } from '@/types/domain';
 import { cn } from '@/lib/utils';
 
 /** What the user picks. Each type maps to the checks the backend runs and reports on. */
-export type AssessmentKind = 'full' | 'testing' | 'security' | 'deployment';
+export type AssessmentKind = 'testing' | 'security' | 'deployment';
 
 export const KIND_CHECKS: Record<AssessmentKind, CheckKey[]> = {
-  full: ['ui', 'api', 'performance', 'security', 'deployment'],
   testing: ['ui', 'api', 'performance'],
   security: ['security'],
   deployment: ['deployment'],
 };
 
-const KINDS: Array<{ kind: AssessmentKind; label: string; hint: string; icon: LucideIcon }> = [
-  { kind: 'full', label: 'Full assessment', hint: 'Testing, security and deployment', icon: Layers },
-  { kind: 'testing', label: 'Testing', hint: 'UI, API and performance', icon: FlaskConical },
-  { kind: 'security', label: 'Security', hint: 'Code, secrets and dependencies', icon: ShieldCheck },
-  { kind: 'deployment', label: 'Deployment readiness', hint: 'Builds, starts, stays healthy', icon: Rocket },
+export const KINDS: Array<{ kind: AssessmentKind; label: string; hint: string; icon: LucideIcon }> = [
+  { kind: 'testing', label: 'Testing', hint: 'UI, API and performance (needs running app / emulator)', icon: FlaskConical },
+  { kind: 'security', label: 'Security testing', hint: 'Code, secrets and dependencies (no running app needed)', icon: ShieldCheck },
+  { kind: 'deployment', label: 'Deployment', hint: 'Dockerfile, config, CI & health (no running app needed)', icon: Rocket },
 ];
 
 export const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -27,12 +25,12 @@ export function kindFromChecks(checks: CheckKey[]): AssessmentKind {
   const match = (Object.keys(KIND_CHECKS) as AssessmentKind[]).find(
     (k) => KIND_CHECKS[k].length === set.size && KIND_CHECKS[k].every((c) => set.has(c)),
   );
-  return match ?? 'full';
+  return match ?? 'testing';
 }
 
 export function AssessmentKindPicker({ value, onChange }: { value: AssessmentKind; onChange: (kind: AssessmentKind) => void }) {
   return (
-    <div role="radiogroup" aria-label="Assessment type" className="grid grid-cols-2 gap-2">
+    <div role="radiogroup" aria-label="Assessment type" className="grid grid-cols-3 gap-2">
       {KINDS.map(({ kind, label, hint, icon: Icon }) => {
         const selected = value === kind;
         return (

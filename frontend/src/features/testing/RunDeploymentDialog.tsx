@@ -34,12 +34,12 @@ export function RunDeploymentDialog({ product, open, onOpenChange }: { product: 
         onOpenChange(o);
       }}
     >
-      <DialogContent title="Deployment check" description={product.target?.url ?? product.sandbox.url ?? ''}>
+      <DialogContent title="Deployment check" description={product.target?.url ?? product.sandbox.url ?? 'Static readiness check (no running app needed)'}>
         <div className="space-y-4">
-          <Field label="Health path (optional)" hint="Empty: tries /health, /healthz, /ready and more." error={error}>
+          <Field label="Health path (optional)" hint="Used if a Sandbox or Live URL is active. Empty: tries /health, /healthz, /ready and more." error={error}>
             {(id) => <Input id={id} value={path} onChange={(e) => setPath(e.target.value)} placeholder="/health" className="font-mono text-xs" />}
           </Field>
-          <p className="text-xs text-muted-foreground">Read-only requests. Checks the Dockerfile, dependencies, CI and docs too.</p>
+          <p className="text-xs text-muted-foreground">Does not start the app. Checks Dockerfile, dependencies, CI, docs (and mobile signing), plus read-only health probes if already running.</p>
           {start.isError && <Notice tone="danger" title={describeError(start.error).message} />}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>

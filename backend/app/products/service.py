@@ -280,11 +280,14 @@ def capabilities(product: Product) -> list[dict[str, Any]]:
     from ..sandbox.service import build_blocker  # late import: the sandbox depends on this module's siblings
 
     if why_not_built := build_blocker(product):
-        return [cap(k, l, "needs-build", why_not_built) for k, l in (("ui", "UI"), ("api", "API"), ("performance", "Performance"), ("deployment", "Deployment"), ("security", "Security"))]
+        waiting = [cap(k, l, "needs-build", why_not_built) for k, l in (("ui", "UI"), ("api", "API"), ("performance", "Performance"), ("deployment", "Deployment"))]
+        # The security scan reads the source: it never waits for the app to be built.
+        security_now = cap("security", "Security", "ready") if product.source_root else cap("security", "Security", "unavailable", "No source")
+        return [*waiting, security_now]
 
     is_mobile = app_type in mobile.MOBILE_TYPES
     ui_blocker = mobile.android_ui_blocker(product.source_type, d) if is_mobile else None
-    is_hybrid = bool(d.get("hybrid"))
+    is_hybrid = mobile.web_part(d)
     ui = (
         (cap("ui", "UI", "needs-target", "Needs sandbox or live URL") if not has_target else cap("ui", "UI", "ready"))  # web part, in a browser
         if is_hybrid

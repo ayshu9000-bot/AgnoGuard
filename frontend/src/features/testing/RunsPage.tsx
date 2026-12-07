@@ -49,7 +49,7 @@ export function RunsPage({ kind }: { kind: Kind }) {
   }, [runs.data, capabilities, productId, search, statusFilter]);
 
   return (
-    <div className="mx-auto max-w-[1280px] space-y-5 p-6">
+    <div className="mx-auto max-w-[1440px] space-y-5 p-6">
       <PageHeader title={title} />
 
       {kind === 'security' && <OpenFindings query={findings} productId={productId} />}

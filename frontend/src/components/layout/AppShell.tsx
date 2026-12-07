@@ -38,7 +38,7 @@ export function AppShell() {
       <Layout className="min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar />
         <RestartBanner />
-        <Content id="main" className="min-h-0 flex-1 overflow-y-auto">
+        <Content id="main" className="bg-antigravity-grid min-h-0 flex-1 overflow-y-auto">
           <ErrorBoundary key={location.pathname}>
             <Outlet />
           </ErrorBoundary>

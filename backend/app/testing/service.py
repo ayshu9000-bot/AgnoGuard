@@ -1,6 +1,7 @@
 """Creates test runs, executes them on the job queue through adapters, and stores normalised results."""
 
 import logging
+import threading
 import shutil
 import tempfile
 from pathlib import Path
@@ -65,10 +66,13 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
     except ValueError as exc:  # cross-field checks (e.g. total request rate)
         raise RunRequestError(str(exc), 422) from exc
 
-    # Source scans and mobile UI/deployment checks need no web target URL.
+    # Source, deployment and mobile UI/deployment checks do not require a running web target URL.
     is_mobile = mobile.is_mobile(product.discovery)
-    needs_target = (capability != "security" or bool(getattr(opts, "web", False))) and mobile.needs_target(product.discovery, capability)
+    needs_target = (capability in ("ui", "api", "performance") or (capability == "security" and (bool(getattr(opts, "web", False)) or bool(getattr(opts, "pentest", False))))) and mobile.needs_target(product.discovery, capability)
     target = effective_target(product)
+    # A full-stack sandbox: API and load tests go to the backend, not the frontend.
+    if capability in ("api", "performance") and not live_target(product):
+        target = sandbox_service.backend_url(product) or target
     if needs_target and target is None:
         raise RunRequestError("Needs sandbox or live URL.")
     if not needs_target:
@@ -133,13 +137,24 @@ def effective_options(capability: str, options: dict[str, Any]) -> dict[str, Any
     return {**(AUTO_OPTIONS or _auto_options()).get(capability, {}), **options}
 
 
+# Runs finish on several threads at once: one at a time decides what to start, so nothing starts twice.
+_AUTORUN_LOCK = threading.Lock()
+
+
 def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
+    """Start every check of the latest assessment that can run now. Returns the first one started."""
+    with _AUTORUN_LOCK:
+        db.expire_all()
+        return _autorun(db, product, user_id)
+
+
+def _autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
     """Start the next check of the latest assessment once the app can be reached.
 
     Choosing an assessment type is the request to run its checks, so they start by themselves,
     with default settings only: API read-only, performance at normal load. Anything that needs
     approval (state-changing requests, high load) is never started automatically.
-    One check at a time, so a load test doesn't disturb an API test. Each check runs once per
+    Every check that is ready starts at once. Each check runs once per
     assessment; "Run again" stays manual.
     """
     if not settings.auto_run_checks:
@@ -147,11 +162,10 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
     current = assessments.latest(db, product.id)
     if current is None:
         return None
-    if db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.status.in_(ACTIVE))).first():
-        return None
     if reports.is_stopped(db, current.id):  # ended with "Finish now"
         return None
     info = assessments.describe(db, product, current)
+    first = None
     for step in workflows.plan(db, current):  # the assessment's workflow: order, on/off, conditions
         key = step["capability"]
         check = next((c for c in info["checks"] if c["key"] == key), None)
@@ -167,8 +181,8 @@ def autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
             log.info("Auto-run of %s skipped for %s: %s", key, product.id, exc)
             continue
         audit.record(db, user_id, "testing.run.auto", "test_run", run.id, {"capability": key, "target": run.target_url})
-        return run
-    return None
+        first = first or run
+    return first
 
 
 def autorun_safely(db: Session, product_id: str, user_id: str) -> None:
@@ -198,13 +212,14 @@ def answer_input(db: Session, run: TestRun, action: str, values: dict[str, Any],
     pause = dict(run.pause)
     if action == "provide":
         try:
-            clean = needs_input.check_values(kind, values)
+            clean = needs_input.check_values(kind, values, need.get("fields"))
         except needs_input.InputError as exc:
             raise RunRequestError(str(exc), 422) from exc
         if save and kind == "login":
             product = db.get(Product, run.product_id)
             for name, secret in (("username", False), ("password", True)):
-                product_settings.put(db, product, "login", name, clean[name], secret)
+                if name in clean:
+                    product_settings.put(db, product, "login", name, clean[name], secret)
         needs_input.store_input(run.id, clean)
     elif action == "use-saved":
         if kind == "login" and product_settings.login_config(db, run.product_id) is None:
@@ -304,7 +319,7 @@ def _progress(run_id: str, detail: str) -> None:
 def _sandbox_network(product: Product, target_url: str) -> tuple[str | None, str | None]:
     """For a run against the sandbox: the container a browser joins and the app's URL inside it.
     Live URLs (or a sandbox that can't be found) return (None, None): normal Docker network."""
-    if live_target(product) or not product.sandbox or product.sandbox.url != target_url:
+    if live_target(product) or not product.sandbox or target_url not in (product.sandbox.url, sandbox_service.backend_url(product)):
         return None, None
     from urllib.parse import urlparse
 
@@ -317,6 +332,15 @@ def _sandbox_network(product: Product, target_url: str) -> tuple[str | None, str
         log.warning("Couldn't find the sandbox network for %s", product.id, exc_info=True)
         found = None
     return (found[0], f"http://localhost:{found[1]}") if found else (None, None)
+
+
+def backend_target(product_id: str, target_url: str) -> str:
+    """The separate backend's URL when `target_url` is a full-stack sandbox's frontend."""
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        if product is None or not product.sandbox or product.sandbox.url != target_url:
+            return target_url
+        return sandbox_service.backend_url(product) or target_url
 
 
 def agent_run_context(product_id: str, capability: str, target_url: str) -> dict[str, Any]:
@@ -401,7 +425,7 @@ def execute(db: Session, job: Job) -> None:
         pause = dict(run.pause or {})
         resuming = bool(pause.get("resuming")) and needs_input.has_saved_state(run.id)
         given = needs_input.take_input(run.id) if resuming else {}
-        if given.get("username") and given.get("password") and run.capability == "ui":
+        if given.get("username") and given.get("password") and run.capability == "ui" and (pause.get("need") or {}).get("kind") != "app-screen":
             login = {**(login or {}), "username": given["username"], "password": given["password"]}
             login_note = None
         skip_walls = bool(pause.get("skipWalls")) or int(pause.get("attempts") or 0) >= settings.max_input_attempts
@@ -416,7 +440,8 @@ def execute(db: Session, job: Job) -> None:
             headers=product_settings.values(db, product.id, "test"),
             secrets=product_settings.secret_values(db, product.id) + ([login["username"]] if login else []) + [v for v in given.values() if len(v) >= 4],
             resuming=resuming,
-            input_values={k: v for k, v in given.items() if k == "code"},
+            # A mobile screen's own fields are all typed into the app; the web crawler only takes a code here.
+            input_values=given if (pause.get("need") or {}).get("kind") == "app-screen" else {k: v for k, v in given.items() if k == "code"},
             skip_walls=skip_walls,
             login=login,
             login_note=login_note,

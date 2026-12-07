@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Avatar, Breadcrumb, Button, Dropdown, Empty, Layout, Popover, Select, Space, Tag, Tooltip, type MenuProps } from 'antd';
+import { Avatar, Breadcrumb, Button, Dropdown, Empty, Layout, Popover, Select, Tag, Tooltip, type MenuProps } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, Home, KeyRound, LogOut, Moon, Sun, Terminal, User } from 'lucide-react';
 import { useCurrentUser, useLogout, useProducts } from '@/api/queries';
@@ -39,18 +39,28 @@ export function TopBar() {
   ];
 
   return (
-    <Header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
-      <Space size="middle" className="min-w-0">
-        <Breadcrumb items={breadcrumbItems} className="hidden text-xs sm:block" />
+    <Header
+      className="glass-panel sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/80"
+      style={{ lineHeight: 'normal', paddingInline: 20, background: 'hsl(var(--card) / 0.82)' }}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <Breadcrumb
+          items={breadcrumbItems}
+          className="hidden min-w-0 shrink-0 whitespace-nowrap text-xs xl:flex [&>ol]:flex-nowrap [&>ol]:items-center"
+        />
         <ProductSelector />
-      </Space>
-      <Space size="small">
+        <GlobalQuickJump />
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
         <span
           title="Backend & Frontend are running"
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400"
+          className="hidden sm:inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium leading-none text-success"
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          App Running
+          <span className="relative flex h-1.5 w-1.5 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
+          </span>
+          System Healthy
         </span>
         <Tooltip title="Live Backend & Frontend Logs">
           <Button
@@ -66,11 +76,36 @@ export function TopBar() {
         </Tooltip>
         <NotificationsMenu />
         <ThemeToggle />
-        <div className="mx-1 h-5 w-px bg-border" aria-hidden />
+        <div className="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden />
         <UserMenu />
-      </Space>
+      </div>
       <BackendLogsDrawer open={logsOpen} onHide={() => setLogsOpen(false)} />
     </Header>
+  );
+}
+
+function GlobalQuickJump() {
+  const navigate = useNavigate();
+  const products = useProducts().data?.data ?? [];
+  const options = [
+    ...NAV_ITEMS.map((item) => ({ label: `Go to ${item.label}`, value: `nav:${item.path}` })),
+    ...products.map((p) => ({ label: `Project: ${p.name}`, value: `prod:${p.id}` })),
+  ];
+  return (
+    <Select<string>
+      showSearch
+      value={undefined}
+      placeholder="Quick jump…"
+      options={options}
+      optionFilterProp="label"
+      onSelect={(val) => {
+        if (val.startsWith('nav:')) navigate(val.slice(4));
+        else if (val.startsWith('prod:')) navigate(`/products/${val.slice(5)}`);
+      }}
+      className="hidden w-44 shrink-0 md:inline-block xl:w-52"
+      size="small"
+      aria-label="Global search"
+    />
   );
 }
 

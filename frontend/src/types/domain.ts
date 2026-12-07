@@ -94,6 +94,10 @@ export interface ProductSandbox {
   url: string | null;
   startedAt: string | null;
   expiresAt: string | null;
+  /** Full-stack only: where the separate backend answers. */
+  backendUrl?: string | null;
+  /** The sandbox runs a frontend and a backend with separate logs. */
+  fullStack?: boolean;
   /** AI-written explanation of the current failure. Advisory only. */
   explanation?: FailureExplanation | null;
 }
@@ -375,7 +379,7 @@ export interface TestRun {
 /** A check that stopped because the app asked for something only the owner has (a sign-in, a code). */
 export interface RunPause {
   need?: {
-    kind: 'login' | 'otp' | 'captcha' | 'social-login';
+    kind: 'login' | 'otp' | 'captcha' | 'social-login' | 'phone-login' | 'otp-login' | 'app-screen';
     /** What to do when there is nothing to type (a CAPTCHA, a sign-in through another company). */
     help?: string | null;
     label: string;
@@ -744,4 +748,9 @@ export interface TestPlan {
   needsApproval: boolean;
   approvedBy: string | null;
   createdAt: string;
+}
+export interface RunCheck {
+  target: 'android' | 'docker';
+  ok: boolean;
+  checks: Array<{ id: string; name: string; ok: boolean; blocking: boolean; detail: string; fix: string }>;
 }

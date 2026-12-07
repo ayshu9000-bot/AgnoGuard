@@ -2,15 +2,17 @@
 
 import json
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
+from .. import audit
 from ..governance.history import ReleaseDiff, compute_release_diff
 from ..governance.passport import (
     ReleasePassport,
+    PassportSigningError,
     generate_release_passport,
     verify_release_passport,
 )
@@ -50,17 +52,27 @@ def _build_passport_from_db(db: Session, assessment: Assessment) -> ReleasePassp
 
     check_states = {}
     findings = []
+    mandatory_checks = list(assessment.checks or [])
 
     for r in runs:
         chk_id = f"chk_{r.id}"
-        outcome_val = "passed" if r.status == "completed" else "not-passed"
+        status_map = {
+            "completed": ("done", "passed"),
+            "error": ("failed", "not-passed"),
+            "blocked": ("blocked", "not-run"),
+            "cancelled": ("cancelled", "not-run"),
+            "queued": ("planned", "not-run"),
+            "running": ("running", "not-run"),
+            "needs-input": ("waiting", "not-run"),
+        }
+        check_status, outcome_val = status_map.get(r.status, ("failed", "not-passed"))
         subgraph_val = "security" if r.capability in ("sast", "secrets", "dependencies", "configuration", "dast", "security") else ("devops" if r.capability == "deployment" else "qa")
 
         check_states[chk_id] = CheckStateRecord(
             check_execution_id=chk_id,
             capability=r.capability,
             subgraph=subgraph_val,
-            status="done" if r.status == "completed" else "failed",
+            status=check_status,
             outcome=outcome_val,
             run_id=r.id,
             detail=r.status_detail or f"{r.capability} run {r.status}",
@@ -81,7 +93,31 @@ def _build_passport_from_db(db: Session, assessment: Assessment) -> ReleasePassp
 
     state["check_states"] = check_states
     state["findings"] = findings
-    state["metadata"] = {"product_name": product_name}
+    observed = {c.capability for c in check_states.values()}
+    for capability in mandatory_checks:
+        if capability in observed:
+            continue
+        chk_id = f"chk_missing_{capability}_{assessment.id}"
+        check_states[chk_id] = CheckStateRecord(
+            check_execution_id=chk_id,
+            capability=capability,
+            subgraph="security" if capability == "security" else ("devops" if capability == "deployment" else "qa"),
+            status="planned",
+            outcome="not-run",
+            detail="This mandatory assessment check has no execution record.",
+        )
+    state["metadata"] = {
+        "product_name": product_name,
+        "mandatory_checks": mandatory_checks,
+        "release_binding": {
+            "organization_id": product.organization_id if product else None,
+            "project_id": product.project_id if product else None,
+            "source_revision": product.repository_ref if product else None,
+            # Intake/build records do not yet retain immutable source or artifact digests.
+            "source_snapshot_digest": None,
+            "artifact_digest": None,
+        },
+    }
 
     eval_result = evaluate_release_policy(state)
     return generate_release_passport(state, eval_result, product_name=product_name)
@@ -90,6 +126,7 @@ def _build_passport_from_db(db: Session, assessment: Assessment) -> ReleasePassp
 @router.get("/{assessment_id}/passport", response_model=ReleasePassport)
 def get_release_passport(
     assessment_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> ReleasePassport:
@@ -98,16 +135,24 @@ def get_release_passport(
     if assessment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found")
 
-    return _build_passport_from_db(db, assessment)
+    try:
+        passport = _build_passport_from_db(db, assessment)
+    except PassportSigningError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    audit.record(db, user.id, "passport.issue", "passport", passport.passport_id, {"verdict": passport.verdict, "policyVersion": passport.policy_version}, request)
+    return passport
 
 
 @router.post("/passport/verify", response_model=VerifyPassportResponse)
 def verify_passport_endpoint(
     body: VerifyPassportRequest,
-    _: User = Depends(current_user),
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ) -> VerifyPassportResponse:
     """Verifies cryptographic signature and evidence chain root of a Release Passport."""
     is_valid, msg = verify_release_passport(body.passport)
+    audit.record(db, user.id, "passport.verify", "passport", body.passport.get("passport_id"), {"valid": is_valid}, request)
     return VerifyPassportResponse(
         valid=is_valid,
         detail=msg,
