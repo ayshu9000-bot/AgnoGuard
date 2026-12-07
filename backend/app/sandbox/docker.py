@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..config import settings
-from ..testing.adapters.base import tool_env
+from ..testing.base import tool_env
 from . import runtimes
 
 LABEL = "agnoguard.sandbox"

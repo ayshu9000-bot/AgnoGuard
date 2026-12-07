@@ -26,7 +26,6 @@ from pydantic import BaseModel, Field, field_validator
 from .. import evidence
 from ..redact import redact
 from . import api_chain
-from . import api_security_adapter
 from .base import AdapterOutcome, ResultData, RunContext, run_process, tool_env, venv_executable
 
 TOOL = "schemathesis"
@@ -48,8 +47,6 @@ class ApiTestOptions(BaseModel):
     seed: int | None = Field(None, ge=0, le=2**31)
     # Read-only: follow an id from a list to its item (API Action Agent). Never sends data.
     chain_calls: bool = Field(True, alias="chainCalls")
-    # Contract-aware API security audit (BugTraceAI-API style, read-only GET checks).
-    security_audit: bool = Field(True, alias="securityAudit")
 
     model_config = {"populate_by_name": True}
 
@@ -174,22 +171,17 @@ class SchemathesisAdapter:
             return outcome("error", detail, artifacts=artifacts, summary=reproduce, results=[ResultData("Schemathesis run", "error", error=redact(tail))])
 
         results, summary = parse_reports(reports["json"], reports["junit"])
-        spec_doc = api_chain.load_spec(location, is_file, opts.request_timeout, ctx.headers) if (opts.chain_calls or opts.security_audit) else None
-        if opts.chain_calls and spec_doc:
-            chains = api_chain.find_chains(spec_doc)
+        if opts.chain_calls:
+            spec_doc = api_chain.load_spec(location, is_file, opts.request_timeout, ctx.headers)
+            chains = api_chain.find_chains(spec_doc) if spec_doc else []
             if chains:
                 with httpx.Client(headers=ctx.headers, timeout=min(opts.request_timeout, 10), follow_redirects=False) as client:
                     linked = api_chain.run_chains(client, ctx.target_url.rstrip("/"), chains)
                 results += linked
+                for key, status in (("passed", "passed"), ("failed", "failed"), ("errors", "error")):
+                    summary[key] = sum(r.status == status for r in results)
                 summary["chainsTotal"] = len(linked)
                 summary["chainsFailed"] = sum(r.status == "failed" for r in linked)
-        if opts.security_audit:
-            sec_results, sec_art = api_security_adapter.run_api_security(ctx, ctx.target_url.rstrip("/"), spec_doc, timeout_s=min(opts.request_timeout, 10))
-            results += sec_results
-            if sec_art:
-                artifacts.append(sec_art)
-        for key, status in (("passed", "passed"), ("failed", "failed"), ("errors", "error")):
-            summary[key] = sum(r.status == status for r in results)
         summary.update(reproduce)
         return outcome("completed", None, results=results, summary=summary, artifacts=artifacts)
 

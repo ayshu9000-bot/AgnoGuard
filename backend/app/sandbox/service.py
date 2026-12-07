@@ -26,7 +26,7 @@ from ..db import SessionLocal
 from ..jobs import JobCancelled, enqueue, handler
 from ..products import mobile
 from ..models import Job, Product, Sandbox, utcnow
-from ..testing.adapters.base import run_process
+from ..testing.base import run_process
 from ..testing.redact import redact
 from . import build_progress, docker
 from .. import run_check

@@ -25,11 +25,11 @@ from ...config import settings
 from ...products.source_check import discovery_of, source_type_of
 from ...testing import evidence
 from ...testing import service as testing_service
-from ...testing.adapters.base import RunContext
-from ...testing.adapters.locust_adapter import LocustAdapter
-from ...testing.adapters.pytest_adapter import PytestAdapter
-from ...testing.adapters.schemathesis_adapter import SchemathesisAdapter
-from ...testing.adapters.ui_adapter import UiAdapter
+from ...testing.base import RunContext
+from ...testing.load.load_check import LocustAdapter
+from ...testing.unit.unit_check import PytestAdapter
+from ...testing.api.api_check import SchemathesisAdapter
+from ...testing.web.ui_check import UiAdapter
 from ..events import record_tool
 from ..schemas.agent_contracts import QALeadAnalysisOutput
 from ..schemas.state_schemas import (

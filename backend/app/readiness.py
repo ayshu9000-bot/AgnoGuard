@@ -26,7 +26,7 @@ def _has_entries(folder: Path) -> bool:
 
 def check_build_tools() -> list[Tool]:
     """Tools for building web and Android apps and running them on an emulator."""
-    from .testing.adapters import mobile_ui_adapter as mobile  # late import: the adapter imports a lot
+    from .testing.mobile import mobile_check as mobile  # late import: the adapter imports a lot
 
     adb, emulator, maestro = mobile._find_sdk_tool("adb"), mobile._find_sdk_tool("emulator"), mobile._find_maestro()
     env = mobile._mobile_env(adb)

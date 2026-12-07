@@ -57,6 +57,12 @@ def _disk(check_id: str, name: str, folder: Path, need_gb: float, setting: str) 
                  "" if ok else f"Free up space on {where}, or move this to another drive.")
 
 
+def _drive_root(folder: Path) -> str:
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return (folder.anchor or str(folder)).lower()
+
+
 def build_checks() -> list[Check]:
     """Before building and running an app in Docker."""
     from .sandbox import docker  # late import: the sandbox imports this module
@@ -64,14 +70,18 @@ def build_checks() -> list[Check]:
     available, detail = docker.status()
     checks = [Check("docker", "Docker", available, True, detail or "Running", "" if available else "Start Docker Desktop and wait until it says it is running.")]
     checks.append(_disk("storage", "Storage for AgnoGuard", settings.data_dir, settings.min_free_build_gb, "AGNOGUARD_DATA_DIR"))
-    local = os.environ.get("LOCALAPPDATA")
-    if local and (Path(local) / "Docker").is_dir():
-        checks.append(_disk("docker-storage", "Storage for Docker", Path(local) / "Docker", settings.min_free_build_gb, "Docker Desktop's disk image location"))
+    seen_drives = {_drive_root(settings.data_dir)}
+
+    program_files = os.environ.get("ProgramFiles") or os.environ.get("ProgramW6432")
+    if program_files:
+        pf_path = Path(program_files)
+        if _drive_root(pf_path) not in seen_drives:
+            checks.append(_disk("program-files-storage", "Storage for Program Files", pf_path, settings.min_free_build_gb, "ProgramFiles"))
     return checks
 
 
 def _device_connected() -> bool:
-    from .testing.adapters import mobile_ui_adapter as mobile  # late import: the adapter imports this module
+    from .testing.mobile import mobile_check as mobile  # late import: the adapter imports this module
 
     adb = mobile._find_sdk_tool("adb")
     return bool(adb and mobile._connected_adb_devices(adb, mobile._mobile_env(adb)))

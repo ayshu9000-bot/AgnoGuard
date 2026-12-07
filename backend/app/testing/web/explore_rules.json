@@ -1,0 +1,12 @@
+{
+  "avoid": [
+    "\\blog[- ]?out\\b", "\\bsign[- ]?out\\b", "\\blogoff\\b", "\\bdeactivate\\b", "\\bunsubscribe\\b",
+    "\\bdelet", "\\bremov", "\\bdestroy", "\\bpurge\\b", "\\bdrop\\b", "\\breset\\b", "\\bcancel", "\\bclose (my )?account\\b", "\\bclear (all|data|history)\\b",
+    "\\bpay(ment)?\\b", "\\bbuy\\b", "\\bpurchase\\b", "\\border now\\b", "\\bplace order\\b", "\\bcheck ?out\\b", "\\bdonate\\b", "\\bsubscribe\\b", "\\bwithdraw\\b", "\\btransfer\\b",
+    "\\bsend\\b", "\\bsubmit\\b", "\\bconfirm\\b", "\\bsave\\b", "\\bpublish\\b", "\\bpost\\b", "\\bshare\\b", "\\binvite\\b", "\\bupload\\b", "\\bdownload\\b", "\\bbook now\\b", "\\bapply\\b", "\\bverify\\b"
+  ],
+  "maxPerScreen": 12,
+  "maxDepth": 2,
+  "settleMs": 700,
+  "maxLabel": 40
+}

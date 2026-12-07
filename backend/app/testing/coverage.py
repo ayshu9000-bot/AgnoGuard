@@ -104,7 +104,7 @@ def outcome(results: list[Any], coverage: dict[str, Any]) -> str:
 
 def result(coverage: dict[str, Any]) -> Any:
     """The 'Coverage' result shown on the run: passed when nothing was missed, inconclusive when something was."""
-    from .adapters.base import ResultData
+    from .base import ResultData
 
     lines = [coverage["openedText"], coverage["levelText"]] + [f"- {g['text']}" for g in coverage["gaps"]] + list(coverage.get("notes") or [])
     return ResultData(

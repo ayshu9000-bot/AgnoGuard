@@ -72,10 +72,10 @@ AGENTS: tuple[AgentDef, ...] = (
     AgentDef("threat-modelling", "Threat Modelling Agent", "security", True, True, "Trust boundaries, assets and STRIDE threats from the source.", "Read-only. Advisory."),
     AgentDef("ai-security", "AI Application Security Agent", "security", True, True, "Reviews LLM, RAG, MCP and agent code (AISEC01-AISEC12).", "Read-only code review. Advisory."),
     AgentDef("reachability", "Reachability Agent", "security", True, True, "Is the vulnerable code actually reachable?", "Adds a note. Never changes a severity.", "Amazon Inspector"),
-    # ── Mobile apps (testing/adapters/mobile_ui_adapter.py, mobile_security.py) ──
+    # ── Mobile apps (testing/mobile/mobile_check.py, security.py) ──
     AgentDef("mobile-ui", "Mobile UI Agent", "testing", True, True, "Writes Maestro flows and taps through the Android app on an emulator.", "Runs only in the isolated emulator. Every step checked.", platforms=("mobile",)),
     AgentDef("mobile-security", "Mobile Security Agent", "security", True, False, "Checks AndroidManifest.xml and iOS Info.plist for risky settings.", "Read-only. Fixed rules. No AI.", platforms=("mobile",)),
-    # ── BugTraceAI Specialist Pentest Agents (testing/adapters/pentest_adapter.py) ──
+    # ── BugTraceAI Specialist Pentest Agents (testing/security/pentest.py) ──
     AgentDef("recon-agent", "Recon & Discovery Agent", "security", True, False, "Crawls endpoints, detects WAF/headers, and maps attack surface.", "Read-only reconnaissance.", platforms=("web", "mobile")),
     AgentDef("sqli-agent", "SQLi Specialist Agent", "security", True, False, "Tests parameters for SQL error leakage and injection.", "Runs only in approved audit mode.", platforms=("web", "mobile")),
     AgentDef("xss-agent", "XSS Specialist Agent", "security", True, False, "Tests reflected input parameters for unescaped HTML/XSS.", "Runs only in approved audit mode.", platforms=("web",)),

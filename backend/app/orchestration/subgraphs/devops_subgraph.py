@@ -22,8 +22,8 @@ from langgraph.graph import END, START, StateGraph
 from ...config import settings
 from ...products.source_check import source_type_of
 from ...testing import evidence
-from ...testing.adapters.base import RunContext
-from ...testing.adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
+from ...testing.base import RunContext
+from ...testing.deploy.deploy_check import DeploymentAdapter, DeploymentOptions
 from ..events import record_tool
 from ..schemas.agent_contracts import DevOpsLeadAnalysisOutput
 from ..schemas.state_schemas import (

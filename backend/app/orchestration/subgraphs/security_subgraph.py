@@ -24,8 +24,8 @@ from langgraph.graph import END, START, StateGraph
 from ...config import settings
 from ...products.source_check import source_type_of
 from ...testing import evidence
-from ...testing.adapters.base import RunContext
-from ...testing.adapters.security_adapter import SecurityAdapter, SecurityOptions
+from ...testing.base import RunContext
+from ...testing.security.scan import SecurityAdapter, SecurityOptions
 from ..events import record_tool
 from ..schemas.agent_contracts import SecurityLeadAnalysisOutput
 from ..schemas.state_schemas import (

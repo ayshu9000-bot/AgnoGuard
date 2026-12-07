@@ -10,17 +10,14 @@ scanner that could not run is "error" or "blocked", never "passed".
 """
 
 import json
-import logging
 import os
 import subprocess
-import tarfile
-import tempfile
 import time
 from types import SimpleNamespace
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
@@ -30,7 +27,6 @@ from ...sandbox import docker
 from .. import evidence
 from ..redact import redact
 from . import mobile_security
-from . import pentest_adapter
 from . import security_parsers as P
 from .base import AdapterOutcome, ResultData, RunContext, run_process
 from .ui_adapter import browser_url
@@ -38,8 +34,6 @@ from .ui_adapter import browser_url
 EGRESS_SCRIPT = Path(__file__).parents[2] / "sandbox" / "egress_proxy.py"
 TOOL = "security"
 TOOL_VERSION = "bundle-1"  # the scanner versions are in docker.SCANNER_IMAGES and in the run summary
-_log = logging.getLogger("agnoguard.security")
-_SCANNER_MEMORY = {"gitleaks": "512m", "osv-scanner": "1g", "semgrep": "1536m", "trivy": "1536m", "zap": "2560m"}
 
 
 class SecurityOptions(BaseModel):
@@ -48,16 +42,14 @@ class SecurityOptions(BaseModel):
     dependencies: bool = True  # OSV-Scanner + Trivy
     config: bool = True  # Trivy (Dockerfiles, Kubernetes, Terraform)
     web: bool = False  # ZAP baseline against the running app
-    pentest: bool = False  # BugTraceAI 6-phase dynamic pentest
-    pentest_mode: Literal["safe", "audit"] = Field("safe", alias="pentestMode")
     web_minutes: int = Field(1, ge=1, le=5, alias="webMinutes")
-    max_seconds: int = Field(default_factory=lambda: settings.security_max_seconds, ge=120, le=7200, alias="maxSeconds")
+    max_seconds: int = Field(900, ge=120, le=1800, alias="maxSeconds")
     max_findings: int = Field(100, ge=10, le=500, alias="maxFindings")
 
     model_config = {"populate_by_name": True}
 
     def needs_approval(self) -> bool:
-        return bool(self.pentest and self.pentest_mode == "audit")
+        return False  # source scans send no traffic; ZAP baseline is passive and read-only
 
 
 @dataclass
@@ -78,7 +70,7 @@ def scans(opts: SecurityOptions) -> list[Scan]:
     if opts.secrets:
         plan.append(Scan("gitleaks", "Secrets", ["dir", "/src", "--report-format", "json", "--report-path", "/tmp/report.json", "--redact", "--exit-code", "0", "--no-banner"], "/tmp/report.json", P.parse_gitleaks, network="none"))  # noqa: E501
     if opts.code:
-        plan.append(Scan("semgrep", "Code", ["semgrep", "scan", "--config", "p/default", "--json", "--output", "/tmp/report.json", "--metrics", "off", "--quiet", "--timeout", "30", "--max-target-bytes", "1000000", *[a for p in settings.security_code_exclude for a in ("--exclude", p)], "/src"], "/tmp/report.json", P.parse_semgrep, scrub=P.scrub_semgrep))  # noqa: E501
+        plan.append(Scan("semgrep", "Code", ["semgrep", "scan", "--config", "p/default", "--json", "--output", "/tmp/report.json", "--metrics", "off", "--quiet", "--timeout", "30", "--max-target-bytes", "1000000", "/src"], "/tmp/report.json", P.parse_semgrep, scrub=P.scrub_semgrep))  # noqa: E501
     if opts.dependencies:
         plan.append(Scan("osv-scanner", "Dependencies", ["scan", "--format", "json", "--output", "/tmp/report.json", "-r", "/src"], "/tmp/report.json", P.parse_osv, ok_codes=(0, 1, 128)))
     kinds = [k for k, on in (("vuln", opts.dependencies), ("misconfig", opts.config)) if on]
@@ -119,11 +111,6 @@ class SecurityAdapter:
             ctx.progress("Mobile manifest & security audit")
             mobile_results, mobile_art = mobile_security.scan_mobile(ctx)
 
-        pentest_results: list[ResultData] = []
-        pentest_art: dict[str, Any] | None = None
-        if opts.pentest and ctx.target_url.startswith(("http://", "https://")):
-            pentest_results, pentest_art = pentest_adapter.run_pentest(ctx, ctx.target_url, mode=opts.pentest_mode)
-
         available, why = docker.status()
         if not available:
             if is_mobile and mobile_results:
@@ -152,14 +139,10 @@ class SecurityAdapter:
         artifacts = _artifacts(ctx, runs, hidden)
         if mobile_art:
             artifacts.append(mobile_art)
-        if pentest_art:
-            artifacts.append(pentest_art)
         results, summary = to_results(runs, opts.max_findings)
         if mobile_results:
             results = mobile_results + results
-        if pentest_results:
-            results = pentest_results + results
-        if not any(r.status in ("ok", "skipped") for r in runs) and not mobile_results and not pentest_results:
+        if not any(r.status in ("ok", "skipped") for r in runs) and not mobile_results:
             return outcome("error", "No scanner could run", artifacts=artifacts, results=results, summary=summary)
         return outcome("completed", None, artifacts=artifacts, results=results, summary=summary)
 
@@ -207,37 +190,6 @@ def _start_egress(ctx: RunContext, scan: Scan, scanner_name: str) -> str | None:
         cfg.unlink(missing_ok=True)
 
 
-def _copy_source(src: Path, container: str) -> str | None:
-    """Stream `src` into `container:/src` as a tar archive via a temp file, skipping heavy dirs to save RAM.
-    None when copied, else why not.
-
-    The archive is unpacked at `/` with every name under `src/`: `docker cp` refuses a destination that
-    doesn't exist yet, and most scanner images have no /src."""
-    skip = set(settings.exclude_dirs) | {".gradle", "Pods", "DerivedData"}
-    cli = docker.cli() or "docker"
-    with tempfile.TemporaryFile() as tmp:
-        with tarfile.open(fileobj=tmp, mode="w") as tf:
-            root = tarfile.TarInfo("src")
-            root.type, root.mode, root.mtime = tarfile.DIRTYPE, 0o755, int(time.time())
-            tf.addfile(root)
-            for dirpath, dirnames, filenames in os.walk(src):
-                dirnames[:] = [d for d in dirnames if d not in skip]
-                rel_dir = Path(dirpath).relative_to(src)
-                for fname in filenames:
-                    fpath = Path(dirpath) / fname
-                    if fpath.is_symlink() or not fpath.is_file():
-                        continue
-                    try:
-                        tf.add(fpath, arcname=f"src/{(rel_dir / fname).as_posix()}", recursive=False)
-                    except OSError:
-                        continue
-        tmp.seek(0)
-        proc = subprocess.run([cli, "cp", "-", f"{container}:/"], stdin=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=settings.security_copy_timeout_s, env=docker.env())
-    if proc.returncode == 0:
-        return None
-    return redact(proc.stderr.decode("utf-8", errors="replace").strip()[-300:]) or f"docker cp exit code {proc.returncode}"
-
-
 def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1) -> ScanRun:
     image = docker.SCANNER_IMAGES[scan.key]
     result = ScanRun(scan, "error")
@@ -263,8 +215,7 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
             if egress_net is None:
                 result.status, result.detail = "error", "The egress proxy couldn't start, so the scanner was not run with open internet."
                 return result
-        _log.info("Starting %s scan for %s (%s)", scan.key, ctx.product_id, ctx.run_id)
-        args = docker.scanner_args(name, ctx.product_id, image, scan.command, network=network, volumes=scan.volumes, user=user, memory=_SCANNER_MEMORY.get(scan.key, "1536m"), cap_add=("DAC_OVERRIDE",) if scan.key == "zap" else (), internal_network=egress_net, proxy_host="egress" if egress_net else None)
+        args = docker.scanner_args(name, ctx.product_id, image, scan.command, network=network, volumes=scan.volumes, user=user, memory="3g" if scan.key == "zap" else "2g", cap_add=("DAC_OVERRIDE",) if scan.key == "zap" else (), internal_network=egress_net, proxy_host="egress" if egress_net else None)
         created = docker.run(args, timeout=60)
         if created.returncode != 0:
             result.status, result.detail = "error", redact(created.stderr[-300:]) or "Container couldn't be created"
@@ -274,12 +225,10 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
             wrk.mkdir(exist_ok=True)
             docker.run(["cp", str(wrk), f"{name}:/zap/wrk"], timeout=30)
         else:
-            problem = _copy_source(ctx.product_root, name)
-            if problem:
-                result.status, result.detail = "error", f"The source couldn't be copied into the scanner. {problem}"
+            if docker.run(["cp", f"{ctx.product_root}{os.sep}.", f"{name}:/src"], timeout=300).returncode != 0:
+                result.status, result.detail = "error", "The source couldn't be copied into the scanner."
                 return result
-        remaining = max(1.0, deadline - time.monotonic())  # downloading and copying used some of it
-        limit = min(remaining, settings.security_scanner_timeout_s if scan.key != "zap" else web_minutes * 60 + 240)
+        limit = min(remaining, 600 if scan.key != "zap" else web_minutes * 60 + 240)
         proc = run_process([docker.cli() or "docker", "start", "--attach", name], cwd=ctx.work_dir, log_path=log, timeout_s=limit, should_cancel=ctx.should_cancel, env=docker.env())
         result.log = log
         if proc.cancelled:

@@ -21,12 +21,12 @@ from ..sandbox import service as sandbox_service
 from ..products.service import capabilities, effective_target, live_target
 from ..security import User
 from . import needs_input
-from .adapters.base import Adapter, RunContext
-from .adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
-from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
-from .adapters.schemathesis_adapter import ApiTestOptions, SchemathesisAdapter
-from .adapters.security_adapter import SecurityAdapter, SecurityOptions
-from .adapters.ui_adapter import UiAdapter, UiTestOptions
+from .base import Adapter, RunContext
+from .deploy.deploy_check import DeploymentAdapter, DeploymentOptions
+from .load.load_check import LocustAdapter, PerformanceOptions
+from .api.api_check import ApiTestOptions, SchemathesisAdapter
+from .security.scan import SecurityAdapter, SecurityOptions
+from .web.ui_check import UiAdapter, UiTestOptions
 
 log = logging.getLogger("agnoguard.testing")
 

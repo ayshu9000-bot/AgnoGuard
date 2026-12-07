@@ -1,5 +1,5 @@
-from app.testing.adapters.api_security_adapter import _get_paths
-from app.testing.adapters.schemathesis_adapter import ApiTestOptions
+from app.testing.api.endpoint_security import _get_paths
+from app.testing.api.api_check import ApiTestOptions
 
 
 def test_api_options_security_audit_default():

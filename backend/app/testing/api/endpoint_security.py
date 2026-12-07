@@ -19,7 +19,7 @@ import httpx
 
 from .. import evidence
 from ..redact import redact
-from .base import ResultData, RunContext
+from ..base import ResultData, RunContext
 
 _SENSITIVE_ROUTE_RE = re.compile(r"/(admin|users|accounts|orders|billing|audit|settings|keys|tokens|exports)\b", re.I)
 _STACK_RE = re.compile(r"(Traceback \(most recent call last\)|at [A-Za-z0-9_.$]+\([^)]+:\d+:\d+\)|sql syntax|pg_query|sqlite3\.)", re.I)
