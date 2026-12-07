@@ -31,6 +31,16 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem 2a2. Packages: installed only when missing
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-dependencies.ps1"
+if errorlevel 1 (
+    echo.
+    pause
+    exit /b 1
+)
+rem Android testing tools: offers to download missing ones. Optional, so the result is not checked.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-mobile-tools.ps1"
+
 rem 2b. The backend, with its output in backend\backend.log so a failed start can be shown
 echo Starting Backend API on port 8000...
 set "PYTHONUNBUFFERED=1"

@@ -51,7 +51,7 @@ class SecurityOptions(BaseModel):
     pentest: bool = False  # BugTraceAI 6-phase dynamic pentest
     pentest_mode: Literal["safe", "audit"] = Field("safe", alias="pentestMode")
     web_minutes: int = Field(1, ge=1, le=5, alias="webMinutes")
-    max_seconds: int = Field(900, ge=120, le=1800, alias="maxSeconds")
+    max_seconds: int = Field(default_factory=lambda: settings.security_max_seconds, ge=120, le=7200, alias="maxSeconds")
     max_findings: int = Field(100, ge=10, le=500, alias="maxFindings")
 
     model_config = {"populate_by_name": True}
@@ -78,7 +78,7 @@ def scans(opts: SecurityOptions) -> list[Scan]:
     if opts.secrets:
         plan.append(Scan("gitleaks", "Secrets", ["dir", "/src", "--report-format", "json", "--report-path", "/tmp/report.json", "--redact", "--exit-code", "0", "--no-banner"], "/tmp/report.json", P.parse_gitleaks, network="none"))  # noqa: E501
     if opts.code:
-        plan.append(Scan("semgrep", "Code", ["semgrep", "scan", "--config", "p/default", "--json", "--output", "/tmp/report.json", "--metrics", "off", "--quiet", "--timeout", "30", "--max-target-bytes", "1000000", "/src"], "/tmp/report.json", P.parse_semgrep, scrub=P.scrub_semgrep))  # noqa: E501
+        plan.append(Scan("semgrep", "Code", ["semgrep", "scan", "--config", "p/default", "--json", "--output", "/tmp/report.json", "--metrics", "off", "--quiet", "--timeout", "30", "--max-target-bytes", "1000000", *[a for p in settings.security_code_exclude for a in ("--exclude", p)], "/src"], "/tmp/report.json", P.parse_semgrep, scrub=P.scrub_semgrep))  # noqa: E501
     if opts.dependencies:
         plan.append(Scan("osv-scanner", "Dependencies", ["scan", "--format", "json", "--output", "/tmp/report.json", "-r", "/src"], "/tmp/report.json", P.parse_osv, ok_codes=(0, 1, 128)))
     kinds = [k for k, on in (("vuln", opts.dependencies), ("misconfig", opts.config)) if on]
@@ -207,12 +207,19 @@ def _start_egress(ctx: RunContext, scan: Scan, scanner_name: str) -> str | None:
         cfg.unlink(missing_ok=True)
 
 
-def _copy_source(src: Path, container: str) -> bool:
-    """Stream `src` into `container:/src` as a tar archive via a temp file, skipping heavy dirs to save RAM."""
+def _copy_source(src: Path, container: str) -> str | None:
+    """Stream `src` into `container:/src` as a tar archive via a temp file, skipping heavy dirs to save RAM.
+    None when copied, else why not.
+
+    The archive is unpacked at `/` with every name under `src/`: `docker cp` refuses a destination that
+    doesn't exist yet, and most scanner images have no /src."""
     skip = set(settings.exclude_dirs) | {".gradle", "Pods", "DerivedData"}
     cli = docker.cli() or "docker"
     with tempfile.TemporaryFile() as tmp:
         with tarfile.open(fileobj=tmp, mode="w") as tf:
+            root = tarfile.TarInfo("src")
+            root.type, root.mode, root.mtime = tarfile.DIRTYPE, 0o755, int(time.time())
+            tf.addfile(root)
             for dirpath, dirnames, filenames in os.walk(src):
                 dirnames[:] = [d for d in dirnames if d not in skip]
                 rel_dir = Path(dirpath).relative_to(src)
@@ -220,14 +227,15 @@ def _copy_source(src: Path, container: str) -> bool:
                     fpath = Path(dirpath) / fname
                     if fpath.is_symlink() or not fpath.is_file():
                         continue
-                    arcname = (rel_dir / fname).as_posix() if rel_dir != Path(".") else fname
                     try:
-                        tf.add(fpath, arcname=arcname, recursive=False)
+                        tf.add(fpath, arcname=f"src/{(rel_dir / fname).as_posix()}", recursive=False)
                     except OSError:
                         continue
         tmp.seek(0)
-        proc = subprocess.run([cli, "cp", "-", f"{container}:/src"], stdin=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=180, env=docker.env())
-    return proc.returncode == 0
+        proc = subprocess.run([cli, "cp", "-", f"{container}:/"], stdin=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=settings.security_copy_timeout_s, env=docker.env())
+    if proc.returncode == 0:
+        return None
+    return redact(proc.stderr.decode("utf-8", errors="replace").strip()[-300:]) or f"docker cp exit code {proc.returncode}"
 
 
 def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1) -> ScanRun:
@@ -266,10 +274,12 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
             wrk.mkdir(exist_ok=True)
             docker.run(["cp", str(wrk), f"{name}:/zap/wrk"], timeout=30)
         else:
-            if not _copy_source(ctx.product_root, name):
-                result.status, result.detail = "error", "The source couldn't be copied into the scanner."
+            problem = _copy_source(ctx.product_root, name)
+            if problem:
+                result.status, result.detail = "error", f"The source couldn't be copied into the scanner. {problem}"
                 return result
-        limit = min(remaining, 600 if scan.key != "zap" else web_minutes * 60 + 240)
+        remaining = max(1.0, deadline - time.monotonic())  # downloading and copying used some of it
+        limit = min(remaining, settings.security_scanner_timeout_s if scan.key != "zap" else web_minutes * 60 + 240)
         proc = run_process([docker.cli() or "docker", "start", "--attach", name], cwd=ctx.work_dir, log_path=log, timeout_s=limit, should_cancel=ctx.should_cancel, env=docker.env())
         result.log = log
         if proc.cancelled:

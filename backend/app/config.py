@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     api_port: int = 8000
     # Source security scan (Semgrep, Gitleaks, OSV, Trivy) in automatic runs. Needs Docker; first run downloads the scanners.
     auto_security_scan: bool = True
+    # Time limits in seconds: all scanners of one run together, any one scanner, and copying the source into it.
+    security_max_seconds: int = 2400
+    security_scanner_timeout_s: int = 1200
+    security_copy_timeout_s: int = 300
+    # Files the code scanner (Semgrep) skips: images, fonts and generated bundles hold no source code.
+    # The other scanners still receive them.
+    security_code_exclude: list[str] = ["*.svg", "*.eps", "*.ttf", "*.otf", "*.eot", "*.woff", "*.woff2", "*.min.js", "*.min.css", "*.map"]
 
     # Backstop time limit for any one check (each tool has its own, shorter limits too).
     check_timeout_minutes: int = 90

@@ -38,5 +38,6 @@ include = ["app*"]
 exclude = ["data*", "migrations*", "tests*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = ["network: needs internet access (GitHub)", "docker: needs a running Docker engine"]

@@ -10,6 +10,7 @@ Provides structured, authenticated, enterprise-grade endpoints for Page 1:
 """
 
 from datetime import UTC, datetime
+from importlib import metadata
 import logging
 from typing import Any, Literal
 
@@ -561,30 +562,37 @@ def get_command_center_overview(
 
     docker_available, docker_detail = docker.status()
 
-    # Clean version string helper
-    def _clean_ver(v: str) -> str:
-        tag = v.split(":")[-1]
-        return f"v{tag.lstrip('v')}"
+    # Versions are read from what really runs: the pinned scanner images, the packages installed for
+    # this backend, and the Docker engine. Nothing is typed in here.
+    def _image_ver(key: str) -> str:
+        return f"v{docker.SCANNER_IMAGES[key].rsplit(':', 1)[-1].lstrip('v')}"
+
+    packages: dict[str, str | None] = {}
+    for package in ("pytest", "schemathesis", "locust"):
+        try:
+            packages[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            packages[package] = None
 
     # The 13 canonical engineering tools preserved across all phases:
     TOOL_CATALOG = [
         # QA
-        {"name": "Playwright", "key": "playwright", "ver": "1.49.1", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "UI Journey Agent"]},
-        {"name": "Browser Use", "key": "browser-use", "ver": "0.1.3", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "UI Journey Agent"]},
-        {"name": "Pytest", "key": "pytest", "ver": "8.3.4", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "Testing Agent"]},
-        {"name": "Schemathesis", "key": "schemathesis", "ver": "3.38.6", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "API Action Agent"]},
-        {"name": "Locust", "key": "locust", "ver": "2.32.4", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "Testing Agent"]},
+        {"name": "Playwright", "key": "playwright", "ver": docker.PLAYWRIGHT_VERSION, "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "UI Journey Agent"]},
+        {"name": "Browser Use", "key": "browser-use", "ver": docker.BROWSER_USE_VERSION, "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "UI Journey Agent"]},
+        {"name": "Pytest", "key": "pytest", "ver": packages["pytest"] or "not installed", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "Testing Agent"]},
+        {"name": "Schemathesis", "key": "schemathesis", "ver": packages["schemathesis"] or "not installed", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "API Action Agent"]},
+        {"name": "Locust", "key": "locust", "ver": packages["locust"] or "not installed", "cat": "QA", "org": "AI Testing / QA", "agents": ["QA Lead", "Testing Agent"]},
         # Security
-        {"name": "Semgrep", "key": "semgrep", "ver": _clean_ver(docker.SCANNER_IMAGES.get("semgrep", "1.99.0")), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
-        {"name": "Gitleaks", "key": "gitleaks", "ver": _clean_ver(docker.SCANNER_IMAGES.get("gitleaks", "v8.21.2")), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
-        {"name": "OSV-Scanner", "key": "osv-scanner", "ver": _clean_ver(docker.SCANNER_IMAGES.get("osv-scanner", "v1.9.2")), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
-        {"name": "Trivy", "key": "trivy", "ver": _clean_ver(docker.SCANNER_IMAGES.get("trivy", "0.58.1")), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
-        {"name": "OWASP ZAP", "key": "zap", "ver": _clean_ver(docker.SCANNER_IMAGES.get("zap", "2.15.0")), "cat": "Security", "org": "AI Security", "agents": ["Security Lead"]},
+        {"name": "Semgrep", "key": "semgrep", "ver": _image_ver("semgrep"), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
+        {"name": "Gitleaks", "key": "gitleaks", "ver": _image_ver("gitleaks"), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
+        {"name": "OSV-Scanner", "key": "osv-scanner", "ver": _image_ver("osv-scanner"), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
+        {"name": "Trivy", "key": "trivy", "ver": _image_ver("trivy"), "cat": "Security", "org": "AI Security", "agents": ["Security Lead", "Policy Engine"]},
+        {"name": "OWASP ZAP", "key": "zap", "ver": _image_ver("zap"), "cat": "Security", "org": "AI Security", "agents": ["Security Lead"]},
         # DevOps
-        {"name": "Hadolint", "key": "hadolint", "ver": _clean_ver(docker.SCANNER_IMAGES.get("hadolint", "v2.12.0")), "cat": "DevOps", "org": "AI DevOps / Operations", "agents": ["DevOps Lead", "Upgrade Agent"]},
-        {"name": "Docker Sandbox", "key": "sandbox", "ver": "Engine 27+", "cat": "DevOps", "org": "AI DevOps / Operations", "agents": ["DevOps Lead", "Orchestrator"]},
+        {"name": "Hadolint", "key": "hadolint", "ver": _image_ver("hadolint"), "cat": "DevOps", "org": "AI DevOps / Operations", "agents": ["DevOps Lead"]},
+        {"name": "Docker Sandbox", "key": "sandbox", "ver": docker_detail.removeprefix("Docker ") if docker_available else "unavailable", "cat": "DevOps", "org": "AI DevOps / Operations", "agents": ["DevOps Lead", "Orchestrator"]},
         # Shared Infrastructure
-        {"name": "AI Intelligence Layer", "key": "ai-intelligence", "ver": "Phase 6 Hardened", "cat": "Shared Infrastructure", "org": "Shared Infrastructure", "agents": ["QA Lead", "Security Lead", "DevOps Lead", "Testing Agent"]},
+        {"name": "AI Intelligence Layer", "key": "ai-intelligence", "ver": ai_settings.status().get("model") or "not configured", "cat": "Shared Infrastructure", "org": "Shared Infrastructure", "agents": ["QA Lead", "Security Lead", "DevOps Lead", "Testing Agent"]},
     ]
 
     tools_list: list[EngineeringToolItem] = []
@@ -611,12 +619,12 @@ def get_command_center_overview(
             detail = "No executions recorded yet"
 
         # Availability
-        if t_key in ("semgrep", "gitleaks", "osv-scanner", "trivy", "zap", "hadolint", "sandbox"):
+        if t_key in ("playwright", "browser-use", "semgrep", "gitleaks", "osv-scanner", "trivy", "zap", "hadolint", "sandbox"):
             tool_avail = "operational" if docker_available else "unavailable"
         elif t_key == "ai-intelligence":
             tool_avail = "operational" if ai_healthy else "degraded" if has_ai_key else "available"
         else:
-            tool_avail = "operational"
+            tool_avail = "operational" if packages.get(t_key) else "unavailable"
 
         tools_list.append(
             EngineeringToolItem(

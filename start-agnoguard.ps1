@@ -37,27 +37,13 @@ $uvicornExe = Join-Path $backendDir ".venv\Scripts\uvicorn.exe"
 $backendEnv = Join-Path $backendDir ".env"
 if (-not (Test-Path $backendEnv)) { Copy-Item (Join-Path $backendDir ".env.example") $backendEnv }
 
-if (-not (Test-Path $uvicornExe)) {
-    Write-Host "Backend virtual environment not found. Creating backend\.venv..." -ForegroundColor Yellow
-    Push-Location $backendDir
-    try {
-        if (Get-Command uv -ErrorAction SilentlyContinue) {
-            uv sync --frozen
-        } else {
-            $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py -3.12" } else { "python" }
-            Invoke-Expression "$py -m venv .venv"
-            & (Join-Path $backendDir ".venv\Scripts\python.exe") -m pip install --upgrade pip
-            & (Join-Path $backendDir ".venv\Scripts\python.exe") -m pip install -e .
-        }
-    } finally {
-        Pop-Location
-    }
-}
+# Android testing tools: offer to download any that are missing. Optional, so a failure doesn't stop the start.
+# Runs before the backend so that it reads the saved paths.
+try { & (Join-Path $PSScriptRoot "setup-mobile-tools.ps1") } catch { Write-Warning "Android tool setup failed: $_" }
 
-if (-not (Test-Path $uvicornExe)) {
-    Write-Error "Backend virtual environment setup failed at $uvicornExe"
-    exit 1
-}
+# Packages: installed only when missing
+& (Join-Path $PSScriptRoot "setup-dependencies.ps1")
+if ($LASTEXITCODE -ne 0) { exit 1 }
 
 Write-Host "Starting Backend API (FastAPI) on port 8000..." -ForegroundColor Cyan
 $backendProc = Start-Process -FilePath $uvicornExe `
@@ -89,15 +75,6 @@ if ($backendReady) {
 # 4. Prepare and run Frontend
 $frontendDir = Join-Path $PSScriptRoot "frontend"
 Set-Location $frontendDir
-
-if (-not (Test-Path ".env")) {
-    Copy-Item ".env.example" ".env"
-}
-
-if (-not (Test-Path "node_modules")) {
-    Write-Host "Frontend dependencies not found. Running npm install..." -ForegroundColor Yellow
-    if (Test-Path "package-lock.json") { npm.cmd ci } else { npm.cmd install }
-}
 
 Write-Host "`nFrontend Web UI: http://localhost:5173" -ForegroundColor Green
 Write-Host "Press Ctrl+C at any time to stop both Frontend and Backend.`n" -ForegroundColor Gray
