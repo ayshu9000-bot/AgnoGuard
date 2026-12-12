@@ -16,11 +16,13 @@ MAX_BODY = 4 * 1024 * 1024
 async def chat_completions(request: Request) -> JSONResponse:
     auth = request.headers.get("authorization", "")
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
-    raw = await request.body()
     if not token.startswith("agr_"):
         return JSONResponse({"error": {"message": "Run token required"}}, status_code=401)
-    if len(raw) > MAX_BODY:
-        return JSONResponse({"error": {"message": "Request too large"}}, status_code=413)
+    raw = bytearray()
+    async for chunk in request.stream():  # stop reading at the limit instead of buffering it all
+        raw += chunk
+        if len(raw) > MAX_BODY:
+            return JSONResponse({"error": {"message": "Request too large"}}, status_code=413)
     try:
         body = json.loads(raw)
         if not isinstance(body, dict):

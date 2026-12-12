@@ -19,7 +19,7 @@ import httpx
 
 from .. import evidence
 from ..redact import redact
-from .base import ResultData, RunContext
+from .base import ResultData, RunContext, same_origin_only
 
 _SENSITIVE_ROUTE_RE = re.compile(r"/(admin|users|accounts|orders|billing|audit|settings|keys|tokens|exports)\b", re.I)
 _STACK_RE = re.compile(r"(Traceback \(most recent call last\)|at [A-Za-z0-9_.$]+\([^)]+:\d+:\d+\)|sql syntax|pg_query|sqlite3\.)", re.I)
@@ -49,8 +49,9 @@ def run_api_security(
     checked_routes = 0
 
     ctx.progress("API Security: Contract & auth checks")
-    with httpx.Client(timeout=timeout_s, follow_redirects=False) as anon_client, httpx.Client(
-        headers=ctx.headers, timeout=timeout_s, follow_redirects=False
+    hooks = same_origin_only(base)
+    with httpx.Client(timeout=timeout_s, follow_redirects=False, event_hooks=hooks) as anon_client, httpx.Client(
+        headers=ctx.headers, timeout=timeout_s, follow_redirects=False, event_hooks=hooks
     ) as auth_client:
         # 1. Unauthenticated access check on sensitive GET routes when auth headers exist
         if ctx.headers:

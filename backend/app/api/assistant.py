@@ -62,9 +62,8 @@ def _tail_backend_log(lines: int = 30, scope_ids: list[str] | None = None) -> st
             ln for ln in raw
             if any(tok in ln for tok in ("ERROR", "Exception", "Traceback", "404", "500", "503", "ValidationError", "failed", "blocked"))
         ]
-        if scope_ids:
-            scoped = [ln for ln in interesting if any(sid in ln for sid in scope_ids if sid)]
-            interesting = scoped
+        if scope_ids is not None:  # an empty scope means nothing, never everything
+            interesting = [ln for ln in interesting if any(sid in ln for sid in scope_ids if sid)]
         return redact("\n".join(interesting[-8:]), limit=1000)
     except OSError:
         return ""

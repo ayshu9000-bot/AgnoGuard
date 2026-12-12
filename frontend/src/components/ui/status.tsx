@@ -48,12 +48,12 @@ export function RunStatusBadge({ status, className }: { status: RunStatus; class
 const VERDICT_META: Record<Verdict, { label: string; className: string; description: string }> = {
   pass: {
     label: 'PASS',
-    className: 'border-success/40 bg-success text-white',
+    className: 'border-success/40 bg-success text-white dark:text-slate-950',
     description: 'All required evidence was collected and every policy rule was satisfied.',
   },
   fail: {
     label: 'FAIL',
-    className: 'border-danger/40 bg-danger text-white',
+    className: 'border-danger/40 bg-danger text-white dark:text-slate-950',
     description: 'At least one policy rule was violated.',
   },
   inconclusive: {

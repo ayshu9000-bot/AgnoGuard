@@ -62,7 +62,10 @@ export function getAntdTheme(mode: Theme): ThemeConfig {
       colorBgContainer: isDark ? '#111622' : '#FFFFFF',
       colorBgElevated: isDark ? '#151B2B' : '#FFFFFF',
       colorText: isDark ? '#E8EEF8' : '#131A29',
-      colorTextSecondary: isDark ? '#8F9BB3' : '#647087',
+      colorTextSecondary: isDark ? '#8F9BB3' : '#5B667A',
+      // WCAG AA: antd's own placeholder grey is too faint to read.
+      colorTextPlaceholder: isDark ? '#8F9BB3' : '#5B667A',
+      colorTextDescription: isDark ? '#8F9BB3' : '#5B667A',
       colorBorder: isDark ? '#20293D' : '#E2E8F0',
       colorBorderSecondary: isDark ? '#1A2233' : '#EDF2F7',
       boxShadowSecondary: isDark
@@ -93,6 +96,7 @@ export function getAntdTheme(mode: Theme): ThemeConfig {
         headerBg: 'transparent',
       },
       Table: {
+        colorTextDisabled: isDark ? '#8F9BB3' : '#5B667A', // the "nothing here" text
         cellPaddingBlock: 11,
         cellPaddingInline: 14,
         headerBg: isDark ? '#151B2A' : '#F8FAFC',
@@ -106,9 +110,13 @@ export function getAntdTheme(mode: Theme): ThemeConfig {
         itemHoverColor: isDark ? '#E8EEF8' : '#131A29',
       },
       Button: {
+        primaryColor: isDark ? '#0B111E' : '#FFFFFF', // white on the light-indigo dark button fails contrast
         fontWeight: 500,
         primaryShadow: isDark ? '0 0 18px -4px rgba(129, 140, 248, 0.45)' : '0 2px 6px rgba(79, 70, 229, 0.25)',
       },
+      // The avatar background borrows the placeholder colour; keep it dark behind white initials.
+      Avatar: { colorTextPlaceholder: isDark ? '#475569' : '#64748B' },
+      Breadcrumb: { itemColor: isDark ? '#8F9BB3' : '#5B667A', linkColor: isDark ? '#8F9BB3' : '#5B667A' },
       Tag: {
         borderRadiusSM: 9999,
       },

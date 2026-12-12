@@ -10,10 +10,12 @@ from typing import Any, Literal
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
-from .. import ai_client, ai_settings
+from .. import ai_client, ai_settings, audit, targets
+from ..db import get_db
 from ..security import User, current_user
 
 router = APIRouter(prefix="/workbench", tags=["workbench"])
@@ -33,6 +35,24 @@ def _validate_url(url: str) -> str:
     return clean
 
 
+def _authorize(db: Session, user: User, method: str, url: str, request: Request) -> str:
+    """Only registered targets, and every attempt is recorded (without query strings or bodies)."""
+    clean = _validate_url(url)
+    key = targets.origin(clean)
+    allowed = targets.registered_origins(db, user)
+    reason = None
+    if key is None or key not in allowed:
+        reason = "The Workbench only reaches running sandboxes, authorized live URLs and AGNOGUARD_WORKBENCH_ALLOWED_ORIGINS."
+    elif allowed[key] and method not in ("GET", "HEAD", "OPTIONS"):
+        reason = "Only read requests may be sent to a production target."
+    parsed = urlparse(clean)
+    shown = f"{parsed.scheme}://{parsed.hostname}:{key[2] if key else ''}{parsed.path}"[:300]
+    audit.record(db, user.id, "workbench.request", "url", None, {"method": method, "url": shown, "allowed": reason is None}, request)
+    if reason:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, reason)
+    return clean
+
+
 class RepeaterIn(BaseModel):
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] = "GET"
     url: str
@@ -42,8 +62,10 @@ class RepeaterIn(BaseModel):
 
 
 @router.post("/repeater")
-def run_repeater(body: RepeaterIn, _: User = Depends(current_user)) -> dict[str, Any]:
-    url = _validate_url(body.url)
+def run_repeater(body: RepeaterIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict[str, Any]:
+    url = _authorize(db, user, body.method, body.url, request)
+    if any(name.lower() in ("host", "x-forwarded-host") for name in body.headers):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The Host header can't be overridden.")
     t0 = time.monotonic()
     try:
         with httpx.Client(timeout=body.timeout_seconds, follow_redirects=False) as client:
@@ -121,8 +143,8 @@ _SEC_HEADERS = (
 
 
 @router.post("/headers-audit")
-def audit_headers(body: UrlIn, _: User = Depends(current_user)) -> dict[str, Any]:
-    url = _validate_url(body.url)
+def audit_headers(body: UrlIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict[str, Any]:
+    url = _authorize(db, user, "GET", body.url, request)
     try:
         with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             resp = client.get(url, headers={"Origin": "https://evil.example"})
@@ -148,12 +170,12 @@ def audit_headers(body: UrlIn, _: User = Depends(current_user)) -> dict[str, Any
 
 
 @router.post("/discover")
-def discover_surface(body: UrlIn, _: User = Depends(current_user)) -> dict[str, Any]:
-    url = _validate_url(body.url)
+def discover_surface(body: UrlIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict[str, Any]:
+    url = _authorize(db, user, "GET", body.url, request)
     parsed = urlparse(url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
     try:
-        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             resp = client.get(url)
     except httpx.HTTPError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Request failed: {exc}") from exc

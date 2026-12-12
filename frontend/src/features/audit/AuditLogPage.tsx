@@ -3,6 +3,7 @@ import { Alert, Button, Card, Empty, Space, Tag, Tooltip } from 'antd';
 import { Download, RefreshCw } from 'lucide-react';
 import { describeError } from '@/api/errors';
 import { useAuditExport, useAuditPage } from '@/api/queries';
+import { VerifyAuditButton } from './VerifyAuditButton';
 import { DataTable, SearchFilterBar } from '@/components/antd/medium';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { formatDateTime, formatRelative } from '@/lib/utils';
@@ -116,6 +117,7 @@ export function AuditLogPage() {
               <Button icon={<RefreshCw className={`h-3.5 w-3.5 ${audit.isFetching ? 'animate-spin' : ''}`} />} onClick={() => void audit.refetch()}>
                 Refresh
               </Button>
+              <VerifyAuditButton />
               <Button icon={<Download className="h-3.5 w-3.5" />} loading={exportCsv.isPending} onClick={() => exportCsv.mutate(filters)}>
                 Export CSV
               </Button>

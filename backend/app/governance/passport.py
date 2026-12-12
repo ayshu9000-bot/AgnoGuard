@@ -84,6 +84,7 @@ class ReleasePassport(BaseModel):
     checks: list[PassportCheckItem] = Field(default_factory=list)
     findings: list[PassportFindingItem] = Field(default_factory=list)
     approvals: list[PassportApprovalItem] = Field(default_factory=list)
+    exceptions: list[dict[str, str]] = Field(default_factory=list)
     signature: str = Field(..., description="HMAC-SHA256 signature certifying provenance and tamper-evidence")
 
 
@@ -290,6 +291,7 @@ def generate_release_passport(
         "checks": [c.model_dump() for c in checks],
         "findings": [f.model_dump() for f in findings],
         "approvals": [a.model_dump() for a in approvals],
+        "exceptions": (state.get("metadata") or {}).get("exceptions") or [],
     }
 
     sig = sign_passport_payload(unsigned_payload)

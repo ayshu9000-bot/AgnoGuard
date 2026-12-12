@@ -21,7 +21,7 @@ from ..agent_platform.runtime import AgentRuntime
 from ..agent_platform.tools.registry import ToolRegistry
 from ..config import settings
 from ..db import get_db
-from ..models import AgentConfig, AgentRun, AgentToolCall, AgentVersion, AuditLog, CustomAgent, ProductSetting, utcnow
+from ..models import AgentConfig, AgentRun, AgentToolCall, AgentVersion, AuditLog, CustomAgent, Product, ProductSetting, utcnow
 from ..security import User, current_user, require_admin
 from ..testing.redact import redact
 
@@ -506,7 +506,7 @@ def run_custom_agent_playground(
     agent_id: str,
     body: PlaygroundRunIn,
     db: Session = Depends(get_db),
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     """Execute a real test run through AgentRuntime and return response, tool calls, and evidence."""
@@ -523,6 +523,8 @@ def run_custom_agent_playground(
         if cfg:
             cfg.enabled = True
 
+    if body.product_id and db.get(Product, body.product_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
     run = AgentRun(
         agent_id=row.id,
         product_id=body.product_id,
@@ -576,7 +578,7 @@ def list_audit_logs(
     target_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
-    _: User = Depends(current_user),
+    _: User = Depends(require_admin),
 ) -> dict[str, Any]:
     stmt = select(AuditLog)
     if action:

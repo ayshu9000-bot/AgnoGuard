@@ -42,6 +42,11 @@ _log = logging.getLogger("agnoguard.security")
 _SCANNER_MEMORY = {"gitleaks": "512m", "osv-scanner": "1g", "semgrep": "1536m", "trivy": "1536m", "zap": "2560m"}
 
 
+_SHIPPABLE_DIRS = {"vendor", "bin", "env", "target", "dist", "build"}
+# Left out of the copy that is scanned: a repository must not be able to hide its own findings.
+_SUPPRESSION_FILES = {".gitleaks.toml", ".gitleaksignore", "osv-scanner.toml", ".trivyignore", ".trivyignore.yaml", "trivy.yaml", ".semgrepignore"}
+
+
 class SecurityOptions(BaseModel):
     code: bool = True  # Semgrep
     secrets: bool = True  # Gitleaks
@@ -209,7 +214,8 @@ def _start_egress(ctx: RunContext, scan: Scan, scanner_name: str) -> str | None:
 
 def _copy_source(src: Path, container: str) -> bool:
     """Stream `src` into `container:/src` as a tar archive via a temp file, skipping heavy dirs to save RAM."""
-    skip = set(settings.exclude_dirs) | {".gradle", "Pods", "DerivedData"}
+    # Folders that can end up in the built image are scanned, whatever they are called.
+    skip = (set(settings.exclude_dirs) - _SHIPPABLE_DIRS) | {".gradle", "Pods", "DerivedData"}
     cli = docker.cli() or "docker"
     with tempfile.TemporaryFile() as tmp:
         with tarfile.open(fileobj=tmp, mode="w") as tf:
@@ -218,7 +224,7 @@ def _copy_source(src: Path, container: str) -> bool:
                 rel_dir = Path(dirpath).relative_to(src)
                 for fname in filenames:
                     fpath = Path(dirpath) / fname
-                    if fpath.is_symlink() or not fpath.is_file():
+                    if fname in _SUPPRESSION_FILES or fpath.is_symlink() or not fpath.is_file():
                         continue
                     arcname = (rel_dir / fname).as_posix() if rel_dir != Path(".") else fname
                     try:
@@ -276,6 +282,8 @@ def _run_scan(ctx: RunContext, scan: Scan, deadline: float, web_minutes: int = 1
             result.status = "cancelled"
         elif proc.timed_out:
             result.status, result.detail = "error", "The scan took too long and was stopped."
+        elif proc.out_of_memory:
+            result.status, result.detail = "error", "The scan used too much memory and was stopped."
         else:
             if scan.report == "-":  # the tool prints its report on stdout, which is the log
                 got = SimpleNamespace(returncode=0)

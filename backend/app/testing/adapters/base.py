@@ -9,6 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import httpx
+
+from ...config import settings
+from ...targets import origin
+from .. import resources
+
 ResultStatus = Literal["passed", "failed", "error", "blocked", "unsupported", "inconclusive", "skipped"]
 OutcomeStatus = Literal["completed", "error", "blocked", "cancelled", "needs-input"]
 
@@ -116,6 +122,7 @@ class ProcessResult:
     timed_out: bool
     cancelled: bool
     seconds: float
+    out_of_memory: bool = False
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -134,23 +141,47 @@ def run_process(
     timeout_s: float,
     should_cancel: Callable[[], bool],
     env: dict[str, str] | None = None,
+    memory_limit_mb: int | None = None,
 ) -> ProcessResult:
-    """Run a fixed argument list (no shell). Stops on timeout or cancellation."""
+    """Run a fixed argument list (no shell). Stops on timeout, cancellation, or when the tool and the
+    processes it started use more memory than the limit (default: AGNOGUARD_TOOL_MEMORY_MB)."""
+    limit = settings.tool_memory_mb if memory_limit_mb is None else memory_limit_mb
     start = time.monotonic()
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     with open(log_path, "wb") as log:
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env or tool_env(), creationflags=flags)
-        timed_out = cancelled = False
+        timed_out = cancelled = out_of_memory = False
         last_check = 0.0
-        while proc.poll() is None:
-            now = time.monotonic()
-            if now - start > timeout_s:
-                timed_out = True
-            elif now - last_check > 1.0:
-                last_check = now
-                cancelled = should_cancel()
-            if timed_out or cancelled:
-                kill_tree(proc)
-                break
-            time.sleep(0.2)
-    return ProcessResult(proc.returncode if not (timed_out or cancelled) else None, timed_out, cancelled, time.monotonic() - start)
+        try:
+            while proc.poll() is None:
+                now = time.monotonic()
+                if now - start > timeout_s:
+                    timed_out = True
+                elif now - last_check > 1.0:
+                    last_check = now
+                    cancelled = should_cancel()
+                    used = resources.tree_mb(proc.pid) if limit else None
+                    if used is not None and used > limit:
+                        out_of_memory = True
+                        log.write(f"\nStopped by AgnoGuard: the tool used {used:.0f} MB, more than the {limit} MB limit.\n".encode())
+                if timed_out or cancelled or out_of_memory:
+                    kill_tree(proc)
+                    break
+                time.sleep(0.2)
+        except BaseException:  # a failing should_cancel() or memory check must not leave the tool running
+            kill_tree(proc)
+            raise
+    stopped = timed_out or cancelled or out_of_memory
+    return ProcessResult(proc.returncode if not stopped else None, timed_out, cancelled, time.monotonic() - start, out_of_memory)
+
+
+def same_origin_only(base: str) -> dict[str, list[Callable]]:
+    """httpx event hooks that refuse any request leaving the target. Paths come from the tested
+    app's own spec and pages, so they could name another host (and would carry its test login)."""
+    allowed = origin(base)
+
+    def check(request: httpx.Request) -> None:
+        if allowed is None or origin(str(request.url)) != allowed:
+            raise httpx.RequestError("Refused: the address is outside the test target.", request=request)
+
+    return {"request": [check]}

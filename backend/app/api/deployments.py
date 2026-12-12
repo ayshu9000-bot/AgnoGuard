@@ -110,6 +110,7 @@ def approve_deployment(
     user: User = Depends(current_user),
 ) -> DeploymentApprovalRecord:
     """Submits authenticated human approval or rejection for a deployment plan."""
+    get_owned(db, payload.plan.product_id, user)
     try:
         approval = execution_service.create_approval_record(
             request=payload.req,

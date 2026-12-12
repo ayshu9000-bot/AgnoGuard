@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..config import BACKEND_DIR
 from ..db import SessionLocal, get_db
 from ..models import AuditLog, AgentWorkflowRun, ExecutionEvent, TestRun
-from ..security import User, current_user
+from ..security import User, require_admin
 from ..testing.redact import redact
 
 router = APIRouter(prefix="/system", tags=["system-logs"])
@@ -193,7 +193,7 @@ def stream_system_logs(after_audit_id: int = 0) -> Iterator[str]:
 def system_events_stream(
     after: int = Query(default=0, ge=0, description="Audit log ID to start from (for reconnect)"),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-    _user: User = Depends(current_user),
+    _user: User = Depends(require_admin),
 ) -> StreamingResponse:
     """SSE stream of all backend system events: audit, execution, test runs, workflows."""
     start_after = int(last_event_id or after or 0)
@@ -212,7 +212,7 @@ def system_events_stream(
 def system_events_recent(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-    _user: User = Depends(current_user),
+    _user: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """REST snapshot of the most recent system events (no streaming)."""
     audits = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
@@ -275,7 +275,7 @@ def system_events_recent(
 def get_process_logs(
     target: str = Query("backend", pattern="^(backend|frontend)$"),
     lines: int = Query(120, ge=10, le=500),
-    _: User = Depends(current_user),
+    _: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Return separate tail logs for backend/backend.log or frontend/frontend.log."""
     path = (BACKEND_DIR / "backend.log") if target == "backend" else (BACKEND_DIR.parent / "frontend" / "frontend.log")

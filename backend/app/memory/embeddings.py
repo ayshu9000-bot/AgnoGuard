@@ -48,7 +48,7 @@ def generate_deterministic_embedding(text: str, dim: int = EMBEDDING_DIM) -> lis
     for idx, token in enumerate(tokens):
         # 3 independent hash projections per token
         h1 = int(hashlib.sha256(token.encode("utf-8")).hexdigest(), 16)
-        h2 = int(hashlib.md5(token.encode("utf-8")).hexdigest(), 16)
+        h2 = int(hashlib.md5(token.encode("utf-8"), usedforsecurity=False).hexdigest(), 16)
         
         pos1 = h1 % dim
         pos2 = (h1 >> 8) % dim

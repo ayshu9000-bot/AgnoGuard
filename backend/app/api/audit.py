@@ -132,6 +132,12 @@ def _cell(value: Any) -> str:
     return "'" + text if text.startswith(_CSV_FORMULA_START) else text  # a spreadsheet must not run an entry as a formula
 
 
+@router.get("/audit/verify")
+def verify_audit(db: Session = Depends(get_db), _: User = Depends(require_admin)) -> dict[str, Any]:
+    """Checks that no entry was changed, removed or reordered since it was written."""
+    return audit.verify(db)
+
+
 @router.get("/audit/export")
 def export_audit(
     request: Request,

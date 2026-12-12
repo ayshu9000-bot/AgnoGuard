@@ -82,9 +82,10 @@ def check_password_rules(password: str) -> str | None:
 
 # ── Failed sign-in limit ─────────────────────────────────────────────────────
 class LoginThrottle:
-    """5 wrong passwords for one email (or 20 from one address) in 15 minutes → wait 15 minutes."""
+    """In 15 minutes: 5 wrong passwords for one email from one address, 20 from one address, or
+    50 for one email from anywhere → wait. So one address can't lock a person out for everyone."""
 
-    WINDOW_S, PER_EMAIL, PER_IP = 15 * 60, 5, 20
+    WINDOW_S, PER_PAIR, PER_IP, PER_EMAIL = 15 * 60, 5, 20, 50
 
     def __init__(self) -> None:
         self._fails: dict[str, list[float]] = {}
@@ -98,7 +99,7 @@ class LoginThrottle:
     def wait_minutes(self, email: str, ip: str) -> int:
         now = time.monotonic()
         with self._lock:
-            for key, limit in ((f"e:{email}", self.PER_EMAIL), (f"i:{ip}", self.PER_IP)):
+            for key, limit in ((f"p:{email}|{ip}", self.PER_PAIR), (f"i:{ip}", self.PER_IP), (f"e:{email}", self.PER_EMAIL)):
                 times = self._recent(key, now)
                 if len(times) >= limit:
                     return max(1, int((self.WINDOW_S - (now - times[0])) // 60) + 1)
@@ -107,12 +108,13 @@ class LoginThrottle:
     def failed(self, email: str, ip: str) -> None:
         now = time.monotonic()
         with self._lock:
-            for key in (f"e:{email}", f"i:{ip}"):
+            for key in (f"p:{email}|{ip}", f"e:{email}", f"i:{ip}"):
                 self._recent(key, now).append(now)
 
     def succeeded(self, email: str) -> None:
         with self._lock:
-            self._fails.pop(f"e:{email}", None)
+            for key in [k for k in self._fails if k == f"e:{email}" or k.startswith(f"p:{email}|")]:
+                del self._fails[key]
 
     def reset(self) -> None:
         with self._lock:
@@ -151,9 +153,11 @@ def end_session(db: Session, token: str | None) -> None:
 
 
 def end_all_sessions(db: Session, user_id: str) -> None:
-    from .models import UserSession
+    """Sign out everywhere and revoke the user's CI tokens."""
+    from .models import ApiToken, UserSession
 
     db.query(UserSession).filter(UserSession.user_id == user_id).delete()
+    db.query(ApiToken).filter(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None)).update({"revoked_at": datetime.now(UTC)})
     db.commit()
 
 
@@ -194,10 +198,14 @@ def to_identity(row) -> User:
 
 def signed_in_user(request: Request, db: Session = Depends(get_db)) -> User:
     """Any signed-in user, whatever the request method (sign out, own password)."""
+    from . import access  # late import: access depends on the models
+
     row = session_user(db, request.cookies.get(COOKIE))
     if row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.")
-    return to_identity(row)
+    user = to_identity(row)
+    access.restrict(db, user)  # the same session the route uses
+    return user
 
 
 def current_user(request: Request, user: User = Depends(signed_in_user)) -> User:

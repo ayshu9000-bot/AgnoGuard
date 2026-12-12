@@ -12,11 +12,13 @@ dependencies = [
   "python-multipart>=0.0.18",
   "httpx>=0.28",
   "cryptography>=44",
+  "pyjwt[crypto]>=2.10",
   "anthropic>=0.40",
   "pyyaml>=6.0.2",
   # Testing tools — exact pins; upgrade deliberately.
   "schemathesis==4.33.4",
   "locust==2.47.0",
+  "psutil>=6.0",
   "psycopg[binary]==3.3.9",
   "alembic==1.20.1",
   "langgraph==1.2.22",
@@ -28,7 +30,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.3"]
+dev = ["pytest>=8.3", "pytest-cov>=6", "ruff>=0.9", "bandit>=1.8", "pip-audit>=2.8"]
 
 [tool.uv]
 package = false
@@ -40,3 +42,11 @@ exclude = ["data*", "migrations*", "tests*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["network: needs internet access (GitHub)", "docker: needs a running Docker engine"]
+
+# Rules that catch real faults and that the code passes today. Tighten, never loosen.
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82", "F601", "F602", "F811", "B006", "B015", "B018", "B039", "S102", "S307", "S506", "S501", "S602", "S605"]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]

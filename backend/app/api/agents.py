@@ -3,7 +3,7 @@
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from ..agent_platform.agents.red_team import RedTeamAgent
 from ..agent_platform.agents.security_lead import SecurityLeadAgent
 from ..agent_platform.agents.testing_agent import TestingAgent
 from ..agent_platform.agents.threat_modelling import ThreatModellingAgent
+from .. import ai_settings
 from ..agent_platform import versions as agent_versions
 from ..agent_platform.config import effective
 from ..agent_platform.registry import AgentRegistry
@@ -27,7 +28,7 @@ from .. import agents as legacy_agents, audit, product_settings
 from ..config import settings
 from ..db import get_db
 from ..jobs import enqueue
-from ..models import AgentConfig, AgentEvalMetric, AgentRun, AgentToolCall, AgentVersion, AgentWorkflowRun, CustomAgent, Job, Product, TestPlan, TestRun, utcnow
+from ..models import AgentConfig, AgentEvalMetric, AgentRun, AgentToolCall, AgentVersion, AgentWorkflowRun, Assessment, CustomAgent, Job, Product, TestPlan, TestRun, utcnow
 from ..testing.redact import redact
 from ..security import User, current_user, require_admin
 
@@ -51,6 +52,14 @@ class AgentConfigUpdate(BaseModel):
 
     enabled: bool = True
     provider_override: str | None = Field(None, max_length=60)
+
+    @field_validator("provider_override")
+    @classmethod
+    def _known_provider(cls, value: str | None) -> str | None:
+        name = (value or "").strip().lower()
+        if name and not name.startswith("gemini") and name not in {p["id"] for p in ai_settings.PROVIDERS}:
+            raise ValueError("Unknown AI provider.")
+        return value
     model_override: str | None = Field(None, max_length=150)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     max_tokens: int = Field(2048, ge=256, le=8192)
@@ -324,6 +333,10 @@ def trigger_agent_run(
 
     if req.product_id and db.get(Product, req.product_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
+    if req.assessment_id:
+        assessment = db.get(Assessment, req.assessment_id)
+        if assessment is None or assessment.product_id != req.product_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Assessment not found for this product.")
     if not effective(db, agent_id, req.product_id).enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Agent '{agent_id}' is disabled in its configuration.")
 

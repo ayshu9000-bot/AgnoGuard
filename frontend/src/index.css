@@ -17,7 +17,7 @@
     --primary-foreground: 0 0% 100%;
     --accent: 192 91% 38%;
     --accent-foreground: 0 0% 100%;
-    --success: 160 84% 34%;
+    --success: 160 84% 25%;
     --warning: 32 95% 44%;
     --danger: 347 77% 50%;
     --info: 217 91% 55%;
@@ -35,7 +35,7 @@
     --border: 222 26% 17%;
     --input: 222 24% 23%;
     --ring: 234 89% 74%;
-    --primary: 239 84% 68%;
+    --primary: 239 84% 70%;
     --primary-foreground: 222 47% 8%;
     --accent: 188 94% 53%;
     --accent-foreground: 222 47% 8%;

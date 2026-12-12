@@ -12,6 +12,8 @@ import time
 import zipfile
 from pathlib import Path
 
+import yaml
+
 from ... import ai_client, ai_settings
 from ...config import settings
 from .. import evidence, needs_input
@@ -128,7 +130,9 @@ def generate_flow(ctx: RunContext, app_id: str | None) -> tuple[str | None, str 
         text = "\n".join(line for line in text.splitlines() if not line.strip().startswith("```")).strip()
     if "launchApp" not in text or "---" not in text:
         return None, "AI reply did not contain a valid Maestro flow."
-    steps = text.split("---", 1)[1].strip()
+    steps = _safe_steps(text.split("---", 1)[1])
+    if steps is None:
+        return None, "The AI flow used a step that is not allowed, so it was not run."
     return f"appId: {app_id}\n---\n{steps}\n", None
 
 
@@ -138,6 +142,35 @@ _GRADLE_ID = re.compile(r"applicationId\s*=?\s*[\"']([A-Za-z0-9_.]+)[\"']")
 _USER_TEXT = "(?i).*(e-?mail|user ?name|login|phone).*"
 _PASS_TEXT = "(?i).*password.*"
 _SUBMIT_TEXT = "(?i)(log ?in|sign ?in|continue|submit)"
+
+
+_PACKAGE = re.compile(r"[A-Za-z0-9_.]+")
+_PLAIN_STEPS = {"launchApp", "back", "scroll", "hideKeyboard", "waitForAnimationToEnd"}
+_TEXT_STEPS = {"tapOn", "assertVisible", "assertNotVisible"}
+
+
+def _safe_steps(text: str) -> str | None:
+    """The steps of an AI-written flow, rewritten from an allow-list; None if any step is not on it.
+
+    Maestro can run scripts and evaluates ${...}, so nothing the model wrote is passed on as written."""
+    try:
+        steps = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(steps, list) or not steps:
+        return None
+    lines = []
+    for step in steps:
+        if isinstance(step, str) and step in _PLAIN_STEPS:
+            lines.append(f"- {step}")
+            continue
+        if not isinstance(step, dict) or len(step) != 1:
+            return None
+        ((name, value),) = step.items()
+        if name not in _TEXT_STEPS or not isinstance(value, str) or "${" in value:
+            return None
+        lines.append(f"- {name}: {json.dumps(value)}")
+    return "\n".join(lines)
 
 
 def _app_id(root: Path, flows: list[Path]) -> str | None:
@@ -163,9 +196,17 @@ def _app_id(root: Path, flows: list[Path]) -> str | None:
             el = parse_manifest(data)
         except ManifestError:
             continue
-        if el is not None and el.attrs.get("package"):
+        # It is written into a flow file, so only a real package name is accepted.
+        if el is not None and _PACKAGE.fullmatch(el.attrs.get("package") or ""):
             return el.attrs["package"]
     return None
+
+
+def _plain(value: str) -> str:
+    """Text that goes into a Maestro flow. Maestro evaluates ${...} as code, so it is never let through."""
+    if "${" in value:
+        raise ValueError("A ${ ... } expression can't be used in the test login settings.")
+    return value
 
 
 def _selector(value: str | None, fallback_text: str) -> str:
@@ -178,6 +219,8 @@ def _selector(value: str | None, fallback_text: str) -> str:
 def login_flow(app_id: str, login: dict[str, str]) -> str:
     """A Maestro flow that signs in. The username and password come from MAESTRO_AG_* environment
     variables, so they are never written to a file or put on a command line."""
+    for key in ("username_field", "password_field", "submit_button", "success_text"):
+        _plain(login.get(key) or "")
     lines = [
         f"appId: {app_id}",
         "---",
@@ -223,6 +266,7 @@ def _boot_ephemeral_emulator(
         emulator_path,
         "-avd", avd_name,
         *([] if settings.mobile_show_emulator else ["-no-window"]),
+        "-memory", str(settings.mobile_emulator_memory_mb),
         "-no-audio",
         "-no-snapshot",
         "-wipe-data",
@@ -265,13 +309,20 @@ def _boot_ephemeral_emulator(
     return None, None
 
 
-def _isolate_network(adb_path: str, serial: str, env: dict[str, str], log_lines: list[str]) -> None:
-    """Disable Wi-Fi and cellular data inside the emulator so untrusted apps cannot leak data."""
+def _isolate_network(adb_path: str, serial: str, env: dict[str, str], log_lines: list[str]) -> str | None:
+    """Disable Wi-Fi and cellular data on the device so untrusted apps cannot leak data.
+    Returns why it could not, or None. The app is not run when the network could not be turned off."""
     if settings.mobile_sandbox_internet:
-        return
+        return None
     for cmd in (["shell", "svc", "wifi", "disable"], ["shell", "svc", "data", "disable"]):
-        subprocess.run([adb_path, "-s", serial, *cmd], capture_output=True, timeout=10, env=env)
-    log_lines.append("[sandbox] Network isolated: Wi-Fi and mobile data disabled inside emulator.")
+        try:
+            done = subprocess.run([adb_path, "-s", serial, *cmd], capture_output=True, timeout=10, env=env)
+        except (OSError, subprocess.TimeoutExpired):
+            return f"The device did not answer when the network was turned off ({' '.join(cmd[1:])})."
+        if done.returncode != 0:
+            return f"The network could not be turned off on the device ({' '.join(cmd[1:])} failed)."
+    log_lines.append("[sandbox] Network isolated: Wi-Fi and mobile data disabled on the device.")
+    return None
 
 
 def _screen_question(ctx: RunContext, adb_path: str, serial: str, env: dict[str, str], package: str, continuing: bool, log_lines: list[str], artifacts: list[dict]) -> dict | None:
@@ -354,17 +405,18 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         art = evidence.store_text(ctx.run_id, "maestro.log", "\n".join(log_lines), "log", "Maestro Mobile UI Log", secrets=ctx.secrets)
         return outcome("blocked", why[:480], artifacts=[art] if art else [], results=[ResultData(name=c.name, status="blocked", description=f"{c.detail}. {c.fix}") for c in problems])
 
-    flows = _find_maestro_flows(ctx.product_root)
-    if not flows:
-        log_lines.append("[maestro] No .maestro/*.yaml flows found; requesting AI-generated smoke flow...")
-        yaml_text, err = generate_flow(ctx, android_package(ctx.product_root))
-        if yaml_text:
-            generated = ctx.work_dir / "ai_smoke_flow.yaml"
-            generated.write_text(yaml_text, encoding="utf-8")
-            flows = [generated]
-            log_lines.append("[maestro] AI generated starter Maestro smoke flow.")
-        else:
-            log_lines.append(f"[maestro] {err}")
+    # The app's own flows are never run: a flow can run scripts, and its file name reaches the
+    # command line, both on this computer. They are reported as blocked.
+    repo_flows = _find_maestro_flows(ctx.product_root)
+    flows: list[Path] = []
+    yaml_text, err = generate_flow(ctx, android_package(ctx.product_root))
+    if yaml_text:
+        generated = ctx.work_dir / "ai_smoke_flow.yaml"
+        generated.write_text(yaml_text, encoding="utf-8")
+        flows = [generated]
+        log_lines.append("[maestro] AI generated starter Maestro smoke flow.")
+    else:
+        log_lines.append(f"[maestro] {err}")
 
     devices = _connected_adb_devices(adb_path, env)
     started_proc: subprocess.Popen[bytes] | None = None
@@ -387,7 +439,9 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
     # Continuing after an answer: the app is still on the screen that asked, so nothing is reinstalled.
     continuing = ctx.resuming and bool(ctx.input_values) and not started_proc
     try:
-        _isolate_network(adb_path, serial, env, log_lines)
+        if why := _isolate_network(adb_path, serial, env, log_lines):
+            log_lines.append(f"[sandbox] {why}")
+            return outcome("blocked", why, results=[ResultData(name="Network isolation", status="blocked", description=why + " The app was not run, because it could send data out.")])
 
         ws_parent = ctx.product_root.parent
         apk_path = ws_parent / "artifact.apk"
@@ -405,6 +459,10 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
         # The saved test login is scripted only when its fields were named; otherwise the screen is read and asked about.
         scripted = bool(ctx.login and ctx.login.get("username_field") and ctx.login.get("password_field"))
         package = _app_id(ctx.product_root, flows)
+        if repo_flows:
+            why = f"Not run: {len(repo_flows)} flow(s) in .maestro. A repository's flows can run commands on this computer."
+            log_lines.append(f"[maestro] {why}")
+            results.append(ResultData(name="Repository Maestro flows", status="blocked", description=why))
         if not scripted and not ctx.skip_walls and package:
             from .mobile_signin import ScreenUnreadable  # noqa: PLC0415
 
@@ -424,13 +482,19 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
             else:
                 ctx.progress("Maestro: signing in with the test login")
                 flow_path = ctx.work_dir / "agnoguard-login.yaml"
-                flow_path.write_text(login_flow(app_id, ctx.login), encoding="utf-8")
-                login_env = {**env, "MAESTRO_AG_USERNAME": ctx.login["username"], "MAESTRO_AG_PASSWORD": ctx.login["password"]}
-                proc = run_process([maestro_bin, "test", str(flow_path)], cwd=ctx.product_root, log_path=maestro_log, timeout_s=settings.mobile_flow_timeout_s, should_cancel=ctx.should_cancel, env=login_env)
-                output = maestro_log.read_text(encoding="utf-8", errors="replace") if maestro_log.is_file() else ""
-                log_lines.append(f"\n--- sign in (exit={proc.exit_code}) ---\n{output[-4000:]}")
-                if proc.exit_code != 0 or proc.timed_out:
-                    login_failed = "The sign-in flow did not finish: a field or button was not found, or the app refused the account. See the Maestro log."
+                flow_text = None
+                try:
+                    flow_text = login_flow(app_id, ctx.login)
+                except ValueError as exc:
+                    login_failed = str(exc)
+                if flow_text is not None:
+                    flow_path.write_text(flow_text, encoding="utf-8")
+                    login_env = {**env, "MAESTRO_AG_USERNAME": ctx.login["username"], "MAESTRO_AG_PASSWORD": ctx.login["password"]}
+                    proc = run_process([maestro_bin, "test", str(flow_path)], cwd=ctx.work_dir, log_path=maestro_log, timeout_s=settings.mobile_flow_timeout_s, should_cancel=ctx.should_cancel, env=login_env)
+                    output = maestro_log.read_text(encoding="utf-8", errors="replace") if maestro_log.is_file() else ""
+                    log_lines.append(f"\n--- sign in (exit={proc.exit_code}) ---\n{output[-4000:]}")
+                    if proc.exit_code != 0 or proc.timed_out:
+                        login_failed = "The sign-in flow did not finish: a field or button was not found, or the app refused the account. See the Maestro log."
             if login_failed:
                 results.append(ResultData(name="Login", status="blocked", severity="high", code="MOBILE-LOGIN", expected="Signed in with the product's test login", actual=login_failed, description="Login failed, so the flows after it were not run."))
             else:
@@ -444,7 +508,7 @@ def run_mobile_ui(ctx: RunContext) -> AdapterOutcome:
             ctx.progress(f"Maestro: {flow.name}")
             proc = run_process(
                 [maestro_bin, "test", str(flow)],
-                cwd=ctx.product_root,
+                cwd=ctx.work_dir,
                 log_path=maestro_log,
                 timeout_s=settings.mobile_flow_timeout_s,
                 should_cancel=ctx.should_cancel,

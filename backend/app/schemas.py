@@ -34,6 +34,7 @@ Role = Literal["admin", "tester", "viewer"]
 class AuthStatusOut(Camel):
     setup_needed: bool  # no users yet: the first person creates the admin account
     user: CurrentUserOut | None
+    sso_enabled: bool = False
 
 
 class LoginIn(Camel):
@@ -89,6 +90,25 @@ class TargetOut(Camel):
     url: str
     environment: Environment
     authorized_at: datetime
+
+
+class PendingTargetOut(Camel):
+    url: str
+    environment: Environment
+
+
+class TargetApprovalIn(Camel):
+    url: str = Field(max_length=500)
+
+
+class ProductAccessIn(Camel):
+    restricted: bool
+    member_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class ProductAccessOut(Camel):
+    restricted: bool
+    member_ids: list[str]
 
 
 class CapabilityOut(Camel):
@@ -278,6 +298,8 @@ class SandboxOut(Camel):
 
 class ProductOut(Camel):
     id: str
+    pending_target: PendingTargetOut | None = None
+    restricted: bool = False
     name: str
     product_type: str
     environment: Environment

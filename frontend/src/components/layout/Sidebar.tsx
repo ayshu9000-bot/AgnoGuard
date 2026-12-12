@@ -29,7 +29,7 @@ export function Sidebar({ collapsed, canToggle, onToggle }: SidebarProps) {
     key: group.id,
     type: 'group',
     label: collapsed ? undefined : (
-      <span className="px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80">
+      <span className="px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
         {group.label}
       </span>
     ),

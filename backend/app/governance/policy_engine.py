@@ -45,7 +45,7 @@ PRESET_PROFILES: dict[PolicyProfileName, ReleasePolicyProfile] = {
         name="standard",
         min_composite_score=75.0,
         max_critical_findings=0,
-        max_high_findings=1,  # Allows at most 1 high finding if compensated by high composite score
+        max_high_findings=0,  # A high finding needs a fix or an approved exception
         allow_failed_checks=False,
         require_sandbox_healthy=True,
         require_evidence_audit_pass=True,
@@ -107,6 +107,18 @@ def evaluate_release_policy(
     # Compute deterministic scores
     risk_score = compute_release_risk_score(state)
 
+    # Approved risk exceptions, supplied by the server. Results stay as they are; the policy looks past them.
+    excepted_findings = set((state.get("metadata") or {}).get("excepted_findings") or [])
+    excepted_checks = set((state.get("metadata") or {}).get("excepted_checks") or [])
+    open_findings = [f for f in state.get("findings", []) if _value(f, "finding_id") not in excepted_findings]
+    gate_score = risk_score
+    if excepted_findings:
+        accepted = {
+            key: check.model_copy(update={"outcome": "passed"}) if _value(check, "capability") in excepted_checks else check
+            for key, check in (state.get("check_states") or {}).items()
+        }
+        gate_score = compute_release_risk_score({**state, "findings": open_findings, "check_states": accepted})
+
     # 1. Workflow failure / abort check
     if state.get("phase") == "failed":
         reasons.append("Workflow execution halted due to approval rejection, timeout, or fatal infrastructure error.")
@@ -136,7 +148,8 @@ def evaluate_release_policy(
     # 3. Evidence Audit Integrity. Missing evidence is unknown, never a successful audit.
     if audit_report is None or audit_report.get("audit_passed") is not True:
         compliance["evidence_audit_passed"] = False
-        if audit_report is None or "audit_passed" not in audit_report:
+        nothing_collected = audit_report is not None and audit_report.get("audited_artifacts_count") == 0
+        if audit_report is None or "audit_passed" not in audit_report or nothing_collected:
             incomplete_reasons.append("Evidence audit is missing or has no final result.")
         else:
             failed_reasons.append("Independent evidence audit failed.")
@@ -159,7 +172,7 @@ def evaluate_release_policy(
             compliance["evidence_audit_passed"] = True
 
     # 4. Critical & High Findings Limits
-    findings = state.get("findings", [])
+    findings = open_findings
     crit_cnt = sum(1 for f in findings if _value(f, "severity") == "critical")
     high_cnt = sum(1 for f in findings if _value(f, "severity") == "high")
 
@@ -215,6 +228,8 @@ def evaluate_release_policy(
         for check in matching:
             status_value = _value(check, "status")
             outcome = _value(check, "outcome")
+            if outcome == "not-passed" and status_value in ("done", "completed") and capability in excepted_checks:
+                continue
             if outcome == "not-passed" or status_value in ("failed", "error"):
                 failed_checks.append(capability)
             elif status_value == "skipped" or outcome == "not-run" or status_value in ("blocked", "cancelled"):
@@ -284,10 +299,10 @@ def evaluate_release_policy(
 
     # A score threshold is meaningful only after required checks and evidence are complete.
     if not incomplete_reasons and not failed_reasons:
-        if risk_score.composite_score < profile.min_composite_score:
+        if gate_score.composite_score < profile.min_composite_score:
             compliance["min_score_satisfied"] = False
             failed_reasons.append(
-                f"Release confidence score ({risk_score.composite_score:.1f}/100) is below {profile.name} threshold ({profile.min_composite_score:.1f})."
+                f"Release confidence score ({gate_score.composite_score:.1f}/100) is below {profile.name} threshold ({profile.min_composite_score:.1f})."
             )
         else:
             compliance["min_score_satisfied"] = True
@@ -302,6 +317,8 @@ def evaluate_release_policy(
         reasons.extend(incomplete_reasons)
     else:
         verdict = "pass"
+        if excepted_findings:
+            reasons.append(f"{len(excepted_findings)} finding(s) accepted under approved, time-limited exceptions.")
         reasons.append(f"All mandatory checks and release gates passed under {profile.name} policy (grade {risk_score.grade}).")
 
     return PolicyEvaluationResult(

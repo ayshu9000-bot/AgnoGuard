@@ -59,7 +59,42 @@ def create(db: Session, product: Product, checks: list[str], owner_email: str, u
     return assessment
 
 
+def bulk(db: Session) -> dict[str, Any]:
+    """What prefetch() loaded for this session, or an empty dict."""
+    return db.info.get("bulk") or {}
+
+
+def prefetch(db: Session, product_ids: list[str], assessment_ids: list[str] | None = None) -> None:
+    """Load what describe() reads for many products in four queries instead of four per product.
+    The result lives in this session only: call release() when the list has been built."""
+    from collections import defaultdict  # noqa: PLC0415
+
+    from . import reports  # noqa: PLC0415 - reports builds on this module
+
+    latest_of: dict[str, Assessment] = {}
+    if assessment_ids is None:
+        for a in db.scalars(select(Assessment).where(Assessment.product_id.in_(product_ids)).order_by(Assessment.created_at.desc())):
+            latest_of.setdefault(a.product_id, a)
+    ids = assessment_ids if assessment_ids is not None else [a.id for a in latest_of.values()]
+    runs: dict[str, list[TestRun]] = defaultdict(list)
+    for r in db.scalars(select(TestRun).where(TestRun.assessment_id.in_(ids)).order_by(TestRun.created_at.desc())):
+        runs[r.assessment_id].append(r)
+    newest_report: dict[str, Any] = {}
+    for rep in db.scalars(select(reports.Report).where(reports.Report.assessment_id.in_(ids)).order_by(reports.Report.version.desc())):
+        newest_report.setdefault(rep.assessment_id, rep)
+    login: dict[str, list[Any]] = defaultdict(list)
+    for row in product_settings.rows_for(db, product_ids, "login"):
+        login[row.product_id].append(row)
+    db.info["bulk"] = {"assessment": latest_of, "runs": runs, "report": newest_report, "login": login, "assessment_ids": set(ids), "product_ids": set(product_ids)}
+
+
+def release(db: Session) -> None:
+    db.info.pop("bulk", None)
+
+
 def latest(db: Session, product_id: str) -> Assessment | None:
+    if (cached := bulk(db)) and product_id in cached["product_ids"] and product_id in cached["assessment"]:
+        return cached["assessment"][product_id]
     return db.scalars(
         select(Assessment).where(Assessment.product_id == product_id).order_by(Assessment.created_at.desc()).limit(1)
     ).first()
@@ -162,7 +197,9 @@ PRODUCTION_MANUAL = "Production: read-only. Start it by hand."
 
 
 def describe(db: Session, product: Product, assessment: Assessment, with_report: bool = True) -> dict[str, Any]:
-    runs = db.scalars(
+    loaded = bulk(db)
+    cached = loaded.get("runs") if assessment.id in loaded.get("assessment_ids", ()) else None  # anything not loaded is read normally
+    runs = cached.get(assessment.id, []) if cached is not None else db.scalars(
         select(TestRun).where(TestRun.assessment_id == assessment.id).order_by(TestRun.created_at.desc())
     ).all()
     latest_run: dict[str, TestRun] = {}

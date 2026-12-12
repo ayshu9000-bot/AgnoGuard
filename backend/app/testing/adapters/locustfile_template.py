@@ -20,6 +20,9 @@ from locust import HttpUser, constant_throughput, events, task
 
 CONFIG = json.loads(open(os.environ["AGNOGUARD_LOCUST_CONFIG"], encoding="utf-8").read())
 ENDPOINTS = CONFIG["endpoints"]
+# Appended to the target's address, so only a path may follow it: "http://x" or "@x" would change the host.
+if any(not str(e["path"]).startswith("/") for e in ENDPOINTS):
+    raise SystemExit("An endpoint is not a path on the target.")
 HEADERS = CONFIG.get("headers") or {}  # test login from the product's settings
 WEIGHTS = [max(1, int(e.get("weight", 1))) for e in ENDPOINTS]
 MIN_REQUESTS_BEFORE_ABORT = 20

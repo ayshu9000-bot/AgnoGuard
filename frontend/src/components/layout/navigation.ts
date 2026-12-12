@@ -1,4 +1,4 @@
-import { Building2, FileText, FlaskConical, LayoutDashboard, Boxes, Rocket, ScrollText, Settings, ShieldHalf, Users, Workflow, Bot, Wrench, type LucideIcon } from 'lucide-react';
+import { Building2, FileText, FlaskConical, LayoutDashboard, Boxes, Rocket, ScrollText, Settings, ShieldHalf, Users, Workflow, Bot, Wrench, PackageCheck, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   path: string;
@@ -24,6 +24,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { path: '/security', label: 'Security', icon: ShieldHalf, group: 'testing' },
   { path: '/workbench', label: 'Workbench', icon: Wrench, group: 'testing' },
   { path: '/deployment', label: 'Deployment', icon: Rocket, group: 'testing' },
+  { path: '/release', label: 'Release', icon: PackageCheck, group: 'workspace' },
   { path: '/reports', label: 'Reports', icon: FileText, group: 'workspace' },
   { path: '/agent-command-center', label: 'Command Center', icon: Bot, group: 'agents' },
   { path: '/organizations', label: 'Organizations', icon: Building2, group: 'agents' },

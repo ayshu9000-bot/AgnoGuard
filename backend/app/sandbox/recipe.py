@@ -257,8 +257,10 @@ def _find_companion(root: Path, primary: Path) -> Path | None:
     names = ("backend", "server", "api") if want_backend else ("frontend", "client", "web")
     for name in names:
         cand = root / name
+        # Beside an app at the root, a folder is a second app only with its own manifest;
+        # otherwise it is just a package of the root app (e.g. api/main.py).
         if cand.is_dir() and cand != primary and (
-            any((cand / m).is_file() for m in MARKERS) or _has_web_entry_top(cand)
+            any((cand / m).is_file() for m in MARKERS) or (primary != root and _has_web_entry_top(cand))
         ):
             return cand
     return None

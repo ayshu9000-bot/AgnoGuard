@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Card, Popconfirm, Space, Statistic, Table, Tabs, Timeline, type PopconfirmProps, type StatisticProps, type TableProps, type TabsProps, type TimelineProps } from 'antd';
 import { Search, RotateCcw } from 'lucide-react';
 import { Button, Input, Select } from './small';
@@ -46,7 +46,13 @@ export function StatCard({ title, value, prefix, suffix, subtitle, valueStyle, l
 }
 
 export function DataTable<T extends object>({ pagination, size = 'small', ...props }: TableProps<T>) {
+  // A table that scrolls sideways must be reachable with the keyboard (antd does not make it focusable).
+  const wrapper = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    wrapper.current?.querySelector('.ant-table-content')?.setAttribute('tabindex', '0');
+  });
   return (
+    <div ref={wrapper}>
     <Table<T>
       size={size}
       scroll={{ x: 'max-content' }}
@@ -62,6 +68,7 @@ export function DataTable<T extends object>({ pagination, size = 'small', ...pro
       }
       {...props}
     />
+    </div>
   );
 }
 
@@ -116,6 +123,7 @@ export function SearchFilterBar({
             options={f.options}
             onChange={(val) => f.onChange(String(val))}
             placeholder={f.placeholder}
+            aria-label={f.placeholder}
             style={{ width: f.width ?? 170 }}
           />
         ))}

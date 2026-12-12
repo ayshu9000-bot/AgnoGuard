@@ -24,9 +24,17 @@ jobs:
           version: "0.13.x"
       - name: Install
         run: uv sync --frozen
-      - name: Tests
+      - name: Lint
+        run: uv run ruff check app tests
+      - name: Security static analysis (high severity)
+        run: uv run bandit -r app -lll -q
+      - name: Vulnerable dependencies
+        run: uv export --frozen --no-hashes --no-emit-project > requirements.txt && uv run pip-audit -r requirements.txt --no-deps --disable-pip
+      - name: Tests and coverage
         # network = live GitHub downloads; docker = real sandbox builds (run those locally).
-        run: uv run pytest -q -m "not network and not docker"
+        run: uv run pytest -q -m "not network and not docker" --cov --cov-fail-under=70
+      - name: Release rules and access control stay well covered
+        run: uv run coverage report --fail-under=90 --include="app/governance/release.py,app/governance/policy_engine.py,app/policy.py,app/access.py,app/audit.py,app/security.py,app/targets.py,app/testing/resources.py"
 
   frontend:
     runs-on: ubuntu-latest
@@ -41,6 +49,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Vulnerable dependencies
+        run: npm audit --audit-level=high
       - name: Types
         run: npx tsc -b --noEmit
       - name: Unit tests

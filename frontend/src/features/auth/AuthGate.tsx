@@ -29,7 +29,7 @@ function LiveAuthGate({ children }: { children: ReactNode }) {
       </Screen>
     );
   if (status.data.setupNeeded) return <SetupForm />;
-  if (!status.data.user) return <LoginForm />;
+  if (!status.data.user) return <LoginForm ssoEnabled={status.data.ssoEnabled ?? false} />;
   return <>{children}</>;
 }
 
@@ -50,8 +50,9 @@ function Screen({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
-function LoginForm() {
+function LoginForm({ ssoEnabled }: { ssoEnabled: boolean }) {
   const login = useLogin();
+  const ssoError = new URLSearchParams(window.location.search).get('ssoError');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const submit = (e: FormEvent) => {
@@ -75,6 +76,14 @@ function LoginForm() {
           Sign in
         </Button>
       </form>
+      {ssoEnabled && (
+        <>
+          {ssoError && <Notice tone="danger" title={ssoError.slice(0, 200)} />}
+          <a className="block text-center text-sm font-medium underline" href={`${env.apiBaseUrl}/auth/oidc/login`}>
+            Sign in with your company account
+          </a>
+        </>
+      )}
     </Screen>
   );
 }

@@ -64,4 +64,9 @@ async def require_client_header(request: Request, call_next):
     return await call_next(request)
 
 
+@app.exception_handler(OverflowError)
+async def number_out_of_range(_: Request, __: OverflowError) -> JSONResponse:
+    return JSONResponse({"detail": "A number in the request is out of range."}, status_code=422)
+
+
 app.include_router(router, prefix="/api/v1")

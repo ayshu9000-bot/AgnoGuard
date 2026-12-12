@@ -90,8 +90,7 @@ def parse_gitleaks(text: str) -> list[Finding] | None:
         if count > 5:
             continue
         desc = str(r.get("Description") or "Possible secret").strip()[:200]
-        match_preview = str(r.get("Match") or "").strip()[:80]
-        detail = f"Match: {match_preview}" if match_preview else ""
+        detail = ""  # the matched line is never copied into results: it can hold more than the redacted secret
         out.append(
             Finding(
                 "gitleaks",

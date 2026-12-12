@@ -18,16 +18,17 @@ import xml.etree.ElementTree as ET
 from importlib.metadata import version as pkg_version
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
+import yaml
 from pydantic import BaseModel, Field, field_validator
 
 from .. import evidence
 from ..redact import redact
 from . import api_chain
 from . import api_security_adapter
-from .base import AdapterOutcome, ResultData, RunContext, run_process, tool_env, venv_executable
+from .base import AdapterOutcome, ResultData, RunContext, run_process, same_origin_only, tool_env, venv_executable
 
 TOOL = "schemathesis"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
@@ -122,6 +123,12 @@ class SchemathesisAdapter:
 
         seed = opts.seed if opts.seed is not None else random.randint(0, 2**31)
         out = ctx.work_dir
+        # The tool follows a spec's references from this computer, so it only ever gets a checked local copy.
+        try:
+            location, base_url = checked_spec_copy(location, is_file, ctx, opts.request_timeout, out / "spec.json")
+        except ValueError as exc:
+            return outcome("blocked", str(exc), results=[ResultData("API schema", "blocked", description=str(exc))])
+        is_file = True
         reports = {"json": out / "report.json", "junit": out / "junit.xml", "ndjson": out / "events.ndjson"}
         cmd = [
             venv_executable("schemathesis"), "run", location,
@@ -142,8 +149,7 @@ class SchemathesisAdapter:
             "--no-color",
             "--seed", str(seed),
         ]  # fmt: skip
-        if is_file:
-            cmd += ["--url", ctx.target_url]
+        cmd += ["--url", base_url]
         for name, value in ctx.headers.items():  # test login (e.g. Authorization), from the product's settings
             cmd += ["--header", f"{name}: {value}"]
         if not opts.allow_state_changing:
@@ -168,6 +174,8 @@ class SchemathesisAdapter:
             return outcome("cancelled", "Cancelled", artifacts=artifacts, summary=reproduce)
         if proc.timed_out:
             return outcome("error", "Tool timed out", artifacts=artifacts, summary=reproduce)
+        if proc.out_of_memory:
+            return outcome("error", "Tool stopped: it used too much memory", artifacts=artifacts, summary=reproduce)
         if not reports["json"].exists() or proc.exit_code not in (0, 1):
             tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:] if log_path.exists() else ""
             detail = "Couldn't load the API spec" if "schema" in tail.lower() and "load" in tail.lower() else "Schemathesis failed"
@@ -178,7 +186,7 @@ class SchemathesisAdapter:
         if opts.chain_calls and spec_doc:
             chains = api_chain.find_chains(spec_doc)
             if chains:
-                with httpx.Client(headers=ctx.headers, timeout=min(opts.request_timeout, 10), follow_redirects=False) as client:
+                with httpx.Client(headers=ctx.headers, timeout=min(opts.request_timeout, 10), follow_redirects=False, event_hooks=same_origin_only(ctx.target_url)) as client:
                     linked = api_chain.run_chains(client, ctx.target_url.rstrip("/"), chains)
                 results += linked
                 summary["chainsTotal"] = len(linked)
@@ -304,6 +312,68 @@ def _reachable(url: str, timeout: float) -> bool:
         return True
     except httpx.HTTPError:
         return False
+
+
+_KNOWN_DIALECTS = ("https://json-schema.org/", "http://json-schema.org/", "https://spec.openapis.org/")
+MAX_SPEC_NODES = 500_000  # also stops YAML aliases that expand without end
+
+
+def external_reference(doc: Any) -> str | None:
+    """The first thing in the spec that would make the tool read another file or address, or None."""
+    stack, seen = [doc], 0
+    while stack:
+        node = stack.pop()
+        seen += 1
+        if seen > MAX_SPEC_NODES:
+            return "too many entries to check"
+        if isinstance(node, dict):
+            for key, value in node.items():
+                # "$id" changes what a local "#/..." reference points at, so it is refused as well.
+                # operationRef (on response links) is fetched like a $ref
+                if key in ("$ref", "$dynamicRef", "$recursiveRef", "operationRef") and isinstance(value, str) and not value.startswith("#"):
+                    return f"{key}: {value[:120]}"
+                if key in ("$id", "externalValue") and isinstance(value, str):
+                    return f"{key}: {value[:120]}"
+                # The tool downloads an unfamiliar dialect; only the published ones are let through.
+                if key in ("$schema", "jsonSchemaDialect") and isinstance(value, str) and not value.startswith(_KNOWN_DIALECTS):
+                    return f"{key}: {value[:120]}"
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
+def checked_spec_copy(location: str, is_file: bool, ctx: RunContext, timeout: float, destination: Path) -> tuple[str, str]:
+    """Read the spec ourselves, refuse outside references and save a copy. Returns (path, base URL)."""
+    try:
+        if is_file:
+            path = Path(location).resolve()
+            if ctx.product_root is None or ctx.product_root.resolve() not in path.parents or path.stat().st_size > api_chain.MAX_SPEC_BYTES:
+                raise ValueError("The API spec file is outside the product or too large.")
+            raw = path.read_bytes()
+        else:
+            with httpx.Client(headers=ctx.headers, timeout=min(timeout, 10), follow_redirects=False, event_hooks=same_origin_only(ctx.target_url)) as client:
+                response = client.get(location)
+            if response.status_code != 200 or len(response.content) > api_chain.MAX_SPEC_BYTES:
+                raise ValueError("The API spec could not be read from the target.")
+            raw = response.content
+        doc = yaml.safe_load(raw.decode("utf-8-sig", errors="replace"))  # JSON is valid YAML
+    except (OSError, httpx.HTTPError, yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("Couldn't load the API spec") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("Couldn't load the API spec")
+    if found := external_reference(doc):
+        raise ValueError(f"The API spec refers outside itself ({found}). Bundle it into one file to test it.")
+    destination.write_text(json.dumps(doc, default=str), encoding="utf-8")
+
+    base = ctx.target_url
+    if not is_file:  # a spec served by the app may name a path prefix; the host is always the target's
+        servers = doc.get("servers")
+        declared = doc.get("basePath") or (servers[0].get("url") if isinstance(servers, list) and servers and isinstance(servers[0], dict) else "")
+        prefix = urlsplit(str(declared or "")).path.rstrip("/")
+        if prefix.startswith("/") and "{" not in prefix:
+            base = ctx.target_url.rstrip("/") + prefix
+    return str(destination), base
 
 
 def _looks_like_spec(url: str, timeout: float, headers: dict[str, str] | None = None) -> bool:

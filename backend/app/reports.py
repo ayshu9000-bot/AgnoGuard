@@ -71,6 +71,9 @@ def remove_assessment(assessment_id: str) -> None:
 
 # ── When to build ────────────────────────────────────────────────────────────
 def latest(db: Session, assessment_id: str) -> Report | None:
+    loaded = assessments.bulk(db)
+    if loaded and assessment_id in loaded["assessment_ids"]:
+        return loaded["report"].get(assessment_id)
     return db.scalars(select(Report).where(Report.assessment_id == assessment_id).order_by(Report.version.desc()).limit(1)).first()
 
 
@@ -765,7 +768,7 @@ def build_csv(db: Session, report: Report) -> str:
     """Export all test cases, passed/failed breakdowns, summary metrics, and a bug register as Excel-ready CSV."""
     assessment = db.get(Assessment, report.assessment_id)
     product = db.get(Product, report.product_id)
-    product_name = product.name if product else report.product_id
+    product_name = _csv_safe(product.name if product else report.product_id)
     runs = _latest_runs(db, assessment) if assessment else {}
     qm = _qa_matrix(db, runs, _hidden(db, report.product_id))
 

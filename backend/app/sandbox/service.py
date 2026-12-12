@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from .. import assessments, audit, product_settings, workspace
 from ..config import settings
 from ..db import SessionLocal
+from ..digests import image_digest
 from ..jobs import JobCancelled, enqueue, handler
 from ..products import mobile
 from ..models import Job, Product, Sandbox, utcnow
@@ -179,6 +180,7 @@ def start(db: Session, product: Product, user_id: str) -> Sandbox:
         sb = Sandbox(product_id=product.id)
         db.add(sb)
     sb.status, sb.detail, sb.url, sb.container, sb.started_at, sb.expires_at = "building", "Queued", None, None, None, None
+    sb.image_digest = None  # a rebuild is a different artifact until proven otherwise
     db.commit()
     _note(product.id, "Queued", reset=True)
     job = enqueue(db, "sandbox.up", user_id, product.id)
@@ -296,8 +298,6 @@ def _wait_service(name: str, health: list[str], job_id: str, timeout_s: float | 
 
 def _assessment_needs_sandbox(db: Session, product: Product) -> bool:
     """Return True only when the latest assessment includes a runtime web check (ui/api/performance)."""
-    from .. import assessments  # late import: assessments imports sandbox
-
     latest = assessments.latest(db, product.id)
     if latest is None:
         return True
@@ -659,6 +659,7 @@ def _bring_up(db: Session, job: Job) -> None:
         (work / COMPANION_FILE).write_text(json.dumps({"dir": comp.subdir, "url": api_url}), encoding="utf-8")
 
     now = utcnow()
+    sb.image_digest = image_digest(image, *([companion_image_name(product.id)] if comp else []))
     sb.url, sb.started_at, sb.expires_at = url, now, now + timedelta(minutes=settings.sandbox_ttl_minutes)
     _set(db, sb, "running", recipe.note)
     audit.record(db, job.owner_id, "sandbox.running", "product", product.id, {"recipe": recipe.kind, "url": url})

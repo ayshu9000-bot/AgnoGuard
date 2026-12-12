@@ -1,4 +1,4 @@
-import { Button, Card, Empty, Tooltip } from 'antd';
+import { Card, Empty, Tooltip } from 'antd';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
@@ -81,8 +81,8 @@ export function RecentAssessments({ query, productId, className }: RecentAssessm
                 render: (_, a) =>
                   source === 'live' ? (
                     <Tooltip title="Open product">
-                      <Link to={`/products/${encodeURIComponent(a.productId)}`} aria-label={`Open ${a.productName}`}>
-                        <Button type="text" size="small" icon={<ChevronRight className="h-4 w-4" />} />
+                      <Link className="inline-flex h-7 w-7 items-center justify-center" to={`/products/${encodeURIComponent(a.productId)}`} aria-label={`Open ${a.productName}`}>
+                        <ChevronRight className="h-4 w-4" aria-hidden />
                       </Link>
                     </Tooltip>
                   ) : null,

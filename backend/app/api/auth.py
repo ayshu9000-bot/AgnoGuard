@@ -1,13 +1,17 @@
 """Sign-in, sign-out, first-run setup, own password, and user management (admins)."""
 
+import json
 import re
+import secrets
 import threading
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, sso
 from ..config import settings
 from ..db import get_db
 from ..models import User as UserRow, utcnow
@@ -18,6 +22,8 @@ from ..security import (
     _DUMMY_HASH,
     check_password_rules,
     create_session,
+    decrypt,
+    encrypt,
     end_all_sessions,
     end_session,
     hash_password,
@@ -70,7 +76,80 @@ def _user_count(db: Session) -> int:
 @router.get("/auth/status", response_model=AuthStatusOut)
 def auth_status(request: Request, db: Session = Depends(get_db)) -> AuthStatusOut:
     row = session_user(db, request.cookies.get(COOKIE))
-    return AuthStatusOut(setup_needed=_user_count(db) == 0, user=_me(to_identity(row)) if row else None)
+    return AuthStatusOut(setup_needed=_user_count(db) == 0, user=_me(to_identity(row)) if row else None, sso_enabled=sso.enabled())
+
+
+# ── Company sign-in (OpenID Connect) ─────────────────────────────────────────
+_SSO_COOKIE = "agnoguard_sso"
+_SSO_PATH = "/api/v1/auth/oidc"
+
+
+def _sso_failed(message: str) -> RedirectResponse:
+    response = RedirectResponse("/?" + urlencode({"ssoError": message}), status.HTTP_303_SEE_OTHER)
+    response.delete_cookie(_SSO_COOKIE, path=_SSO_PATH)
+    return response
+
+
+@router.get("/auth/oidc/login")
+def sso_login() -> RedirectResponse:
+    if not sso.enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Company sign-in is not set up.")
+    try:
+        url, pending = sso.start()
+    except sso.SsoError as exc:
+        return _sso_failed(str(exc))
+    response = RedirectResponse(url, status.HTTP_303_SEE_OTHER)
+    # Lax, not strict: the browser must send it back when the provider redirects here.
+    response.set_cookie(_SSO_COOKIE, encrypt(json.dumps(pending)), max_age=600, httponly=True, samesite="lax", secure=settings.cookie_secure, path=_SSO_PATH)
+    return response
+
+
+@router.get("/auth/oidc/callback")
+def sso_callback(request: Request, code: str = "", state: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
+    if not sso.enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Company sign-in is not set up.")
+    sealed = decrypt(request.cookies.get(_SSO_COOKIE) or "")
+    pending = json.loads(sealed) if sealed else None
+    if not pending or not code or not secrets.compare_digest(state.encode(), pending["state"].encode()):
+        return _sso_failed("The sign-in expired. Try again.")
+    try:
+        claims = sso.finish(code, pending)
+        row = _sso_user(db, claims, request)
+    except sso.SsoError as exc:
+        audit.record(db, "anonymous", "auth.sso.failed", detail={"reason": str(exc)}, request=request)
+        return _sso_failed(str(exc))
+    row.last_login_at = utcnow()
+    db.commit()
+    audit.record(db, row.id, "auth.sso", "user", row.id, request=request)
+    response = RedirectResponse("/", status.HTTP_303_SEE_OTHER)
+    response.delete_cookie(_SSO_COOKIE, path=_SSO_PATH)
+    _set_cookie(response, create_session(db, row.id))
+    return response
+
+
+def _sso_user(db: Session, claims: dict, request: Request) -> UserRow:
+    """The account for these claims: linked before, or matched once by a verified email."""
+    subject = f"{claims['iss']}|{claims['sub']}"
+    row = db.scalar(select(UserRow).where(UserRow.sso_subject == subject))
+    if row is None:
+        email = str(claims.get("email", "")).strip().lower()
+        if not _EMAIL.match(email) or claims.get("email_verified") is not True:
+            raise sso.SsoError("Your company account has no verified email address.")
+        row = db.scalar(select(UserRow).where(UserRow.email == email))
+        if row is not None and row.sso_subject:
+            raise sso.SsoError("This email is linked to a different company account. Ask an admin.")
+        if row is None:
+            if not settings.oidc_auto_create or _user_count(db) == 0:
+                raise sso.SsoError("You don't have an AgnoGuard account yet. Ask an admin to add you.")
+            name = str(claims.get("name") or email.split("@")[0])[:120]
+            row = UserRow(name=name, email=email, password_hash=hash_password(secrets.token_urlsafe(48)), role="viewer")
+            db.add(row)
+        row.sso_subject = subject
+        db.commit()
+        audit.record(db, row.id, "auth.sso.link", "user", row.id, {"email": email}, request)
+    if not row.active:
+        raise sso.SsoError("Your account is turned off. Ask an admin.")
+    return row
 
 
 @router.post("/auth/setup", response_model=CurrentUserOut, status_code=status.HTTP_201_CREATED)

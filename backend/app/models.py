@@ -39,6 +39,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)  # stored lower-case
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(300))
+    sso_subject: Mapped[str | None] = mapped_column(String(300), nullable=True, unique=True)  # "issuer|sub"
     role: Mapped[str] = mapped_column(String(25), default="viewer")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -73,11 +74,14 @@ class Product(Base):
     status: Mapped[str] = mapped_column(String(20), default="queued")
     status_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_root: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)  # content of the analysed source
     discovery: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     target_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     target_environment: Mapped[str | None] = mapped_column(String(20), nullable=True)
     target_authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     target_authorized_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_requested_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    restricted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # members and admins only
     owner_id: Mapped[str] = mapped_column(String(64))
     registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -96,6 +100,7 @@ class Sandbox(Base):
     detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
     recipe: Mapped[str | None] = mapped_column(String(40), nullable=True)
     image: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    image_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)  # set once the build is healthy
     container: Mapped[str | None] = mapped_column(String(120), nullable=True)
     url: Mapped[str | None] = mapped_column(String(200), nullable=True)
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -254,6 +259,21 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The tamper-evident chain (see audit.py). Null only on entries older than the chain.
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class AuditHead(Base):
+    """The last link of the audit chain. One row."""
+
+    __tablename__ = "audit_head"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(Integer)
+    entry_hash: Mapped[str] = mapped_column(String(64))
 
 
 class Setting(Base):
@@ -284,6 +304,8 @@ class TestRun(Base):
     target_url: Mapped[str] = mapped_column(String(500))
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)  # what this run tested
+    artifact_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tool: Mapped[str | None] = mapped_column(String(40), nullable=True)
     tool_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     summary: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
@@ -668,3 +690,71 @@ class ProjectMemoryDocument(Base):
     )
 
 
+class ApiToken(Base):
+    """A CI token. It can read the release gate and nothing else. Only its SHA-256 is stored."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("tok"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReleaseApproval(Base):
+    """One person's decision on exactly what the gate showed them (binding_hash). Never updated."""
+
+    __tablename__ = "release_approvals"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("rap"))
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), index=True)
+    approver_id: Mapped[str] = mapped_column(String(64))
+    decision: Mapped[str] = mapped_column(String(10))  # approve | reject
+    comment: Mapped[str] = mapped_column(Text, default="")
+    binding_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RiskException(Base):
+    """An accepted risk for one finding, for a limited time. It never changes the check's result."""
+
+    __tablename__ = "risk_exceptions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("rex"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    rationale: Mapped[str] = mapped_column(Text)
+    compensating_control: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | approved | rejected | revoked
+    requested_by: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PentestEngagement(Base):
+    """Permission to test one target intrusively, in one time window, approved by a second person."""
+
+    __tablename__ = "pentest_engagements"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("pte"))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    target_url: Mapped[str] = mapped_column(String(500))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | approved | rejected | killed
+    requested_by: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProductMember(Base):
+    """Who may see a restricted product (admins always may)."""
+
+    __tablename__ = "product_members"
+
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)

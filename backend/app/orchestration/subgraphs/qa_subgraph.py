@@ -24,8 +24,9 @@ from langgraph.graph import END, START, StateGraph
 from ...config import settings
 from ...products.source_check import discovery_of, source_type_of
 from ...testing import evidence
+from ...testing import resources
 from ...testing import service as testing_service
-from ...testing.adapters.base import RunContext
+from ...testing.adapters.base import AdapterOutcome, RunContext
 from ...testing.adapters.locust_adapter import LocustAdapter
 from ...testing.adapters.pytest_adapter import PytestAdapter
 from ...testing.adapters.schemathesis_adapter import SchemathesisAdapter
@@ -271,7 +272,14 @@ def qa_execute_node(state: EngineeringState) -> dict[str, Any]:
             else:
                 return
 
-            outcome = record_tool(getattr(adapter, "tool", cap), lambda: adapter.run(ctx), capability=cap)
+            def run_in_turn():
+                try:
+                    with resources.run_slot(cap, ctx.progress, ctx.should_cancel):
+                        return adapter.run(ctx)
+                except resources.NotEnoughMemory as exc:  # the check did not run: never a pass
+                    return AdapterOutcome(status="blocked", tool=getattr(adapter, "tool", cap), tool_version="0", detail=str(exc)[:480])
+
+            outcome = record_tool(getattr(adapter, "tool", cap), run_in_turn, capability=cap)
 
             # Map outcome to CheckOutcome
             has_failures = any(r.status == "failed" for r in outcome.results)

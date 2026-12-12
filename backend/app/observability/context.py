@@ -24,7 +24,7 @@ class ExecutionScope:
     attempt: int = 1
 
 
-_scope: ContextVar[ExecutionScope] = ContextVar("agnoguard_scope", default=ExecutionScope())
+_scope: ContextVar[ExecutionScope] = ContextVar("agnoguard_scope", default=ExecutionScope())  # noqa: B039 (frozen, never mutated)
 
 
 def current() -> ExecutionScope:

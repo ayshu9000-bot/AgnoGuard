@@ -7,7 +7,7 @@ from pydantic import SecretStr
 from app.config import settings
 from app.governance.passport import PassportSigningError, generate_release_passport, verify_release_passport
 from app.governance.policy_engine import evaluate_release_policy
-from test_release_policy import _state
+from .test_release_policy import _state
 
 
 def _configure_keys(monkeypatch, keys: dict[str, bytes], active: str) -> None:

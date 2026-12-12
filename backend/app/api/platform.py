@@ -4,7 +4,7 @@ from datetime import UTC
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import agents, ai_settings, assessments, readiness, runtime
 from ..agent_platform.registry import AgentRegistry
@@ -105,10 +105,15 @@ def list_assessments(db: Session = Depends(get_db), _: User = Depends(current_us
     rows = db.execute(
         select(Assessment, Product)
         .join(Product, Product.id == Assessment.product_id)
+        .options(selectinload(Product.sandbox))
         .order_by(Assessment.created_at.desc())
         .limit(50)
     ).all()
-    items = [assessments.overview_row(db, p, a) for a, p in rows]
+    assessments.prefetch(db, list({p.id for _, p in rows}), [a.id for a, _ in rows])
+    try:
+        items = [assessments.overview_row(db, p, a) for a, p in rows]
+    finally:
+        assessments.release(db)
     return {"items": items, "total": len(items)}
 
 

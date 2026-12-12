@@ -11,17 +11,18 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import assessments, audit, product_settings, reports, workflows, workspace
+from .. import assessments, audit, product_settings, reports, targets, workflows, workspace
 from ..config import settings
 from ..db import SessionLocal
+from ..digests import file_digest, tree_digest
 from ..jobs import JobCancelled, enqueue, handler
 from ..models import Job, Product, TestResult, TestRun, utcnow
 from ..products import mobile, source_check
 from ..sandbox import service as sandbox_service
 from ..products.service import capabilities, effective_target, live_target
 from ..security import User
-from . import needs_input
-from .adapters.base import Adapter, RunContext
+from . import needs_input, resources
+from .adapters.base import Adapter, AdapterOutcome, RunContext
 from .adapters.deployment_adapter import DeploymentAdapter, DeploymentOptions
 from .adapters.locust_adapter import LocustAdapter, PerformanceOptions
 from .adapters.schemathesis_adapter import ApiTestOptions, SchemathesisAdapter
@@ -86,6 +87,8 @@ def create_run(db: Session, product: Product, capability: str, options: dict[str
             raise RunRequestError("Write or load tests are not allowed on production targets.")
     if needs_approval and not approved:
         raise RunRequestError(APPROVAL_MESSAGE[capability], 422)
+    if _is_intrusive(capability, opts.model_dump(by_alias=True)) and targets.active_engagement(db, product.id, target) is None:
+        raise RunRequestError("Audit mode needs a pentest engagement for this target, approved by another admin and open now.", 403)
 
     busy = db.scalars(select(TestRun.id).where(TestRun.product_id == product.id, TestRun.capability == capability, TestRun.status.in_(ACTIVE))).first()
     if busy:
@@ -165,6 +168,9 @@ def _autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
     if reports.is_stopped(db, current.id):  # ended with "Finish now"
         return None
     info = assessments.describe(db, product, current)
+    active = set(db.scalars(select(TestRun.capability).where(TestRun.product_id == product.id, TestRun.status.in_(ACTIVE))))
+    if "performance" in active:  # a load test runs alone: others would distort it, and be distorted by it
+        return None
     first = None
     for step in workflows.plan(db, current):  # the assessment's workflow: order, on/off, conditions
         key = step["capability"]
@@ -175,6 +181,8 @@ def _autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
             continue
         if check.get("reason") == assessments.PRODUCTION_MANUAL:
             continue  # a production app is only tested when a person starts the check
+        if key == "performance" and active:
+            continue  # started when the others have finished
         try:
             run = create_run(db, product, key, effective_options(key, step["options"]), False, User(id=user_id, display_name="AgnoGuard"))
         except RunRequestError as exc:
@@ -182,6 +190,9 @@ def _autorun(db: Session, product: Product, user_id: str) -> TestRun | None:
             continue
         audit.record(db, user_id, "testing.run.auto", "test_run", run.id, {"capability": key, "target": run.target_url})
         first = first or run
+        active.add(key)
+        if key == "performance":
+            break
     return first
 
 
@@ -395,6 +406,24 @@ def _plan_hook(db: Session, run: TestRun) -> None:
     _orchestrator.on_test_run_finished_safely(db, run)
 
 
+def _current_source_digest(product: Product) -> str | None:
+    """Read from disk, so a change after analysis shows up as a different source."""
+    if not product.source_root:
+        return None
+    ws = workspace.product_dir(product.id)
+    package = ws / f"artifact.{product.source_type}"
+    return file_digest(package) if package.is_file() else tree_digest(ws / product.source_root)
+
+
+def _is_intrusive(capability: str, options: dict[str, Any]) -> bool:
+    return capability == "security" and bool(options.get("pentest")) and options.get("pentestMode") == "audit"
+
+
+def _engagement_over(product_id: str, target_url: str) -> bool:
+    with SessionLocal() as db:
+        return targets.active_engagement(db, product_id, target_url) is None
+
+
 @handler("testing.run")
 def execute(db: Session, job: Job) -> None:
     run = db.get(TestRun, job.payload["runId"])
@@ -409,6 +438,12 @@ def execute(db: Session, job: Job) -> None:
     run.status, run.status_detail, run.started_at, run.error = "running", "Running", utcnow(), None
     db.commit()
     sandbox_service.touch(db, run.product_id)  # using the app: its stop-timer starts again
+
+    # Record what is about to be tested; the release gate refuses results for anything else.
+    run.source_digest = _current_source_digest(product)
+    built = product.sandbox if product.sandbox and product.sandbox.status == "running" and not live_target(product) else None
+    run.artifact_digest = run.source_digest if mobile.is_mobile(product.discovery) else (built.image_digest if built else None)
+    db.commit()
 
     adapter = ADAPTERS[run.capability]
     work = Path(tempfile.mkdtemp(prefix=f"agnoguard-{run.id}-"))
@@ -429,6 +464,9 @@ def execute(db: Session, job: Job) -> None:
             login = {**(login or {}), "username": given["username"], "password": given["password"]}
             login_note = None
         skip_walls = bool(pause.get("skipWalls")) or int(pause.get("attempts") or 0) >= settings.max_input_attempts
+        intrusive, product_id, target_url = _is_intrusive(run.capability, run.options), product.id, run.target_url
+        if intrusive and _engagement_over(product_id, target_url):
+            raise RunRequestError("The pentest engagement is no longer active.")
         ctx = RunContext(
             run_id=run.id,
             target_url=run.target_url,
@@ -436,7 +474,8 @@ def execute(db: Session, job: Job) -> None:
             work_dir=work,
             product_root=root,
             discovery=product.discovery or {},
-            should_cancel=lambda: _cancel_requested(job.id),
+            # An intrusive run also stops the moment its engagement is killed or its window closes.
+            should_cancel=lambda: _cancel_requested(job.id) or (intrusive and _engagement_over(product_id, target_url)),
             headers=product_settings.values(db, product.id, "test"),
             secrets=product_settings.secret_values(db, product.id) + ([login["username"]] if login else []) + [v for v in given.values() if len(v) >= 4],
             resuming=resuming,
@@ -452,7 +491,11 @@ def execute(db: Session, job: Job) -> None:
             sandbox_inner_url=inner_url,
             progress=lambda detail: _progress(run.id, detail),
         )
-        outcome = adapter.run(ctx)
+        try:
+            with resources.run_slot(run.capability, ctx.progress, ctx.should_cancel):
+                outcome = adapter.run(ctx)
+        except resources.NotEnoughMemory as exc:  # never a pass: the check did not run
+            outcome = AdapterOutcome(status="blocked", tool=adapter.tool, tool_version=adapter.version(), detail=str(exc)[:480])
     except Exception:
         log.exception("Adapter crashed for run %s", run.id)
         run.status, run.status_detail, run.error, run.finished_at = "error", "Tool error", "The testing tool failed unexpectedly.", utcnow()

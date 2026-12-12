@@ -55,6 +55,8 @@ def validate(scope: str, name: str, value: str) -> str:
     elif scope == "login":
         if name not in LOGIN_FIELDS:
             raise SettingError(f"Use one of: {', '.join(LOGIN_FIELDS)}.")
+        if "${" in value and name not in ("username", "password"):  # Maestro evaluates ${...} as code
+            raise SettingError("A ${ ... } expression can't be used here.")
         if name == "login_path" and (not value.startswith("/") or value.startswith("//")):
             raise SettingError("The login page must be a path on the app, like /login.")
     else:
@@ -66,7 +68,14 @@ def validate(scope: str, name: str, value: str) -> str:
     return name
 
 
+def rows_for(db: Session, product_ids: list[str], scope: str) -> list[ProductSetting]:
+    """One scope of settings for many products at once."""
+    return list(db.scalars(select(ProductSetting).where(ProductSetting.product_id.in_(product_ids), ProductSetting.scope == scope)))
+
+
 def rows(db: Session, product_id: str, scope: str | None = None) -> list[ProductSetting]:
+    if scope == "login" and (cached := db.info.get("bulk")) and product_id in cached["product_ids"]:
+        return sorted(cached["login"].get(product_id, []), key=lambda r: (r.scope, r.name))
     q = select(ProductSetting).where(ProductSetting.product_id == product_id)
     if scope:
         q = q.where(ProductSetting.scope == scope)

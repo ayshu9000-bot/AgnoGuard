@@ -113,6 +113,8 @@ def init_db() -> None:
     if not settings.uses_postgres:  # SQLite (tests, or no database configured): tables from the models
         Base.metadata.create_all(engine)
         _sync_sqlite_columns()
+        with engine.begin() as conn:
+            conn.execute(text("insert or ignore into audit_head (id, seq, entry_hash) values (1, 0, :start)"), {"start": "0" * 64})
         return
     wait_for_database()
     from alembic import command

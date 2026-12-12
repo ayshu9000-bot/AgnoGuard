@@ -147,6 +147,8 @@ class LocustAdapter:
             return outcome("cancelled", "Cancelled", artifacts=artifacts, summary=load)
         if proc.timed_out:
             return outcome("error", "Tool didn't stop in time", artifacts=artifacts, summary=load)
+        if proc.out_of_memory:  # its statistics file is only partly written: nothing from it is a result
+            return outcome("error", "Tool stopped: it used too much memory", artifacts=artifacts, summary=load)
         if not stats_csv.exists():
             tail = (out / "locust-console.log").read_text(encoding="utf-8", errors="replace")[-1500:] if (out / "locust-console.log").exists() else ""
             return outcome("error", "Locust failed", artifacts=artifacts, summary=load, results=[ResultData("Locust run", "error", error=redact(tail))])
@@ -178,8 +180,12 @@ def spec_get_paths(spec: dict[str, Any]) -> list[str]:
     base = ""
     if isinstance(spec.get("basePath"), str):  # Swagger 2
         base = spec["basePath"].rstrip("/")
+        # Locust requests a full URL as it is, so a base naming a host would send the test headers there.
+        if not base.startswith("/"):
+            base = ""
     elif isinstance(spec.get("servers"), list) and spec["servers"]:
-        url = str(spec["servers"][0].get("url", ""))
+        first = spec["servers"][0]
+        url = str(first.get("url", "")) if isinstance(first, dict) else ""
         base = urlparse(url).path.rstrip("/") if url.startswith(("http://", "https://", "/")) else ""
     plain, templated = [], []
     for path, ops in (spec.get("paths") or {}).items():

@@ -5,13 +5,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from .. import assessments, audit, explain, product_settings, reports, workspace
+from .. import access, assessments, audit, explain, product_settings, reports, workspace
 from ..config import settings
 from ..db import get_db
 from ..jobs import enqueue
-from ..models import Assessment, Job, Product, TestRun, utcnow
+from ..models import Assessment, Job, Product, ProductMember, TestRun, utcnow
+from ..models import User as UserRow
 from ..testing import evidence
 from ..products.intake import IntakeError, parse_github_url
 from ..products.service import APP_TYPE_LABELS, capabilities, validate_target_url
@@ -24,19 +25,23 @@ from ..schemas import (
     Environment,
     GitHubProductIn,
     ListResponse,
+    PendingTargetOut,
+    ProductAccessIn,
+    ProductAccessOut,
     ProductOut,
     ProductSettingIn,
     ProductSettingOut,
     ProductSettingsOut,
     RiskTier,
     SandboxOut,
+    TargetApprovalIn,
     TargetIn,
     TargetOut,
 )
 from ..sandbox import docker
 from ..sandbox import service as sandbox
-from ..security import User, current_user
-from ..testing.service import autorun_safely
+from ..security import User, current_user, require_admin
+from ..testing.service import ACTIVE, WAITING, autorun_safely
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -50,6 +55,9 @@ def _unprocessable(message: str) -> HTTPException:
 def to_out(db: Session, p: Product) -> ProductOut:
     d = p.discovery or {}
     target = None
+    pending = None
+    if p.target_url and not p.target_authorized_at and p.target_environment:
+        pending = PendingTargetOut(url=p.target_url, environment=p.target_environment)
     if p.target_url and p.target_authorized_at and p.target_environment:
         authorized_at = p.target_authorized_at
         if authorized_at.tzinfo is None:
@@ -69,6 +77,8 @@ def to_out(db: Session, p: Product) -> ProductOut:
         status_detail=p.status_detail,
         discovery=p.discovery,
         target=target,
+        pending_target=pending,
+        restricted=p.restricted,
         capabilities=capabilities(p),
         assessment=_assessment_out(db, p),
         sandbox=sandbox_out(db, p),
@@ -128,10 +138,13 @@ def _assessment_out(db: Session, p: Product) -> AssessmentOut | None:
 def get_owned(db: Session, product_id: str, user: User) -> Product:
     """Enforces tenant isolation and access checks."""
     from ..iam.dependencies import verify_tenant_boundary
-    product = db.get(Product, product_id)
+    product = db.get(Product, product_id, execution_options=access.UNFILTERED)
     if product is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
     verify_tenant_boundary(user, getattr(product, "organization_id", None))
+    # The filtered query is what decides for a restricted product.
+    if db.scalar(select(Product.id).where(Product.id == product_id)) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found.")
     return product
 
 
@@ -142,8 +155,12 @@ def list_products(db: Session = Depends(get_db), user: User = Depends(current_us
     if user.role not in (EnterpriseRole.PLATFORM_ADMIN.value, "admin"):
         user_org = getattr(user, "organization_id", None) or "org_default"
         stmt = stmt.where(Product.organization_id == user_org)
-    rows = db.scalars(stmt.order_by(Product.registered_at.desc())).all()
-    return ListResponse(items=[to_out(db, p) for p in rows], total=len(rows))
+    rows = db.scalars(stmt.options(selectinload(Product.sandbox)).order_by(Product.registered_at.desc())).all()
+    assessments.prefetch(db, [p.id for p in rows])
+    try:
+        return ListResponse(items=[to_out(db, p) for p in rows], total=len(rows))
+    finally:
+        assessments.release(db)
 
 
 @router.get("/{product_id}", response_model=ProductOut)
@@ -403,6 +420,13 @@ def confirm_preflight(product_id: str, request: Request, db: Session = Depends(g
     return to_out(db, product)
 
 
+def _no_runs_waiting(db: Session, product_id: str) -> None:
+    """A run reads the target when it starts: changing it first would send the run somewhere else
+    and file its results under the wrong build."""
+    if db.scalars(select(TestRun.id).where(TestRun.product_id == product_id, TestRun.status.in_((*ACTIVE, WAITING)))).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cancel running tests before changing the live URL.")
+
+
 @router.put("/{product_id}/target", response_model=ProductOut)
 def set_target(
     product_id: str,
@@ -412,24 +436,70 @@ def set_target(
     user: User = Depends(current_user),
 ) -> ProductOut:
     product = get_owned(db, product_id, user)
+    _no_runs_waiting(db, product.id)
     try:
         url = validate_target_url(body.url)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    # An admin's own entry is authorised at once. Anyone else's waits for an admin, because the
+    # address is then reachable by tests and the Workbench (it could be an internal system).
+    approved = user.role in access.ADMIN_ROLES or not settings.live_url_needs_approval
     product.target_url = url
     product.target_environment = body.environment
+    product.target_requested_by = user.id
+    product.target_authorized_at = utcnow() if approved else None
+    product.target_authorized_by = user.id if approved else None
+    db.commit()
+    action = "product.target.authorize" if approved else "product.target.request"
+    audit.record(db, user.id, action, "product", product.id, {"url": url, "environment": body.environment}, request)
+    if approved:
+        autorun_safely(db, product.id, user.id)
+    return to_out(db, product)
+
+
+@router.post("/{product_id}/target/approve", response_model=ProductOut)
+def approve_target(product_id: str, body: TargetApprovalIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin)) -> ProductOut:
+    product = get_owned(db, product_id, user)
+    if not product.target_url or product.target_authorized_at:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No live URL is waiting for approval.")
+    if body.url != product.target_url:  # approve what was read, not what replaced it meanwhile
+        raise HTTPException(status.HTTP_409_CONFLICT, "The URL changed since you looked. Check it again.")
+    _no_runs_waiting(db, product.id)
     product.target_authorized_at = utcnow()
     product.target_authorized_by = user.id
     db.commit()
-    audit.record(db, user.id, "product.target.authorize", "product", product.id, {"url": url, "environment": body.environment}, request)
+    audit.record(db, user.id, "product.target.authorize", "product", product.id, {"url": product.target_url, "requestedBy": product.target_requested_by}, request)
     autorun_safely(db, product.id, user.id)
     return to_out(db, product)
+
+
+@router.get("/{product_id}/access", response_model=ProductAccessOut)
+def get_access(product_id: str, db: Session = Depends(get_db), user: User = Depends(require_admin)) -> ProductAccessOut:
+    product = get_owned(db, product_id, user)
+    members = db.scalars(select(ProductMember.user_id).where(ProductMember.product_id == product.id)).all()
+    return ProductAccessOut(restricted=product.restricted, member_ids=sorted(members))
+
+
+@router.put("/{product_id}/access", response_model=ProductAccessOut)
+def set_access(product_id: str, body: ProductAccessIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin)) -> ProductAccessOut:
+    product = get_owned(db, product_id, user)
+    wanted = sorted(set(body.member_ids))
+    if wanted and len(db.scalars(select(UserRow.id).where(UserRow.id.in_(wanted))).all()) != len(wanted):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "One of these users doesn't exist.")
+    db.query(ProductMember).filter(ProductMember.product_id == product.id).delete()
+    db.add_all(ProductMember(product_id=product.id, user_id=member) for member in wanted)
+    product.restricted = body.restricted
+    db.commit()
+    audit.record(db, user.id, "product.access", "product", product.id, {"restricted": body.restricted, "members": wanted}, request)
+    return ProductAccessOut(restricted=product.restricted, member_ids=wanted)
 
 
 @router.delete("/{product_id}/target", response_model=ProductOut)
 def clear_target(product_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ProductOut:
     product = get_owned(db, product_id, user)
+    _no_runs_waiting(db, product.id)
     product.target_url = product.target_environment = product.target_authorized_at = product.target_authorized_by = None
+    product.target_requested_by = None
     db.commit()
     audit.record(db, user.id, "product.target.remove", "product", product.id, request=request)
     sandbox.maybe_autostart(db, product, user.id)

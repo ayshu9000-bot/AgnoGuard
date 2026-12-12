@@ -35,6 +35,10 @@ const OrganizationsPage = lazy(() =>
   import('@/features/organizations/OrganizationsPage').then((m) => ({ default: m.OrganizationsPage })),
 );
 
+const ReleasePage = lazy(() =>
+  import('@/features/release/ReleasePage').then((m) => ({ default: m.ReleasePage })),
+);
+
 const WorkbenchPage = lazy(() =>
   import('@/features/workbench/WorkbenchPage').then((m) => ({ default: m.WorkbenchPage })),
 );
@@ -133,6 +137,14 @@ export function App() {
                           }
                         />
                         <Route path="deployment" element={<RunsPage kind="deployment" />} />
+                        <Route
+                          path="release"
+                          element={
+                            <Suspense fallback={pageFallback}>
+                              <ReleasePage />
+                            </Suspense>
+                          }
+                        />
                         <Route path="reports" element={<ReportsPage />} />
                         <Route path="*" element={<NotFoundPage />} />
                       </Route>

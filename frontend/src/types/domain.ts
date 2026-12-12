@@ -66,6 +66,10 @@ export interface Product {
   statusDetail: string | null;
   discovery: ProductDiscovery | null;
   target: ProductTarget | null;
+  /** A live URL waiting for an admin's approval. */
+  pendingTarget?: { url: string; environment: TargetEnvironment } | null;
+  /** Visible to admins and members only. */
+  restricted?: boolean;
   capabilities: Capability[];
   /** Latest assessment: what the owner asked to check. */
   assessment: ProductAssessment | null;
@@ -701,6 +705,7 @@ export interface AuthStatus {
   /** No users yet: the first person creates the admin account. */
   setupNeeded: boolean;
   user: CurrentUser | null;
+  ssoEnabled?: boolean;
 }
 
 export interface AppUser {

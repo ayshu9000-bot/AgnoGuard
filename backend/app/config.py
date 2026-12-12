@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = BACKEND_DIR / "data"
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    # Extra origins the Security Workbench may reach, beyond running sandboxes and authorized live URLs.
+    workbench_allowed_origins: list[str] = []
 
     # AI model (used by UI testing and the Testing Agent). Set the key in backend/.env only.
     ai_provider: str = "openrouter"
@@ -29,6 +31,12 @@ class Settings(BaseSettings):
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: SecretStr | None = None
+    # Must be registered with the identity provider, e.g. https://agnoguard.example/api/v1/auth/oidc/callback
+    oidc_redirect_url: str = ""
+    oidc_auto_create: bool = False  # create unknown users as viewers; otherwise an admin adds them first
+    live_url_needs_approval: bool = True  # a non-admin's live URL waits for an admin
+    # Checks every release needs, whichever checks the assessment chose. JSON list in .env.
+    release_required_checks: list[str] = ["security"]
 
     # Release Passport HMAC key ring as JSON {key_id: base64-encoded 32+ byte key}.
     # Keep previous key IDs in the ring during rotation; only the active key signs new Passports.
@@ -103,6 +111,15 @@ class Settings(BaseSettings):
     report_pdf: bool = True
 
     worker_threads: int = 5
+    # Memory. A test tool running on this computer (API tester, load test, Maestro) is stopped when it and
+    # its child processes use more than this (0 = no limit). Containers have their own limits.
+    tool_memory_mb: int = 3072
+    # Heavy tests (UI, load, security) running at once; the others wait their turn.
+    heavy_runs_at_once: int = 2
+    # A test does not start while less than this much memory is free (0 = no check).
+    min_free_memory_mb: int = 800
+    # RAM given to the Android emulator.
+    mobile_emulator_memory_mb: int = 2048
     # On shutdown, how long running jobs get to reach a safe stopping point before they are left
     # to be picked up again at the next start.
     shutdown_grace_s: float = 10.0

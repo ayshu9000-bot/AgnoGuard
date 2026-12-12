@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 
 from .. import audit, workspace
+from ..digests import file_digest, tree_digest
 from ..config import settings
 from ..jobs import handler
 from ..models import Job, Product
@@ -200,6 +201,8 @@ def _analyze(db: Session, product: Product, root: Path, ws: Path) -> None:
     found["preflight"] = preflight.build(root, found, confirmed=was_confirmed or not settings.confirm_before_run)
     product.discovery = found
     product.source_root = root.relative_to(ws).as_posix()
+    package = ws / f"artifact.{product.source_type}"  # mobile: the package itself is what ships
+    product.source_digest = file_digest(package) if package.is_file() else tree_digest(root)
     # No code: say so and stop here, instead of passing the upload on to the checks and agents.
     reason = source_check.blocking_reason(product.source_type, found)
     product.status = "failed" if reason else "ready"
